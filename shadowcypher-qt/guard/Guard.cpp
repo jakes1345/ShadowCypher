@@ -69,6 +69,15 @@ GuardConfig GuardConfig::load(const QString& path, QString* error) {
         s.endGroup();
     }
     c.allowed = listValue(s, QStringLiteral("allow/names"));
+
+    s.beginGroup(QStringLiteral("watch"));
+    c.watchEnabled           = s.value(QStringLiteral("enabled"), c.watchEnabled).toBool();
+    c.watch.interface        = s.value(QStringLiteral("interface")).toString().trimmed();
+    c.watch.repair           = s.value(QStringLiteral("repair"), c.watch.repair).toBool();
+    c.watch.dhcpServer       = QHostAddress(s.value(QStringLiteral("dhcp_server")).toString()).toIPv4Address();
+    c.watch.sweepMinutes     = std::max(1, s.value(QStringLiteral("sweep_minutes"), c.watch.sweepMinutes).toInt());
+    c.watch.dhcpMinutes      = std::max(5, s.value(QStringLiteral("dhcp_minutes"), c.watch.dhcpMinutes).toInt());
+    s.endGroup();
     return c;
 }
 
@@ -113,6 +122,15 @@ bool Guard::start() {
     m_listTimer.setInterval(m_config.listUpdateHours * 3600 * 1000);
     connect(&m_listTimer, &QTimer::timeout, m_lists.get(), [this]() { m_lists->update(); });
     m_listTimer.start();
+
+    m_incidents = shadow::IncidentLog(m_config.dataDir + QStringLiteral("/incidents.json"));
+    m_incidents.load();
+    if (m_config.watchEnabled) {
+        m_watch = std::make_unique<NetWatch>(m_config.watch, m_config.dataDir + QStringLiteral("/network.json"),
+                                             &m_incidents);
+        if (!m_watch->start())
+            qWarning("[guard] not watching the network: %s", qPrintable(m_watch->errorString()));
+    }
     return true;
 }
 
@@ -121,5 +139,7 @@ QJsonObject Guard::status() const {
     o[QStringLiteral("dns")]   = m_dns ? m_dns->stats() : QJsonObject();
     o[QStringLiteral("lists")] = m_lists ? m_lists->status() : QJsonArray();
     o[QStringLiteral("allow")] = m_lists ? QJsonArray::fromStringList(m_lists->allowed()) : QJsonArray();
+    o[QStringLiteral("open_incidents")] = m_incidents.openCount();
+    if (m_watch) o[QStringLiteral("network")] = m_watch->status();
     return o;
 }

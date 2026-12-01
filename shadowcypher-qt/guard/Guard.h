@@ -1,6 +1,8 @@
 #pragma once
 #include "BlocklistStore.h"
 #include "DnsFilter.h"
+#include "IncidentLog.h"
+#include "NetWatch.h"
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QObject>
@@ -24,6 +26,8 @@ struct GuardConfig {
     QList<shadow::BlocklistStore::Source> lists;
     QStringList  allowed;
     int          listUpdateHours = 24;
+    NetWatch::Settings watch;
+    bool         watchEnabled = true;
 
     // Reads path. Keys that are missing keep the defaults above, which are
     // what the box ships with: Quad9 then Cloudflare over HTTPS, the
@@ -41,6 +45,8 @@ public:
     QJsonObject status() const;
     shadow::DnsFilter* dns() const { return m_dns.get(); }
     shadow::BlocklistStore* lists() const { return m_lists.get(); }
+    shadow::IncidentLog* incidents() { return &m_incidents; }
+    NetWatch* watch() const { return m_watch.get(); }
 
 private:
     GuardConfig                              m_config;
@@ -48,6 +54,8 @@ private:
     std::unique_ptr<shadow::DohUpstream>    m_upstream;
     std::unique_ptr<shadow::UdpUpstream>    m_router;
     std::unique_ptr<shadow::DnsFilter>      m_dns;
+    shadow::IncidentLog                     m_incidents;
+    std::unique_ptr<NetWatch>               m_watch;
     QTimer                                  m_listTimer;
     QString                                 m_error;
 };

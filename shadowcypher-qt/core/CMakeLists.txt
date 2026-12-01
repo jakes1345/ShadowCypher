@@ -6,18 +6,22 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network)
 
 add_library(shadow_runtime STATIC
+    ArpWatch.cpp ArpWatch.h
     Blocklist.cpp Blocklist.h
     BlocklistStore.cpp BlocklistStore.h
     CveEnrichment.cpp CveEnrichment.h
+    DhcpProbe.cpp DhcpProbe.h
     DnsFilter.cpp DnsFilter.h
     DnsMessage.cpp DnsMessage.h
     HardwareWatch.cpp HardwareWatch.h
+    IncidentLog.cpp IncidentLog.h
     LanInfo.cpp LanInfo.h
     Process.cpp Process.h
     ShadowScript.cpp ShadowScript.h
     NativeTools.cpp NativeTools.h
     Protocol.cpp Protocol.h
-    MissionRunner.cpp MissionRunner.h)
+    MissionRunner.cpp MissionRunner.h
+    RaWatch.cpp RaWatch.h)
 target_include_directories(shadow_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(shadow_runtime PUBLIC Qt6::Core Qt6::Network)
 target_compile_options(shadow_runtime PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>)
@@ -37,4 +41,7 @@ if(BUILD_TESTING)
     add_executable(dns_tests tests/DnsTests.cpp)
     target_link_libraries(dns_tests PRIVATE shadow_runtime Qt6::Test)
     add_test(NAME dns_tests COMMAND dns_tests)
+    add_executable(watch_tests tests/WatchTests.cpp)
+    target_link_libraries(watch_tests PRIVATE shadow_runtime Qt6::Test)
+    add_test(NAME watch_tests COMMAND watch_tests)
 endif()

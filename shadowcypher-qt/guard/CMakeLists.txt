@@ -6,6 +6,8 @@ add_executable(shadowcypher-guard
     main.cpp
     Guard.cpp
     Guard.h
+    NetWatch.cpp
+    NetWatch.h
 )
 target_include_directories(shadowcypher-guard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(shadowcypher-guard PRIVATE shadow_runtime Qt6::Core Qt6::Network)
