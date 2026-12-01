@@ -99,4 +99,5 @@ private:
     QList<shadow::DhcpOffer> m_offers;
     qint64          m_lastDhcpMs = 0;
     QJsonArray      m_lastOffers;
+    QString         m_dhcpError;
 };

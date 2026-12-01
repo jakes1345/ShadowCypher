@@ -1,0 +1,13 @@
+#!/bin/bash
+# Copies the dashboard's setup code to the memory card's boot partition, so a
+# box without a screen can be set up by reading the card in a computer; and
+# removes it from there once a password is set.
+code=/var/lib/shadowcypher-guard/setup-code.txt
+boot=/boot/firmware/shadowcypher-setup.txt
+if [[ -s "$code" ]]; then
+    { echo "ShadowCypher Guard setup code: $(cat "$code")"
+      echo "Open https://shadowcypher.local/ and enter it to choose your password."; } > "$boot.tmp"
+    mv "$boot.tmp" "$boot"
+else
+    rm -f "$boot"
+fi

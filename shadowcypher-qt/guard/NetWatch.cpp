@@ -128,27 +128,14 @@ bool NetWatch::start() {
         problems << QStringLiteral("IPv6: ") + QString::fromLocal8Bit(std::strerror(errno));
     }
 
-    // DHCP offers come to port 68, where the box's own DHCP client may also be.
-    m_dhcp = new QUdpSocket(this);
-    if (m_dhcp->bind(QHostAddress::AnyIPv4, 68, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
-        m_dhcpMac = QByteArray(6, '\0');
-        for (char& c : m_dhcpMac) c = char(QRandomGenerator::system()->bounded(256));
-        m_dhcpMac[0] = char((quint8(m_dhcpMac[0]) & 0xfc) | 0x02);   // locally administered, not multicast
-        connect(m_dhcp, &QUdpSocket::readyRead, this, [this]() {
-            while (m_dhcp->hasPendingDatagrams()) {
-                const QNetworkDatagram d = m_dhcp->receiveDatagram();
-                if (const auto o = shadow::parseDhcpOffer(d.data(), m_dhcpXid, d.senderAddress().toIPv4Address()))
-                    m_offers.append(*o);
-            }
-        });
-        connect(&m_dhcpTimer, &QTimer::timeout, this, &NetWatch::dhcpProbe);
-        m_dhcpTimer.start(m_settings.dhcpMinutes * 60 * 1000);
-        QTimer::singleShot(60000, this, &NetWatch::dhcpProbe);
-    } else {
-        problems << QStringLiteral("DHCP: ") + m_dhcp->errorString();
-        delete m_dhcp;
-        m_dhcp = nullptr;
-    }
+    // DHCP: asked every half hour. Port 68 is also the box's own DHCP
+    // client's, so it is held only for the few seconds of each check.
+    m_dhcpMac = QByteArray(6, '\0');
+    for (char& c : m_dhcpMac) c = char(QRandomGenerator::system()->bounded(256));
+    m_dhcpMac[0] = char((quint8(m_dhcpMac[0]) & 0xfc) | 0x02);   // locally administered, not multicast
+    connect(&m_dhcpTimer, &QTimer::timeout, this, &NetWatch::dhcpProbe);
+    m_dhcpTimer.start(m_settings.dhcpMinutes * 60 * 1000);
+    QTimer::singleShot(60000, this, &NetWatch::dhcpProbe);
 
     connect(&m_saveTimer, &QTimer::timeout, this, &NetWatch::saveState);
     m_saveTimer.start(5 * 60 * 1000);
@@ -157,7 +144,7 @@ bool NetWatch::start() {
     qInfo("[watch] %s %s (%s), router %s%s%s", qPrintable(m_iface), qPrintable(ipText(m_ip)),
           qPrintable(macText(m_mac)), m_gateway ? qPrintable(ipText(m_gateway)) : "none",
           m_error.isEmpty() ? "" : "; not watching: ", qPrintable(m_error));
-    return m_arpFd >= 0 || m_raFd >= 0 || m_dhcp;
+    return true;   // the DHCP check works on its own even without the raw sockets
 }
 
 bool NetWatch::sendFrame(const QByteArray& frame) {
@@ -281,11 +268,30 @@ void NetWatch::repairTick() {
 }
 
 void NetWatch::dhcpProbe() {
-    if (!m_dhcp) return;
+    if (m_dhcp) return;   // one at a time
+    m_dhcp = new QUdpSocket(this);
+    if (!m_dhcp->bind(QHostAddress::AnyIPv4, 68, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+        m_dhcpError = m_dhcp->errorString();
+        qWarning("[watch] DHCP check skipped: %s", qPrintable(m_dhcpError));
+        m_dhcp->deleteLater();
+        m_dhcp = nullptr;
+        return;
+    }
+    m_dhcpError.clear();
     m_offers.clear();
     m_dhcpXid = QRandomGenerator::system()->generate();
+    connect(m_dhcp, &QUdpSocket::readyRead, this, [this]() {
+        while (m_dhcp && m_dhcp->hasPendingDatagrams()) {
+            const QNetworkDatagram d = m_dhcp->receiveDatagram();
+            if (const auto o = shadow::parseDhcpOffer(d.data(), m_dhcpXid, d.senderAddress().toIPv4Address()))
+                m_offers.append(*o);
+        }
+    });
     m_dhcp->writeDatagram(shadow::buildDhcpDiscover(m_dhcpXid, m_dhcpMac), QHostAddress::Broadcast, 67);
     QTimer::singleShot(6000, this, [this]() {
+        m_dhcp->close();
+        m_dhcp->deleteLater();
+        m_dhcp = nullptr;
         m_lastDhcpMs = now();
         m_lastOffers = QJsonArray();
         for (const shadow::DhcpOffer& o : std::as_const(m_offers)) {
@@ -375,7 +381,7 @@ QJsonObject NetWatch::status() const {
                   {QStringLiteral("router_mac"), m_arp ? macText(m_arp->gatewayMac()) : QString()},
                   {QStringLiteral("arp_watch"), m_arpFd >= 0},
                   {QStringLiteral("ipv6_watch"), m_raFd >= 0},
-                  {QStringLiteral("dhcp_probe"), m_dhcp != nullptr},
+                  {QStringLiteral("dhcp_probe"), m_dhcpError.isEmpty()},
                   {QStringLiteral("repair"), m_settings.repair},
                   {QStringLiteral("repairing"), m_repairing},
                   {QStringLiteral("repairs_sent"), m_repairsSent},
