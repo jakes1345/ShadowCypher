@@ -51,10 +51,15 @@ TlsIdentity createIdentity(const QStringList& names, QString* error) {
     X509_gmtime_adj(X509_getm_notBefore(cert.get()), -24 * 3600);
     X509_gmtime_adj(X509_getm_notAfter(cert.get()), 10L * 365 * 24 * 3600);
     X509_set_pubkey(cert.get(), key.get());
-    X509_NAME* subject = X509_get_subject_name(cert.get());
+    // A name of our own, copied into the certificate: newer OpenSSL hands out
+    // the certificate's own subject read-only.
+    std::unique_ptr<X509_NAME, Deleter<X509_NAME, X509_NAME_free>> name(X509_NAME_new());
+    X509_NAME* subject = name.get();
+    if (!subject) return fail("could not make a certificate name");
     const QByteArray cn = names.isEmpty() ? QByteArray("shadowcypher.local") : names.first().toLatin1();
     X509_NAME_add_entry_by_txt(subject, "O", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("ShadowCypher Guard"), -1, -1, 0);
     X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(cn.constData()), -1, -1, 0);
+    X509_set_subject_name(cert.get(), subject);
     X509_set_issuer_name(cert.get(), subject);
 
     QStringList alt;
