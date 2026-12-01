@@ -6,8 +6,13 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network)
 
 add_library(shadow_runtime STATIC
+    Blocklist.cpp Blocklist.h
+    BlocklistStore.cpp BlocklistStore.h
     CveEnrichment.cpp CveEnrichment.h
+    DnsFilter.cpp DnsFilter.h
+    DnsMessage.cpp DnsMessage.h
     HardwareWatch.cpp HardwareWatch.h
+    LanInfo.cpp LanInfo.h
     Process.cpp Process.h
     ShadowScript.cpp ShadowScript.h
     NativeTools.cpp NativeTools.h
@@ -29,4 +34,7 @@ if(BUILD_TESTING)
     target_compile_definitions(runtime_tests PRIVATE SHADOW_SCRIPT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../shadowscript")
     add_dependencies(runtime_tests shadowcypher-runtime)
     add_test(NAME runtime_tests COMMAND runtime_tests)
+    add_executable(dns_tests tests/DnsTests.cpp)
+    target_link_libraries(dns_tests PRIVATE shadow_runtime Qt6::Test)
+    add_test(NAME dns_tests COMMAND dns_tests)
 endif()
