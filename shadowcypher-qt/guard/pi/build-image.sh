@@ -1,11 +1,4 @@
-# The box's own lookups (block lists, the DNS-over-HTTPS servers' names) use
-# fixed resolvers, never the DNS the network hands out: once the router hands
-# out this box as the DNS server, it would otherwise be asking itself how to
-# reach its own upstream. Devices' lookups never go this way.
-install -d "$ROOT/etc/NetworkManager/conf.d"
-printf '[main]\ndns=none\n' > "$ROOT/etc/NetworkManager/conf.d/shadowcypher-dns.conf"
-rm -f "$ROOT/etc/resolv.conf" "$ROOT/etc/resolv.conf.orig" "$ROOT/etc/resolv.conf.build"
-printf 'nameserver 9.9.9.9\nnameserver 149.112.112.112\nnameserver 1.1.1.1\n' > "$ROOT/etc/resolv.conf"#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Builds the ShadowCypher Guard image for the Raspberry Pi (64-bit: Pi 5, Pi 4,
 # Pi 3, Zero 2 W): Raspberry Pi OS Lite with shadowcypher-guard built, tested
 # and installed as the only thing the box does.
@@ -71,9 +64,8 @@ echo "== Build and test the guard inside the image"
 chroot "$ROOT" /bin/bash -euxo pipefail <<'CHROOT'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-# What the guard needs to run stays; what it needs to build goes afterwards.
-apt-get install -y -q --no-install-recommends libqt6core6 libqt6network6 libssl3 avahi-daemon
-apt-mark manual libqt6core6 libqt6network6 libssl3 avahi-daemon
+apt-get install -y -q --no-install-recommends avahi-daemon
+apt-mark manual avahi-daemon
 BUILD_DEPS="cmake ninja-build g++ qt6-base-dev libssl-dev"
 apt-get install -y -q --no-install-recommends $BUILD_DEPS
 cmake -S /tmp/src -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -82,6 +74,12 @@ cmake --build /tmp/build --parallel "$(nproc)"
 ctest --test-dir /tmp/build --output-on-failure -R 'dns_tests|watch_tests|guard_tests'
 install -m 0755 /tmp/build/guard/shadowcypher-guard /usr/local/bin/shadowcypher-guard
 rm -rf /tmp/build
+# What the guard needs to run stays: the packages holding the libraries it
+# links and the TLS plugin Qt loads for HTTPS (package names change between
+# Debian releases, so they are read from the files, not written here).
+NEEDED="$(ldd /usr/local/bin/shadowcypher-guard | awk '/=> \//{print $3}' | xargs readlink -f)"
+NEEDED="$NEEDED $(find /usr/lib -path '*qt6/plugins/tls/*openssl*' -name '*.so')"
+dpkg -S $NEEDED | cut -d: -f1 | sort -u | xargs apt-mark manual
 apt-get purge -y -q $BUILD_DEPS
 apt-get autoremove -y -q --purge
 apt-get clean
@@ -117,8 +115,14 @@ systemctl mask userconfig.service 2>/dev/null || true
 CHROOT
 rm -f "$ROOT/boot/firmware/userconf.txt" "$ROOT/boot/firmware/ssh" "$ROOT/boot/firmware/ssh.txt"
 
-mv "$ROOT/etc/resolv.conf.orig" "$ROOT/etc/resolv.conf" 2>/dev/null || rm -f "$ROOT/etc/resolv.conf"
-rm -f "$ROOT/etc/resolv.conf.build"
+# The box's own lookups (block lists, the DNS-over-HTTPS servers' names) use
+# fixed resolvers, never the DNS the network hands out: once the router hands
+# out this box as the DNS server, it would otherwise be asking itself how to
+# reach its own upstream. Devices' lookups never go this way.
+install -d "$ROOT/etc/NetworkManager/conf.d"
+printf '[main]\ndns=none\n' > "$ROOT/etc/NetworkManager/conf.d/shadowcypher-dns.conf"
+rm -f "$ROOT/etc/resolv.conf" "$ROOT/etc/resolv.conf.orig" "$ROOT/etc/resolv.conf.build"
+printf 'nameserver 9.9.9.9\nnameserver 149.112.112.112\nnameserver 1.1.1.1\n' > "$ROOT/etc/resolv.conf"
 cleanup_mounts() {
     for m in boot/firmware dev/pts dev proc sys run tmp/src; do umount "$ROOT/$m"; done
     umount "$ROOT"
