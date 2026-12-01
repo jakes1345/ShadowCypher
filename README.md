@@ -55,7 +55,7 @@ Ghost mode is the only part that needs root. Turning it on or off runs `shadowcy
 | Threat Intel | Recent CVEs from NVD, and a local package audit with `arch-audit` (falls back to `pacman -Q`) |
 | OSINT | `whois`, `dig`, theHarvester, subfinder, amass and Shodan lookups on a domain or IP |
 | Vuln | Runs nikto, sqlmap, nmap NSE scripts and searchsploit |
-| Counter-Intel | Checks for ARP spoofing, promiscuous interfaces, DNS leaks, rogue DHCP, TLS interception and traffic anomalies |
+| Counter-Intel | Checks for ARP spoofing, promiscuous interfaces, DNS leaks, rogue DHCP, TLS interception and traffic anomalies, and for remote-control software (AnyDesk, TeamViewer, RustDesk, Chrome Remote Desktop, NoMachine, GNOME Remote Desktop, xrdp, VNC servers) running or installed. Also checks a password against Have I Been Pwned's leaked-password lists, sending only the first 5 characters of its SHA-1 hash |
 | Arsenal | Shows which of 24 security tools are installed, with an install hint for each missing one |
 | AI Assistant | Chat with a local Ollama model through the daemon |
 | ShadowScript | Write and run missions in the ShadowScript language |

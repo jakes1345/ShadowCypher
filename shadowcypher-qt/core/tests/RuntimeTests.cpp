@@ -1,5 +1,7 @@
 #include "CveEnrichment.h"
 #include "HardwareWatch.h"
+#include "PwnedPasswords.h"
+#include "RemoteAccess.h"
 #include "NativeTools.h"
 #include "MissionRunner.h"
 #include "Process.h"
@@ -622,6 +624,75 @@ private slots:
                     "U: Uniq=34:88:5d:11:22:33\n"
                     "B: KEY=10000 0 7 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe\n";
         QVERIFY(!fx.at("1-7").keyboard);
+    }
+    void pwnedPasswordsSendsOnlyFiveCharactersOfTheHash() {
+        // SHA-1 of "password" is 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8.
+        const auto s = PwnedPasswords::split(QStringLiteral("password"));
+        QCOMPARE(s.prefix, QString("5BAA6"));
+        QCOMPARE(s.suffix, QString("1E4C9B93F3F0682250B6CF8331B7EE68FD8"));
+        QCOMPARE(PwnedPasswords::rangeUrl(s.prefix).toString(), QString("https://api.pwnedpasswords.com/range/5BAA6"));
+        QVERIFY(!PwnedPasswords::rangeUrl(s.prefix).toString().contains(s.suffix));
+        // Non-ASCII passwords are hashed as UTF-8, as the service does.
+        QCOMPARE(PwnedPasswords::split(QString::fromUtf8("pässwörd")).prefix.size(), 5);
+    }
+    void pwnedPasswordsFindsTheSuffixInTheRange() {
+        const QByteArray range =
+            "003D68EB55068C33ACE09247EE4C639306B:3\r\n"
+            "1E4C9B93F3F0682250B6CF8331B7EE68FD8:10434004\r\n"
+            "1E4CA2F17C24C2C9A23B5C4C6A5E1E52D3B:0\r\n";
+        QCOMPARE(PwnedPasswords::count(QStringLiteral("1E4C9B93F3F0682250B6CF8331B7EE68FD8"), range), qint64(10434004));
+        QCOMPARE(PwnedPasswords::count(QStringLiteral("1e4c9b93f3f0682250b6cf8331b7ee68fd8"), range), qint64(10434004));
+        // A padding entry, and a suffix not listed, both mean not found.
+        QCOMPARE(PwnedPasswords::count(QStringLiteral("1E4CA2F17C24C2C9A23B5C4C6A5E1E52D3B"), range), qint64(0));
+        QCOMPARE(PwnedPasswords::count(QStringLiteral("FFFFF"), range), qint64(0));
+        QCOMPARE(PwnedPasswords::count(QStringLiteral("ABC"), QByteArray()), qint64(0));
+        QVERIFY(PwnedPasswords::verdict(0).startsWith("Not found"));
+        QVERIFY(PwnedPasswords::verdict(3).startsWith("Found"));
+    }
+    void remoteAccessFindsRunningAndInstalledTools() {
+        QTemporaryDir dir;
+        auto put = [&](const QString& rel, const QByteArray& data) {
+            QDir().mkpath(QFileInfo(dir.filePath(rel)).path());
+            QFile f(dir.filePath(rel)); f.open(QIODevice::WriteOnly); f.write(data);
+        };
+        put("proc/1/comm", "systemd\n"); put("proc/1/cmdline", QByteArray("/sbin/init\0splash\0", 18));
+        put("proc/812/comm", "anydesk\n"); put("proc/812/cmdline", QByteArray("/usr/bin/anydesk\0--service\0", 27));
+        // comm stops at 15 characters; the command line has the full name.
+        put("proc/900/comm", "chrome-remote-d\n");
+        put("proc/900/cmdline", QByteArray("/opt/google/chrome-remote-desktop/chrome-remote-desktop-host\0", 62));
+        put("proc/self/comm", "ignored\n");
+        put("units/teamviewerd.service", "[Unit]\n");
+        put("units/chrome-remote-desktop@.service", "[Unit]\n");
+        put("units/ssh.service", "[Unit]\n");
+        put("bin/x11vnc", "#!/bin/sh\n");
+        const QStringList programs = runningPrograms(dir.filePath("proc"));
+        QVERIFY(programs.contains("anydesk"));
+        QVERIFY(programs.contains("chrome-remote-desktop-host"));
+        QVERIFY(!programs.contains("ignored"));
+        const QStringList units = installedUnits({dir.filePath("units"), dir.filePath("missing")});
+        const QStringList cmds = installedCommands({dir.filePath("bin")}, {"x11vnc", "anydesk"});
+        QCOMPARE(cmds, QStringList({"x11vnc"}));
+        const auto found = findRemoteTools(programs, units, cmds);
+        QStringList names;
+        for (const auto& f : found) names << f.name;
+        QCOMPARE(names, QStringList({"AnyDesk", "TeamViewer", "Chrome Remote Desktop", "a VNC server"}));
+        QVERIFY(found[0].running);
+        QVERIFY(!found[1].running);
+        QVERIFY(found[1].evidence.contains("unit teamviewerd.service"));
+        QVERIFY(found[2].running && found[2].evidence.contains("unit chrome-remote-desktop@.service"));
+        const auto v = judgeRemoteTools(found);
+        QCOMPARE(v.status, QString("warning"));
+        QVERIFY(v.detail.contains("AnyDesk, running"));
+        QVERIFY(v.detail.contains("TeamViewer, installed"));
+        // An SSH server is not on the list: it is not a screen-sharing tool.
+        QVERIFY(!v.detail.contains("ssh"));
+    }
+    void remoteAccessOnACleanComputerIsOk() {
+        const auto v = judgeRemoteTools(findRemoteTools({"systemd", "bash", "firefox", "remmina"}, {"ssh.service"}, {}));
+        QCOMPARE(v.status, QString("ok"));
+        QVERIFY(v.detail.startsWith("No remote-control software found"));
+        // Lookalikes are not matches.
+        QVERIFY(findRemoteTools({"anydesk-helper-notes", "xrdp-like"}, {"anydesk.service.bak", "vncserver.service"}, {}).isEmpty());
     }
     void mcpProtocol() {
         Protocol protocol{NativeTools{}};
