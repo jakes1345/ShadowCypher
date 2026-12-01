@@ -7,6 +7,8 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network)
 
 add_library(shadow_runtime STATIC
     CveEnrichment.cpp CveEnrichment.h
+    PwnedPasswords.cpp PwnedPasswords.h
+    RemoteAccess.cpp RemoteAccess.h
     HardwareWatch.cpp HardwareWatch.h
     Process.cpp Process.h
     ShadowScript.cpp ShadowScript.h
