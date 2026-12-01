@@ -1,0 +1,15 @@
+[Unit]
+Description=ShadowCypher Guard status on the box's screen
+After=shadowcypher-guard.service
+
+[Service]
+ExecStart=/usr/local/bin/shadowcypher-console
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

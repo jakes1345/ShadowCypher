@@ -1,0 +1,6 @@
+[Unit]
+Description=Copy the ShadowCypher Guard setup code to the boot partition
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/shadowcypher-setup-code
