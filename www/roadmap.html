@@ -31,71 +31,40 @@
 
     <h2 style="color: var(--success);">// SHIPPED</h2>
     <div class="col">
-        <div class="item shipped"><span class="tag ship">DONE</span>Open-source CLI toolkit (32+ tactical scripts)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Sign-up / sign-in / sign-out + email confirmation + password reset</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Per-user API keys (rotate / revoke)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Guardian agent (Python daemon, ARP scan, anomaly detection)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Real-time dashboard (devices, scans, incidents, auto-refresh)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Stripe billing — Guardian Pro $9.99/mo + Operator $49/mo (live)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Annual plan pricing (20% off monthly)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>14-day Pro trial, plan-gated features, monthly AI quota</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Email notifications via Resend</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>AI security assistant (platform / BYOK / self-hosted Ollama)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Outbound webhooks (Slack/Discord/PagerDuty/HTTPS, HMAC-signed)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Team / family accounts (Operator-only owner, plan inheritance)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>PWA — installable, offline shell, web-push receiver</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>GDPR data export + account self-delete</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Per-user audit log (sign-ins, key changes, deletions)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Onboarding wizard, status page, public docs, comparison table</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>2FA / TOTP via Supabase MFA</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>shadow-cli OAuth login (RFC 8628 device flow — no more paste-key)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Referral program — +30 days Pro per referred subscriber</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Desktop app (Qt6 C++): Dashboard, Network Guardian, Counter-Intelligence, CVE Feed, Ghost mode, Mail, Chat, Drive, Calendar, OSINT, Arsenal, Shadow AI and ShadowScript pages, plus a background daemon</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Desktop sign-in through the browser (device approval), or paste an API key</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>CVE feed with EPSS and CISA KEV enrichment, matched against your own device inventory</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Shadow AI assistant: hosted, bring-your-own-key, or local models, with local models scored on the assistant's own questions</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Zero-access encryption: the password is split client-side and the OpenPGP identity key never leaves your device</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Shadow Mail: addresses at shadowcypher.site, internal delivery between users, outbound through Resend</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Encrypted chat (WebSocket rooms), file drive and calendar</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Web app: sign-up and sign-in, 2FA / TOTP, per-user API keys, audit log, onboarding, team accounts and referrals</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Outbound webhooks (Slack, Discord, PagerDuty and others, HMAC-signed) and email notifications</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Privacy you can check: full account deletion, complete data export, enforced retention, no third-party requests</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Android app: native Guardian app (dashboard, incidents, CVEs, devices, missions, AI chat) and the Shadow voice assistant with on-device speech recognition</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Guardian agent for Linux and macOS (still available through the install script; no new features planned)</div>
+        <div class="item shipped"><span class="tag ship">DONE</span>Open-source CLI toolkit and ShadowScript missions</div>
     </div>
 
-    <h2 style="color: var(--success);">// RECENTLY SHIPPED</h2>
+    <h2 style="color: var(--warning);">// IN DEVELOPMENT</h2>
     <div class="col">
-        <div class="item shipped"><span class="tag ship">DONE</span>Android app — ShadowCypher Guardian APK (Capacitor, GitHub Releases)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Shadow Android app — replaces Bixby/Google Assistant; on-device Vosk STT + offline fallback</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Splunk / Datadog / ConnectWise / PagerDuty / OpsGenie webhook templates</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>CVE alert matching — device-scoped CVE feed matched against your network inventory (hourly cron)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Phishing Forge — 35 enterprise phishing templates, live PHP server, credential capture (desktop app)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>C2 Command Center — multi-listener control, session manager, payload generator (desktop app)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>ShadowScript runtime — lexer, parser, interpreter, engine CLI</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>ShadowOS v0.1.0 — Arch-based live/installable ISO. Hyprland, 250+ packages, 6 hot-swap modes, ShadowCypher + Ollama pre-installed. ISO builds verified at ~7.4 GB.</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>RAG knowledge base (1593 chunks) — live context injection for AI security teams</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Gemma 4 local model — shadow-gemma4 modelfile, Ollama sovereign config (no telemetry)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Tauri desktop auto-update — Windows/macOS builds check releases.shadowcypher.site on launch and install silently in background</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Linux desktop packaging — hicolor icon theme registration, <code>shadowcypher --update</code> self-upgrade, Tauri .deb/.AppImage CI builds</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>AES-256-GCM encryption — full Fernet→GCM migration; 12-byte random nonce, auth tag verification, sentinel-based key validation</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Guardian agent auto-update — daemon polls GitHub releases every 24h; SHA256-verified atomic self-replace + auto-restart; <code>shadow-agent update</code> for on-demand upgrades</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Counter-intelligence engine — MITM/ARP spoofing detection, SSL interception (cert fingerprint pinning), DNS leak analysis, rogue DHCP discovery, promiscuous interface detection, traffic anomaly scan, and OSINT self-audit (HIBP breach check, Tor exit node status, public IP exposure)</div>
+        <div class="item now"><span class="tag now">NOW</span>ShadowOS: Arch-based live and installable ISO that ships the Qt6 desktop app. Builds from source today; not yet released as a download</div>
     </div>
 
-    <h2 style="color: var(--success);">// RECENTLY SHIPPED</h2>
+    <h2 style="color: var(--accent-primary);">// NEXT</h2>
     <div class="col">
-        <div class="item shipped"><span class="tag ship">DONE</span>Qt6 C++ native desktop app — replaces GTK3 Python UI; compiled binary, instant startup, HiDPI rendering. Full page suite: Dashboard (arc gauges), Network Guardian (device table, incident feed), Counter-Intelligence (7 live detectors), Arsenal (24-tool status grid), AI Assistant (chat), ShadowScript (mission runner + editor)</div>
-        <div class="item shipped"><span class="tag ship">DONE</span>Shadow daemon (IPC server) — JSON-RPC 2.0 Unix socket bridge connecting Qt6 UI to all Python modules (guardian, counter-intel, AI engine, ShadowScript interpreter)</div>
+        <div class="item next"><span class="tag next">NEXT</span>ShadowOS public ISO release: a verified download, so you don't have to build it yourself</div>
+        <div class="item next"><span class="tag next">NEXT</span>Offline CVE database: a local snapshot so CVE lookups work without internet</div>
     </div>
 
-    <h2 style="color: var(--accent-primary);">// NEXT — active development</h2>
+    <h2 style="color: #888;">// LATER</h2>
     <div class="col">
-        <div class="item next"><span class="tag next">NEXT</span>Qt6 Settings page — API key manager, Ollama endpoint config, notification prefs</div>
-        <div class="item next"><span class="tag next">NEXT</span>Qt6 encrypted chat — QWebSocket E2E chat with AES-256-GCM (replaces broken GTK3 chat)</div>
-        <div class="item next"><span class="tag next">NEXT</span>WinUI 3 C# app — Windows-native ShadowCypher using Microsoft's open-source Fluent UI framework, same Python daemon via IPC</div>
-        <div class="item next"><span class="tag next">NEXT</span>ShadowOS public ISO release — host verified ISO on CDN or GitHub LFS so users can download without building</div>
-        <div class="item next"><span class="tag next">NEXT</span>Shadow wake word — background service listens for "Hey Shadow" without draining battery (openWakeWord via ONNX Runtime)</div>
+        <div class="item later"><span class="tag later">LATER</span>Guardian vault: local-first password, ID and TOTP vault, a sovereign alternative to 1Password and Bitwarden</div>
+        <div class="item later"><span class="tag later">LATER</span>ShadowOS OTA updates and an ARM build (Raspberry Pi 5)</div>
+        <div class="item later"><span class="tag later">LATER</span>ShadowScript browser IDE in the web app</div>
+        <div class="item later"><span class="tag later">LATER</span>iOS: install the web app to the home screen, same backend</div>
     </div>
 
-    <h2 style="color: var(--text-secondary);">// LATER — planned</h2>
-    <div class="col">
-        <div class="item later"><span class="tag later">LATER</span>ShadowOS ARM build — Raspberry Pi 5 / Apple Silicon QEMU target</div>
-        <div class="item later"><span class="tag later">LATER</span>ShadowOS OTA updates — in-ISO update mechanism so you don't need to re-flash for new versions</div>
-        <div class="item later"><span class="tag later">LATER</span>Windows Guardian agent — native .exe version (currently Linux / macOS / WSL2)</div>
-        <div class="item later"><span class="tag later">LATER</span>ShadowScript browser IDE — syntax highlighting, mission runner, .shadow file editor in the web dashboard</div>
-        <div class="item later"><span class="tag later">LATER</span>iOS PWA — install the web dashboard as a home screen app on iPhone (same Supabase backend, no App Store)</div>
-        <div class="item later"><span class="tag later">LATER</span>Offline CVE database — local SQLite snapshot of NVD so CVE lookups work without internet</div>
-        <div class="item later"><span class="tag later">LATER</span>Guardian vault — local-first password/ID/TOTP vault, sovereign alternative to 1Password/Bitwarden</div>
-    </div>
 
     <p style="margin-top:60px; color: var(--text-secondary); font-size: 0.85rem;">
         Want something not listed? Open an issue on <a href="https://github.com/jakes1345/ShadowCypher/issues" style="color:var(--accent-primary);">GitHub</a> or email <a href="mailto:hello@shadowcypher.site" style="color:var(--accent-primary);">hello@shadowcypher.site</a>.
