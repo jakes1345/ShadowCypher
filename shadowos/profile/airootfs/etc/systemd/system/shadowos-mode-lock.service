@@ -1,0 +1,14 @@
+[Unit]
+Description=Hold the network closed until the saved privacy mode is restored
+ConditionPathExists=/var/lib/shadowos/current-mode
+Wants=network-pre.target
+Before=network-pre.target NetworkManager.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/shadowos-mode-restore lock
+
+[Install]
+WantedBy=multi-user.target

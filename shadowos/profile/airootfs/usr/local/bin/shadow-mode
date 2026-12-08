@@ -63,6 +63,10 @@ apply_mode() {
     # Run mode's apply.sh — each mode owns its own implementation
     [[ -x "$profile/apply.sh" ]] && "$profile/apply.sh"
 
+    # The mode is fully in place: lift the boot-time hold if it is still there
+    # (see shadowos-mode-restore).
+    nft delete table inet shadow_bootlock 2>/dev/null || true
+
     echo "$mode" > "$STATE_FILE"
 
     # Sync Waybar/Hypr theme to mode personality

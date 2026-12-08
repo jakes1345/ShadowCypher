@@ -63,7 +63,8 @@ printf "\n${W}${B}Three keys to know${R}\n\n"
 printf "  ${G}${B}SUPER + D${R}        app launcher\n"
 printf "  ${G}${B}SUPER + Return${R}   terminal\n"
 printf "  ${G}${B}SUPER + M${R}        mode picker  ${S}(or: shadow-mode <name>)${R}\n\n"
-printf "  ${S}Full tour any time:${R} ${G}SUPER + F1${R}  ${S}or${R}  ${G}shadowos-tour${R}\n\n"
+printf "  ${S}Full tour any time:${R} ${G}SUPER + F1${R}  ${S}or${R}  ${G}shadowos-tour${R}\n"
+printf "  ${S}Make it yours (starting mode, DNS, apps, local AI):${R} ${G}shadowos-setup${R}\n\n"
 line
 
 # ── stamp ────────────────────────────────────────────────────────────────────
