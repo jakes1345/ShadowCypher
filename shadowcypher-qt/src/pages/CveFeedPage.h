@@ -6,6 +6,7 @@
 #include <QTextEdit>
 #include <QPushButton>
 #include <QLabel>
+#include <QTimer>
 #include <QSpinBox>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -19,6 +20,8 @@ public:
 
 private slots:
     void fetchRecent();
+    void startSync();
+    void pollSync();
     void startScan();
     void doSearch();
     void onIpcResult(int id, QJsonObject result);
@@ -33,6 +36,8 @@ private:
     // ── Recent tab ───────────────────────────────────────
     QSpinBox*     m_daysBox;
     QPushButton*  m_fetchBtn;
+    QPushButton*  m_syncBtn;
+    QTimer*       m_syncTimer;
     QLabel*       m_recentStatusLbl;
     QTableWidget* m_recentTable;
     QTextEdit*    m_recentDetail;
@@ -55,6 +60,8 @@ private:
     int  m_recentReqId = -1;
     int  m_searchReqId = -1;
     int  m_scanReqId   = -1;
+    int  m_syncReqId   = -1;
+    int  m_syncPollId  = -1;
     bool m_scanning    = false;
 
     void buildUi();
