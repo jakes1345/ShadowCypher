@@ -22,11 +22,14 @@
                 window.location.replace('/?ref=' + encodeURIComponent(code));
                 return;
             }
-
-            // Everything else: redirect to home (SPA handles it)
-            window.location.replace('/');
         })();
     </script>
 </head>
-<body>Redirecting…</body>
+<body>
+    <div style="text-align:center;line-height:2;">
+        <div style="color:#fff;font-size:1.2rem;">Page not found</div>
+        <div>That address isn't part of ShadowCypher.</div>
+        <div><a href="/" style="color:#b44aff;">Home</a> · <a href="/app/" style="color:#b44aff;">Web app</a> · <a href="/docs.html" style="color:#b44aff;">API docs</a></div>
+    </div>
+</body>
 </html>

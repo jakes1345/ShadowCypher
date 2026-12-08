@@ -3002,7 +3002,7 @@
         async function leaveTeam(team_id) {
             if (!confirm('Leave this team? You will lose any plan inheritance from it.')) return;
             try {
-                await callApi('/v1/teams/leave', { method: 'POST', body: JSON.stringify({ team_id }) });
+                await callApi('/v1/teams/leave', { method: 'DELETE', body: JSON.stringify({ team_id }) });
                 cliPrint('Left team.', 'var(--success)');
                 loadTeams();
             } catch (err) {
