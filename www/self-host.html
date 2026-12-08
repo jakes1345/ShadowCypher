@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Self-Host ShadowCypher — Docker & Kubernetes Deployment Guide</title>
-<meta name="description" content="Run ShadowCypher on your own infrastructure. Docker Compose, Kubernetes, and bare-metal deployment guides for the open-source security platform."/>
+<title>Self-Host ShadowCypher: desktop app, agent, local AI and API</title>
+<meta name="description" content="Run ShadowCypher yourself: build the Linux desktop app, install the Guardian agent, use local AI with Ollama, and deploy your own copy of the API."/>
 <link rel="icon" href="/icon-192.png"/>
 <link href="/vendor/fonts/fonts.css" rel="stylesheet">
 <style>
@@ -56,92 +56,35 @@ footer a{color:var(--accent-primary);text-decoration:none;margin:0 12px;}
 <main>
   <div style="font-family:var(--font-mono);font-size:0.7rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:16px;">// SELF-HOST GUIDE</div>
   <h1>Run ShadowCypher on <span>Your Infrastructure</span></h1>
-  <p class="subtitle">Three paths to full sovereignty: Docker Compose for a single machine, Kubernetes for scale, or bare metal if you want maximum control. No cloud dependency required.</p>
+  <p class="subtitle">What you can run yourself today: the desktop app, the Guardian agent, local AI with Ollama, and your own copy of the API. There is no Docker or Kubernetes package yet.</p>
 
-  <h2>// PREREQUISITES</h2>
-  <table>
-    <tr><th>Requirement</th><th>Version</th><th>Notes</th></tr>
-    <tr><td>Docker</td><td>24+</td><td>Docker Desktop or Docker Engine</td></tr>
-    <tr><td>Docker Compose</td><td>v2+</td><td>Bundled with Docker Desktop</td></tr>
-    <tr><td>RAM</td><td>4 GB min</td><td>8 GB recommended if running Ollama AI</td></tr>
-    <tr><td>Disk</td><td>10 GB</td><td>More if downloading AI models</td></tr>
-    <tr><td>OS</td><td>Linux / macOS / Windows WSL2</td><td>ARM64 supported (Apple Silicon, Pi 5)</td></tr>
-  </table>
+  <h2>// DESKTOP APP <span class="tag easy">LINUX</span></h2>
+  <p>The desktop app is C++ with Qt6. Build it from source; you need CMake, Ninja, and the Qt6 base and WebSockets development packages.</p>
+  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>git clone https://github.com/jakes1345/ShadowCypher.git
+cd ShadowCypher
+cmake -S shadowcypher-qt -B build -G Ninja
+cmake --build build
 
-  <h2>// OPTION 1 — DOCKER COMPOSE <span class="tag easy">RECOMMENDED</span></h2>
-  <p>The fastest path. Runs the Guardian agent, a local web UI, and optionally Ollama for AI — all in isolated containers.</p>
+<span class="comment"># Start the background daemon, then the app</span>
+./build/daemon/shadowcypher-daemon &amp;
+./build/shadowcypher</pre>
+  <p>Network monitoring, the CVE feed and Ghost Mode run on your machine. The CVE feed keeps a saved copy, so it still opens without internet. Mail, chat and drive use your account on the API.</p>
 
-  <div class="step">
-    <div class="step-num">01</div>
-    <div class="step-body">
-      <h3>Clone the repository</h3>
-      <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>git clone https://github.com/jakes1345/ShadowCypher.git
-cd ShadowCypher</pre>
-    </div>
-  </div>
+  <h2>// GUARDIAN AGENT</h2>
+  <p>A small Python program for machines where you don't run the desktop app. It scans the local network and reports devices and incidents to your dashboard. It still works, but it gets no new features.</p>
+  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>curl -sSL https://shadowcypher.site/agent/install.sh | bash
+shadow-agent init
+shadow-agent run</pre>
+  <p>Its settings are in <code>~/.shadowcypher/config.json</code>. Set <code>api_base</code> there to point it at your own backend.</p>
 
-  <div class="step">
-    <div class="step-num">02</div>
-    <div class="step-body">
-      <h3>Configure environment</h3>
-      <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>cp config.example.json config.json
-<span class="comment"># Edit config.json — set your API key from shadowcypher.site/account</span>
-nano config.json</pre>
-      <p>The only required field is <code>api_key</code>. Everything else has sensible defaults.</p>
-    </div>
-  </div>
+  <h2>// LOCAL AI (OLLAMA) <span class="tag med">OPTIONAL</span></h2>
+  <p>Run the assistant on your own hardware so no question leaves your machine. Install <a href="https://ollama.com">Ollama</a>, then pull a model. A GPU or Apple Silicon makes it much faster.</p>
 
-  <div class="step">
-    <div class="step-num">03</div>
-    <div class="step-body">
-      <h3>Start the stack</h3>
-      <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>docker compose up -d</pre>
-      <p>This starts the Guardian agent in the background. It will begin scanning your network within 30 seconds and reporting to your dashboard.</p>
-    </div>
-  </div>
-
-  <div class="step">
-    <div class="step-num">04</div>
-    <div class="step-body">
-      <h3>Verify it's running</h3>
-      <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>docker compose logs -f shadowcypher-ui</pre>
-      <p>You should see <code>Guardian agent active — scanning network</code> within a minute. Your devices will appear at <a href="https://shadowcypher.site" target="_blank">shadowcypher.site → Guardian</a>.</p>
-    </div>
-  </div>
-
-  <h2>// WITH LOCAL AI (OLLAMA) <span class="tag med">OPTIONAL</span></h2>
-  <p>Add AI capabilities without sending any data to the cloud. Requires a GPU or Apple Silicon for reasonable speed.</p>
-
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># docker-compose.override.yml — add this file to enable Ollama</span>
-services:
-  ollama:
-    image: ollama/ollama:latest
-    container_name: shadowcypher_ollama
-    volumes:
-      - ollama_data:/root/.ollama
-    ports:
-      - "11434:11434"
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: [gpu]   <span class="comment"># remove if no GPU</span>
-
-  shadowcypher-ui:
-    environment:
-      - OLLAMA_HOST=http://ollama:11434
-
-volumes:
-  ollama_data:</pre>
-
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># Pull and start</span>
-docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
-
-<span class="comment"># Pull the suggested assistant model (4.9 GB)</span>
-docker exec shadowcypher_ollama ollama pull llama3.1:8b
+  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># The suggested assistant model (4.9 GB)</span>
+ollama pull llama3.1:8b
 
 <span class="comment"># Short on memory? This one is half the size and about twice as fast</span>
-docker exec shadowcypher_ollama ollama pull phi4-mini</pre>
+ollama pull phi4-mini</pre>
 
   <h3>Which model</h3>
   <p>We score local models on 66 questions a ShadowCypher user would ask, sent through the assistant's own prompt. An answer counts only if it states the right facts, stays short, and names no device or address that is not in your data. Results from November 2026, on a 4-core CPU with no GPU:</p>
@@ -156,82 +99,33 @@ docker exec shadowcypher_ollama ollama pull phi4-mini</pre>
   <p>When you point your shadowcypher.site account at your own Ollama server, the assistant uses <code>llama3.1:8b</code> if it is installed, then <code>phi4-mini</code>, then whatever chat model is there. The desktop app uses the model set as <code>ollama/model</code> in its config, or the first one installed. To score another model yourself, run <code>npm run eval</code> in <code>backend/api</code>.</p>
   <p>Foundation-Sec is Cisco's security-tuned model. Its answers are mostly right but long, and the assistant is asked for one to three sentences, so it scores lower here. If you want it anyway, do not rely on a plain <code>ollama pull</code>: the published file carries no chat template, so the model never receives its instructions. Create it from our model file instead:</p>
   <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>curl -fsSLO https://shadowcypher.site/ollama/foundation-sec.modelfile
-docker cp foundation-sec.modelfile shadowcypher_ollama:/tmp/
-docker exec shadowcypher_ollama ollama create foundation-sec -f /tmp/foundation-sec.modelfile</pre>
+ollama create foundation-sec -f foundation-sec.modelfile</pre>
   <p>Llama 3.1 and Foundation-Sec are Built with Llama, under the Llama 3.1 Community License. Phi-4-mini is under the MIT licence.</p>
 
-  <h2>// OPTION 2 — KUBERNETES <span class="tag med">ADVANCED</span></h2>
-  <p>For running ShadowCypher across a cluster or on a homelab with k3s/k8s.</p>
-
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># namespace</span>
-kubectl create namespace shadowcypher
-
-<span class="comment"># secret — your API key from shadowcypher.site</span>
-kubectl create secret generic shadowcypher-config \
-  --from-literal=api_key=sc_live_YOUR_KEY_HERE \
-  -n shadowcypher
-
-<span class="comment"># deploy guardian agent</span>
-kubectl apply -f https://shadowcypher.site/k8s/guardian.yaml -n shadowcypher
-
-<span class="comment"># check status</span>
-kubectl get pods -n shadowcypher</pre>
-
-  <div class="info">The Kubernetes manifest runs the Guardian agent as a DaemonSet so it monitors every node in your cluster. It reports device discovery and security incidents back to your dashboard in real time.</div>
-
-  <h2>// OPTION 3 — BARE METAL</h2>
-  <p>No Docker. Just Python 3.11+ on Linux or macOS.</p>
-
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># Install</span>
-git clone https://github.com/jakes1345/ShadowCypher.git
-cd ShadowCypher
-pip3 install -r requirements.txt
-
-<span class="comment"># Configure</span>
-cp config.example.json config.json
-nano config.json   <span class="comment"># add your api_key</span>
-
-<span class="comment"># Run Guardian agent</span>
-python3 shadowcypher/scripts/guardian.py run
-
-<span class="comment"># Or as a systemd service (Linux)</span>
-sudo cp shadowcypher.service /etc/systemd/system/
-sudo systemctl enable --now shadowcypher</pre>
-
-  <h2>// ENVIRONMENT VARIABLES</h2>
-  <table>
-    <tr><th>Variable</th><th>Default</th><th>Description</th></tr>
-    <tr><td><code>SC_API_KEY</code></td><td>—</td><td>Your shadowcypher.site API key (required)</td></tr>
-    <tr><td><code>SC_API_BASE</code></td><td><code>https://shadowcypher-api.shadowcypher.workers.dev</code></td><td>Override for self-hosted backend</td></tr>
-    <tr><td><code>SC_SCAN_INTERVAL</code></td><td><code>600</code></td><td>Seconds between network scans</td></tr>
-    <tr><td><code>OLLAMA_HOST</code></td><td><code>http://127.0.0.1:11434</code></td><td>Ollama endpoint for local AI</td></tr>
-    <tr><td><code>SC_LOG_LEVEL</code></td><td><code>INFO</code></td><td>DEBUG | INFO | WARNING | ERROR</td></tr>
-  </table>
-
   <h2>// SELF-HOST THE BACKEND (OPTIONAL)</h2>
-  <p>The backend API is a Cloudflare Worker. You can fork it and deploy your own instance in under 5 minutes.</p>
+  <p>The backend API is a Cloudflare Worker with a Supabase database. You can deploy your own copy.</p>
 
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button">cd backend/api
+  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>cd backend/api
 npm install
 
-<span class="comment"># Set secrets</span>
+<span class="comment"># Required secrets</span>
 npx wrangler secret put SUPABASE_URL
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
-npx wrangler secret put STRIPE_SECRET_KEY
-npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put SUPABASE_WEBHOOK_SECRET
+npx wrangler secret put NEON_DATABASE_URL
 npx wrangler secret put RESEND_API_KEY
 
 <span class="comment"># Deploy</span>
 npx wrangler deploy</pre>
 
-  <div class="warn">Self-hosting the backend requires your own Supabase project, Stripe account, and optionally Resend for email. See <a href="/docs.html">API Docs</a> for the full database schema.</div>
+  <div class="warn">You need your own Supabase project, with the SQL files in <code>backend/api/migrations</code> applied in order, a Neon database for the mirror, and Resend for email. Billing needs Stripe keys and the hosted assistant needs an Anthropic key; both are optional. You also need to replace the storage and domain settings in <code>wrangler.toml</code> with your own.</div>
 
   <h2>// UPDATES</h2>
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button"><span class="comment"># Docker Compose</span>
-docker compose pull && docker compose up -d
+  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># Desktop app</span>
+git pull &amp;&amp; cmake --build build
 
-<span class="comment"># Bare metal</span>
-git pull && pip3 install -r requirements.txt</pre>
+<span class="comment"># Guardian agent</span>
+shadow-agent update</pre>
 
   <h2>// GETTING HELP</h2>
   <p>Open an issue on <a href="https://github.com/jakes1345/ShadowCypher/issues">GitHub</a> or email <a href="mailto:hello@shadowcypher.site">hello@shadowcypher.site</a>. Check the <a href="/status.html">status page</a> if the cloud API seems down.</p>
