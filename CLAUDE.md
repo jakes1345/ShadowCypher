@@ -97,7 +97,7 @@ Required secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_WEBHOOK
 - Planning docs (`PHASE_*.md`, `*_IMPLEMENTATION.md`), which belong in notes, not the repo
 - IDE and tool configs (`.aider*`, `.cursor/`, `.crush/`)
 
-**Product directories on `main`:** `shadowcypher-qt/`, `www/`, `backend/`, `shadowos/`, `android/`, `blog/`. Supporting directories, each with a reason: `agent/` (Guardian agent, still offered), `assets/` and `packaging/` (used by the desktop and ShadowOS builds, and the Arch packages), `shadowscript/` (missions bundled with the desktop app). Anything else needs a reason.
+**Product directories on `main`:** `shadowcypher-qt/`, `www/`, `backend/`, `shadowos/`, `android/`. The blog lives in `www/blog/`. Supporting directories, each with a reason: `agent/` (Guardian agent, still offered), `assets/` and `packaging/` (used by the desktop and ShadowOS builds, and the Arch packages), `shadowscript/` (missions bundled with the desktop app). Anything else needs a reason.
 
 **Root-level files allowed:** LICENSE, README.md, CLAUDE.md, CONTRIBUTING.md, SECURITY.md, .gitignore. The website lives in `www/` only; don't put HTML, CSS, icons or other site files at the repo root.
 
