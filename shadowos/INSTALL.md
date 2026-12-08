@@ -51,7 +51,6 @@ Open the dock → click the **Install ShadowOS** icon (or run `shadowos-install`
 
 Once installed, `pacman -Syu` pulls updates from:
 - **Arch core/extra/multilib** — kernel, drivers, base packages
-- **BlackArch** — pentest tools
 - **ShadowOS** — our branding, scripts, configs, ShadowCypher app
 
 Or use the friendly wrapper:

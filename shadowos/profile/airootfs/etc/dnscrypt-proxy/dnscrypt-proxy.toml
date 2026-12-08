@@ -17,12 +17,12 @@ require_nolog = true
 require_nofilter = true
 
 # Trusted server list
+# Only resolvers that publish a no-logging policy and do not filter, to match
+# require_nolog and require_nofilter below. The old list named filtering and
+# account-based resolvers, which those two settings silently dropped.
 server_names = [
-    'cloudflare',
-    'cloudflare-ipv6',
-    'quad9-dnscrypt-ip4-filter-pri',
-    'nextdns',
-    'adguard-dns',
+    'quad9-dnscrypt-ip4-nofilter-pri',
+    'quad9-doh-ip4-port443-nofilter-pri',
     'mullvad-doh',
 ]
 
