@@ -58,17 +58,6 @@ docker run --rm --privileged --network=host \
     echo "Server = https://mirror.rackspace.com/archlinux/\$repo/os/\$arch" >> /etc/pacman.d/mirrorlist
     echo ">> Mirrors set."
 
-    # Bootstrap BlackArch
-    echo ">> Importing BlackArch keyring..."
-    curl -fsSL --retry 3 --connect-timeout 10 -o /tmp/strap.sh https://blackarch.org/strap.sh
-    if [[ $? -eq 0 && -f /tmp/strap.sh ]]; then
-        chmod +x /tmp/strap.sh
-        bash /tmp/strap.sh 2>&1 | tail -5
-        echo ">> BlackArch done."
-    else
-        echo ">> WARNING: BlackArch strap download failed — skipping"
-    fi
-
     # Bootstrap Chaotic-AUR — fetch key via HTTPS to avoid UDP keyserver hangs in Docker
     echo ">> Importing Chaotic-AUR keyring..."
     pacman-key --init 2>&1 | tail -2

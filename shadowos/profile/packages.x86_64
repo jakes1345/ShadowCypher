@@ -180,6 +180,13 @@ zram-generator
 
 # Installer
 calamares
+archinstall
+
+# Browser (the default in the Hyprland config and mimeapps.list)
+librewolf
+
+# Local AI (shadowos-ai-setup pulls the models; the service is off until then)
+ollama
 
 # Desktop integration
 gnome-keyring

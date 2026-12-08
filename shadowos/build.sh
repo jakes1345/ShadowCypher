@@ -111,6 +111,21 @@ else
   echo "   Installer source not found at $INSTALLER_SRC — skipping" >&2
 fi
 
+# ── Chaotic-AUR signing key ──────────────────────────────────────────────
+# profile/pacman.conf requires signed packages from every repository. The
+# image takes Calamares from Chaotic-AUR, so its key has to be in the keyring
+# before mkarchiso runs. Fetched over HTTPS: keyserver UDP hangs in containers.
+CHAOTIC_KEY=3056513887B78AEB
+if ! pacman-key --list-keys "$CHAOTIC_KEY" >/dev/null 2>&1; then
+  echo ">> Importing the Chaotic-AUR signing key"
+  KEY_FILE="$(mktemp)"
+  curl -fsSL --max-time 30 -o "$KEY_FILE" \
+    "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${CHAOTIC_KEY}&options=mr"
+  pacman-key --add "$KEY_FILE"
+  pacman-key --lsign-key "$CHAOTIC_KEY"
+  rm -f "$KEY_FILE"
+fi
+
 echo ">> Building ShadowOS ISO (mkarchiso)"
 mkarchiso -v -w "$WORK" -o "$OUT" "$PROFILE"
 
