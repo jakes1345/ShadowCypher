@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# shadowos-mode-restore — bring the saved ShadowOS mode back after a reboot.
+#
+# The mode's name survives a reboot (/var/lib/shadowos/current-mode) but its
+# firewall and Tor rules do not. Without this, the bar would still say
+# "privacy" while traffic left the machine directly.
+#
+#   lock    before the network starts: if the saved mode is privacy or ghost,
+#           block all outbound traffic until the mode is fully back.
+#   apply   once the network is up: run the saved mode, then lift the lock.
+#           If the mode cannot be applied, the lock stays (fail closed).
+set -u
+
+STATE=/var/lib/shadowos/current-mode
+MODE_DIR=/etc/shadowos/modes
+mode=$({ tr -d '[:space:]' < "$STATE"; } 2>/dev/null)
+mode=${mode:-normal}
+
+case "${1:-}" in
+    lock)
+        case "$mode" in privacy|ghost) ;; *) exit 0 ;; esac
+        nft -f - <<'NFT'
+table inet shadow_bootlock
+delete table inet shadow_bootlock
+table inet shadow_bootlock {
+    chain output {
+        type filter hook output priority -50; policy drop;
+        oifname "lo" accept
+        # DHCP, so the machine has an address by the time Tor starts
+        udp sport 68 udp dport 67 accept
+    }
+}
+NFT
+        echo "network held closed until $mode mode is restored"
+        ;;
+    apply)
+        [[ "$mode" == normal ]] && exit 0
+        if [[ ! -x "$MODE_DIR/$mode/apply.sh" ]]; then
+            echo "saved mode '$mode' has no apply script; leaving things as they are" >&2
+            exit 1
+        fi
+        if "$MODE_DIR/$mode/apply.sh"; then
+            nft delete table inet shadow_bootlock 2>/dev/null || true
+            echo "$mode mode restored"
+        else
+            echo "could not restore $mode mode; the network stays closed." >&2
+            echo "fix with: sudo shadow-mode $mode   (or: sudo shadow-mode normal)" >&2
+            exit 1
+        fi
+        ;;
+    *) echo "usage: shadowos-mode-restore lock|apply" >&2; exit 2 ;;
+esac

@@ -123,6 +123,12 @@ Disk encryption: tick "Encrypt system" on the installer's partition page. The in
 
 `shadow-mode status` shows the current mode, Tor, dnscrypt-proxy, the nftables tables and MAC addresses. There is also a `pentest` script in `etc/shadowos/modes/`, but `shadow-mode` doesn't accept it as a mode yet.
 
+The mode is kept across reboots. If it was privacy or ghost, the network is held closed at boot until the mode's Tor rules are back in place (`shadowos-mode-restore`), so there is no window where the bar says "privacy" and traffic goes out directly.
+
+## Personal setup
+
+`shadowos-setup` asks four things and applies them: the mode the machine starts in, which encrypted DNS resolvers to use (unfiltered, ad-blocking or malware-blocking), which optional apps to install, and whether to set up local AI. Nothing is downloaded unless you pick apps or AI. The answers are saved to `~/.config/shadowos/setup.conf`; copy that file to another machine and run `shadowos-setup --apply FILE` to get the same setup there. It is also in the settings menu.
+
 ## Live session login
 
 The live user is `shadow`. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.

@@ -5,6 +5,7 @@ set -euo pipefail
 WOFI_OPTS=(--dmenu --prompt "settings" --width 480 --height 420 --cache-file /dev/null)
 
 entries=(
+    "Personal setup (mode, DNS, apps, AI)"
     "Wi-Fi & connections"
     "Bluetooth"
     "Audio"
@@ -34,6 +35,9 @@ run_term() {
 }
 
 case "$pick" in
+    "Personal setup (mode, DNS, apps, AI)")
+        exec shadow-term --title "ShadowOS setup" -e shadowos-setup
+        ;;
     "Wi-Fi & connections")
         exec shadow-term -e nmtui
         ;;

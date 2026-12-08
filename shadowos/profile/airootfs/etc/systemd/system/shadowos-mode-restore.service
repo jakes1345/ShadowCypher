@@ -1,0 +1,14 @@
+[Unit]
+Description=Restore the saved ShadowOS mode after a reboot
+ConditionPathExists=/var/lib/shadowos/current-mode
+After=network.target nftables.service shadowos-mode-lock.service NetworkManager.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/local/bin/shadowos-mode-restore apply
+
+[Install]
+WantedBy=multi-user.target
