@@ -114,6 +114,19 @@ fi
 # ── BlackArch signing keys ───────────────────────────────────────────────
 # The image takes Calamares and secure-delete from BlackArch, and
 # profile/pacman.conf requires signed packages from every repository.
+# Keys this script adds are taken out again when it exits, so building an
+# image does not leave the build machine trusting extra repositories.
+ADDED_BLACKARCH=0
+ADDED_CHAOTIC=0
+remove_added_keys() {
+  if [[ "$ADDED_BLACKARCH" == 1 ]]; then bash "$HERE/import-blackarch-keyring.sh" --remove || true; fi
+  if [[ "$ADDED_CHAOTIC" == 1 ]]; then pacman-key --delete "$CHAOTIC_KEY" >/dev/null 2>&1 || true; fi
+}
+trap remove_added_keys EXIT
+
+if ! pacman-key --list-keys 4345771566D76038C7FEB43863EC0ADBEA87E4E3 >/dev/null 2>&1; then
+  ADDED_BLACKARCH=1
+fi
 bash "$HERE/import-blackarch-keyring.sh"
 
 # ── Chaotic-AUR signing key ──────────────────────────────────────────────
@@ -122,6 +135,7 @@ bash "$HERE/import-blackarch-keyring.sh"
 CHAOTIC_KEY=3056513887B78AEB
 if ! pacman-key --list-keys "$CHAOTIC_KEY" >/dev/null 2>&1; then
   echo ">> Importing the Chaotic-AUR signing key"
+  ADDED_CHAOTIC=1
   KEY_FILE="$(mktemp)"
   curl -fsSL --max-time 30 -o "$KEY_FILE" \
     "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${CHAOTIC_KEY}&options=mr"
