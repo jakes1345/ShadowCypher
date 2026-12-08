@@ -27,7 +27,8 @@ systemctl enable fail2ban.service
 systemctl enable systemd-timesyncd.service
 systemctl enable bluetooth.service
 systemctl enable shadowos-mac-randomize.service
-systemctl enable shadowos-firstboot.service
+# shadowos-firstboot is not enabled: it downloads things, so it only runs when
+# the user starts it (sudo shadowos-firstboot).
 systemctl disable sshd.service 2>/dev/null || true   # opt-in only — security OS
 systemctl enable dnscrypt-proxy.service 2>/dev/null || true
 systemctl disable tor.service 2>/dev/null || true

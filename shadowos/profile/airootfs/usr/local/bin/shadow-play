@@ -18,7 +18,7 @@ pick=$(printf '%s\n' \
 notify_missing() {
     local name="$1"
     notify-send -i dialog-information "ShadowOS Gaming" \
-        "$name is not installed yet. Connect to the network and wait for first-boot setup, or run: shadow-update" \
+        "$name is not installed. ShadowOS does not ship games; install it yourself with pacman or Flatpak." \
         2>/dev/null || true
 }
 
