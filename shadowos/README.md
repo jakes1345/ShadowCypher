@@ -26,7 +26,7 @@ LibreWolf is the browser. Ollama is installed but holds no models until you run 
 
 ## Privacy defaults
 
-- Every package repository must be signed. The build stops on an unsigned package.
+- Every package repository must be signed, and the build stops on an unsigned package. Two packages come from BlackArch (Calamares and secure-delete); the installed system does not have that repository enabled.
 - NetworkManager does not run its connectivity check, so joining a network contacts nothing on its own. It does not send the hostname to DHCP servers and uses temporary IPv6 addresses.
 - DNS goes through dnscrypt-proxy to resolvers that publish a no-logging policy and do not filter (Quad9 unfiltered and Mullvad).
 - MAC addresses are randomized at boot.
@@ -38,7 +38,7 @@ LibreWolf is the browser. Ollama is installed but holds no models until you run 
 shadowos/
 ├── profile/                              archiso profile
 │   ├── packages.x86_64                   package list
-│   ├── pacman.conf                       core, extra, multilib, chaotic-aur (signatures required)
+│   ├── pacman.conf                       core, extra, multilib, blackarch, chaotic-aur (signatures required)
 │   ├── profiledef.sh                     ISO name, boot modes, file permissions
 │   ├── airootfs/                         copied into the live root filesystem
 │   │   ├── etc/skel/.config/             default dotfiles (hypr, waybar, wofi, mako, foot, ghostty, ...)
@@ -56,6 +56,7 @@ shadowos/
 ├── installer/                            Qt6 installer (archinstall front end)
 ├── branding/                             wallpaper sources and desktop mock-ups
 ├── build.sh                              native build, wraps mkarchiso
+├── import-blackarch-keyring.sh           verifies and imports the keys for the two BlackArch packages
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
 ├── qemu-test.sh                          boots the newest ISO in QEMU

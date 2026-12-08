@@ -111,10 +111,14 @@ else
   echo "   Installer source not found at $INSTALLER_SRC — skipping" >&2
 fi
 
+# ── BlackArch signing keys ───────────────────────────────────────────────
+# The image takes Calamares and secure-delete from BlackArch, and
+# profile/pacman.conf requires signed packages from every repository.
+bash "$HERE/import-blackarch-keyring.sh"
+
 # ── Chaotic-AUR signing key ──────────────────────────────────────────────
-# profile/pacman.conf requires signed packages from every repository. The
-# image takes Calamares from Chaotic-AUR, so its key has to be in the keyring
-# before mkarchiso runs. Fetched over HTTPS: keyserver UDP hangs in containers.
+# Chaotic-AUR must be signed too, so its key has to be in the keyring before
+# mkarchiso runs. Fetched over HTTPS: keyserver UDP hangs in containers.
 CHAOTIC_KEY=3056513887B78AEB
 if ! pacman-key --list-keys "$CHAOTIC_KEY" >/dev/null 2>&1; then
   echo ">> Importing the Chaotic-AUR signing key"
