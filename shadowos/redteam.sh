@@ -148,7 +148,7 @@ SR 'uname -r' | grep -q 'hardened' && pass "kernel: linux-hardened active" || wa
 
 # ── 5. KEY SERVICES ───────────────────────────────────────────────────────
 section "5. KEY SERVICES"
-for svc in sddm NetworkManager nftables fail2ban dnscrypt-proxy sshd shadowos-mac-randomize shadowos-firstboot; do
+for svc in sddm NetworkManager nftables fail2ban dnscrypt-proxy sshd shadowos-mac-randomize; do
     state=$(SR "systemctl is-active $svc 2>/dev/null || echo missing")
     result=$(SR "systemctl show -p Result --value $svc 2>/dev/null")
     case "$state" in

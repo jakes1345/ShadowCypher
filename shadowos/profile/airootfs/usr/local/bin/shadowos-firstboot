@@ -1,127 +1,96 @@
 #!/usr/bin/env bash
-# ShadowOS first-boot one-shot.
-# Runs once on first boot, then stamps /var/lib/shadowos/firstboot.stamp.
-# Wired up via /etc/systemd/system/shadowos-firstboot.service (oneshot, multi-user.target).
+# shadowos-firstboot — optional extras, run by you, never on its own.
+#
+# ShadowOS does not contact anything until you ask it to. This script used to
+# run by itself on the first boot and download packages, themes and 14 GB of
+# AI models before you had a chance to turn on Tor or privacy mode. Now it runs
+# only when you start it:
+#
+#     sudo shadowos-firstboot
+#
+# It tells you what it will contact and waits for a yes. Pass --yes to skip
+# the question (the systemd unit does, for people who enable it on purpose).
 #
 # What it does:
-#   1. Wait for network
-#   2. Add Chaotic-AUR (for ghostty, librewolf, themes)
-#   3. Install AUR-only packages via Chaotic-AUR
-#   4. Install Bibata cursor
-#   5. Install testssl.sh (TLS auditor)
-#   6. Update mirror list with reflector
-#   7. Kick off AI model download in background
-#   8. Stamp
-
+#   1. Add the Chaotic-AUR repository (signed packages only)
+#   2. Install extras: the GTK theme, a screen recorder and testssl.sh
+#   3. Rank the pacman mirrors with reflector
 set -u
 
 LOG=/var/log/shadowos-firstboot.log
 STAMP=/var/lib/shadowos/firstboot.stamp
+CHAOTIC_KEY=3056513887B78AEB
+
+if [[ $EUID -ne 0 ]]; then
+    echo "Run it as root: sudo shadowos-firstboot" >&2
+    exit 1
+fi
+
+# The live session keeps its changes in memory; package installs would fill it.
+if [[ -f /etc/shadowos/live-iso ]]; then
+    echo "This is the live session. Install ShadowOS first, then run this."
+    exit 0
+fi
+
+if [[ "${1:-}" != "--yes" ]]; then
+    cat <<'MSG'
+ShadowOS optional extras
+
+This will contact, over your current connection:
+  - keyserver.ubuntu.com and chaotic.cx   (add the Chaotic-AUR repository)
+  - Arch and Chaotic-AUR package mirrors  (install the extras)
+  - archlinux.org                         (rank the mirrors)
+
+If you want that traffic to go through Tor, switch modes first:
+  shadow-mode privacy
+
+MSG
+    read -r -p "Continue? [y/N] " answer
+    [[ "$answer" =~ ^[Yy]$ ]] || { echo "Nothing was done."; exit 0; }
+fi
 
 mkdir -p /var/lib/shadowos
-exec >>"$LOG" 2>&1
+exec > >(tee -a "$LOG") 2>&1
+echo "ShadowOS extras — $(date -Iseconds)"
 
-# Skip on live ISO — cowspace is RAM-backed; package installs will OOM
-if [[ -f /etc/shadowos/live-iso ]]; then
-    echo "[$(date -Iseconds)] live ISO detected — skipping firstboot setup."
-    exit 0
-fi
-
-if [[ -f "$STAMP" ]]; then
-    echo "[$(date -Iseconds)] firstboot already ran; skipping."
-    exit 0
-fi
-
-echo "════════════════════════════════════════════════════════════════"
-echo "  ShadowOS first-boot — $(date -Iseconds)"
-echo "════════════════════════════════════════════════════════════════"
-
-# ── 1. Wait for network ──────────────────────────────────────────────────────
-echo "[*] Waiting for network..."
-for i in $(seq 1 30); do
-    if getent hosts archlinux.org >/dev/null 2>&1; then
-        echo "    network up after ${i}s"
-        break
-    fi
-    sleep 2
-done
-
-ONLINE=0
-if getent hosts archlinux.org >/dev/null 2>&1; then
-    ONLINE=1
-fi
-
-if [[ "$ONLINE" -eq 0 ]]; then
-    echo "[!] No network — skipping online setup."
-    exit 0
-fi
-
-# ── 2. Add Chaotic-AUR repo ──────────────────────────────────────────────────
+# ── 1. Chaotic-AUR repository ────────────────────────────────────────────────
 if ! grep -q "\[chaotic-aur\]" /etc/pacman.conf 2>/dev/null; then
-    echo "[*] Adding Chaotic-AUR repository..."
-    pacman-key --recv-key 3056513887B78AEB --keyserver keyserver.ubuntu.com 2>/dev/null || true
-    pacman-key --lsign-key 3056513887B78AEB 2>/dev/null || true
-    pacman -U --noconfirm \
-        'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst' \
-        'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst' \
-        2>&1 | tail -5 || true
-    cat >> /etc/pacman.conf << 'PACMAN'
+    echo "[*] Adding the Chaotic-AUR repository..."
+    KEY_FILE="$(mktemp)"
+    if curl -fsSL --max-time 30 -o "$KEY_FILE" \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${CHAOTIC_KEY}&options=mr" \
+        && pacman-key --add "$KEY_FILE" \
+        && pacman-key --lsign-key "$CHAOTIC_KEY" \
+        && pacman -U --noconfirm \
+            'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst' \
+            'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst'; then
+        # No SigLevel line: pacman's default requires signed packages.
+        cat >> /etc/pacman.conf << 'PACMAN'
 
 [chaotic-aur]
 Include = /etc/pacman.d/chaotic-mirrorlist
 PACMAN
-    echo "    Chaotic-AUR added"
-fi
-
-pacman -Sy --noconfirm 2>&1 | tail -3 || true
-
-# ── 3. AUR-only packages via Chaotic-AUR ────────────────────────────────────
-echo "[*] Installing AUR packages..."
-
-# Ghostty — GPU-accelerated terminal
-pacman -S --noconfirm --needed ghostty 2>&1 | tail -5 \
-    || echo "    ghostty not in Chaotic-AUR yet — install manually: yay -S ghostty"
-
-# Privacy browser
-pacman -S --noconfirm --needed librewolf 2>&1 | tail -5 \
-    || echo "    librewolf not in Chaotic-AUR — try: yay -S librewolf"
-
-# ShadowOS theme stack
-pacman -S --noconfirm --needed catppuccin-gtk-theme-mocha 2>&1 | tail -5 || true
-pacman -S --noconfirm --needed wl-screenrec 2>&1 | tail -5 || true
-
-# ── 4. Bibata cursor theme ───────────────────────────────────────────────────
-if [[ ! -d /usr/share/icons/Bibata-Modern-Classic ]]; then
-    echo "[*] Installing Bibata cursor theme..."
-    TMPCUR=$(mktemp -d)
-    if curl -fsSL -o "$TMPCUR/bibata.tar.xz" \
-        "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Classic.tar.xz" 2>/dev/null; then
-        tar -xJf "$TMPCUR/bibata.tar.xz" -C /usr/share/icons/ 2>/dev/null && echo "    Bibata installed"
-    fi
-    rm -rf "$TMPCUR"
-fi
-
-# ── 5. testssl.sh — TLS/SSL config auditor ──────────────────────────────────
-if ! command -v testssl.sh >/dev/null; then
-    echo "[*] Installing testssl.sh..."
-    if git clone --depth 1 https://github.com/drwetter/testssl.sh.git \
-        /opt/testssl.sh 2>&1 | tail -3; then
-        ln -sf /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh
-        echo "    testssl.sh installed"
+        echo "    Chaotic-AUR added"
     else
-        echo "    testssl.sh clone failed (skipping)"
+        echo "[!] Could not set up Chaotic-AUR. The repository was not added."
     fi
+    rm -f "$KEY_FILE"
 fi
 
-# ── 6. Update mirror list ────────────────────────────────────────────────────
-echo "[*] Updating pacman mirrors..."
-reflector --latest 20 --sort rate --save /etc/pacman.d/mirrorlist 2>&1 | tail -3 || true
+pacman -Sy --noconfirm || true
 
-# ── 7. AI model setup (background) ──────────────────────────────────────────
-if [[ -x /usr/local/bin/shadowos-ai-setup ]]; then
-    /usr/local/bin/shadowos-ai-setup &
-fi
+# ── 2. Extras ────────────────────────────────────────────────────────────────
+# All of these come from signed repositories. Nothing is fetched from a
+# release page or cloned from a moving branch.
+echo "[*] Installing extras..."
+pacman -S --noconfirm --needed librewolf ghostty testssl.sh || true
+pacman -S --noconfirm --needed catppuccin-gtk-theme-mocha || true
+pacman -S --noconfirm --needed wl-screenrec || true
 
-# ── 8. Stamp ─────────────────────────────────────────────────────────────────
+# ── 3. Mirrors ───────────────────────────────────────────────────────────────
+echo "[*] Ranking pacman mirrors..."
+reflector --latest 20 --sort rate --save /etc/pacman.d/mirrorlist || true
+
 date -Iseconds > "$STAMP"
-echo "[✓] First-boot setup complete."
+echo "[✓] Done."
+echo "    Local AI models are a separate 14 GB download: sudo shadowos-ai-setup"

@@ -1,6 +1,6 @@
 # ShadowOS
 
-An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with Calamares. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories, and from Chaotic-AUR once the first-boot setup has added it.
+An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with Calamares. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories, and from Chaotic-AUR if you add it with `sudo shadowos-firstboot`.
 
 **Status: in development.** ShadowOS isn't ready for daily use yet. Expect things here to change as it comes together.
 
@@ -29,7 +29,8 @@ LibreWolf is the browser. Ollama is installed but holds no models until you run 
 - Every package repository must be signed, and the build stops on an unsigned package. Two packages come from BlackArch (Calamares and secure-delete); the installed system does not have that repository enabled.
 - NetworkManager does not run its connectivity check, so joining a network contacts nothing on its own. It does not send the hostname to DHCP servers and uses temporary IPv6 addresses.
 - DNS goes through dnscrypt-proxy to resolvers that publish a no-logging policy and do not filter (Quad9 unfiltered and Mullvad).
-- MAC addresses are randomized at boot.
+- Hardware (MAC) addresses are randomized at boot, and again for adapters plugged in later.
+- Nothing is downloaded on its own. The optional extras (`sudo shadowos-firstboot`) and the AI models (`sudo shadowos-ai-setup`) run only when you start them, and the extras script says what it will contact first.
 - Bluetooth is off until you turn it on. SSH is off.
 
 ## Layout
@@ -44,7 +45,7 @@ shadowos/
 │   │   ├── etc/skel/.config/             default dotfiles (hypr, waybar, wofi, mako, foot, ghostty, ...)
 │   │   ├── etc/shadowos/modes/           apply/revert scripts for each mode
 │   │   ├── etc/sysctl.d/99-shadowos.conf kernel hardening
-│   │   ├── etc/systemd/system/           MAC randomizer, first boot, VPN kill-switch units
+│   │   ├── etc/systemd/system/           MAC randomizer, optional extras, VPN kill-switch units
 │   │   ├── usr/local/bin/                shadow-mode, shadow-update, shadow-help-me, shadowos-* scripts
 │   │   ├── usr/share/backgrounds/        12 wallpapers in 1080p and 4K, 3 login variants
 │   │   ├── usr/share/plymouth/themes/    boot splash

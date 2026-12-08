@@ -1,12 +1,12 @@
 [Unit]
-Description=ShadowOS first-boot setup (Chaotic-AUR, ghostty, librewolf, themes)
+Description=ShadowOS optional extras (not enabled by default; downloads packages)
 After=graphical.target network-online.target
 Wants=network-online.target
 ConditionPathExists=!/var/lib/shadowos/firstboot.stamp
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/shadowos-firstboot
+ExecStart=/usr/local/bin/shadowos-firstboot --yes
 RemainAfterExit=yes
 TimeoutStartSec=900
 
