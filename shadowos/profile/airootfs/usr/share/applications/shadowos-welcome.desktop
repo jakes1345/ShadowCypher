@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=ShadowOS Welcome Guide
 Comment=Learn keybinds, modes, and onboard your profile
-Exec=/usr/local/bin/shadowos-welcome
+Exec=/usr/local/bin/shadowos-welcome --again
 Icon=help-about
 Terminal=false
 Type=Application
