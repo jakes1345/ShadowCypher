@@ -13,6 +13,9 @@ arch="x86_64"
 pacman_conf="pacman.conf"
 airootfs_image_type="squashfs"
 airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '3' '-b' '1M')
+# mkarchiso copies airootfs without file modes: every file arrives as 644 unless
+# it is named here. A script that is missing from this list is on the ISO as a
+# text file, and whatever starts it fails. validate.sh checks the list.
 file_permissions=(
   ["/etc/shadow"]="0:0:0400"
   ["/root"]="0:0:0700"
@@ -50,10 +53,17 @@ file_permissions=(
   ["/usr/local/bin/shadowos-theme-apply"]="0:0:0755"
   ["/usr/local/bin/shadowcypher-autostart"]="0:0:0755"
   ["/usr/local/bin/shadowos-ramwipe"]="0:0:0755"
-  # Guardian daemon
+  ["/usr/local/bin/shadowos-bar"]="0:0:0755"
+  ["/usr/local/bin/shadowos-wallpaper"]="0:0:0755"
+  ["/usr/local/bin/shadowos-installer"]="0:0:0755"
+  # What build.sh puts into the tree: the desktop app
+  ["/usr/bin/shadowcypher"]="0:0:0755"
+  ["/usr/bin/shadowcypher-daemon"]="0:0:0755"
+  ["/usr/bin/shadowcypher-runtime"]="0:0:0755"
   ["/usr/libexec/shadowcypher/shadowcypher-privacy-helper"]="0:0:0755"
   # Modes — normal, privacy, ghost, dev, gaming
   ["/etc/shadowos/modes/normal/apply.sh"]="0:0:0755"
+  ["/etc/shadowos/modes/normal/revert.sh"]="0:0:0755"
   ["/etc/shadowos/modes/privacy/apply.sh"]="0:0:0755"
   ["/etc/shadowos/modes/privacy/revert.sh"]="0:0:0755"
   ["/etc/shadowos/modes/ghost/apply.sh"]="0:0:0755"

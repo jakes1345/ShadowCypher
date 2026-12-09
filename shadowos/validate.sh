@@ -135,6 +135,26 @@ while IFS= read -r script; do
 done < <(grep -ohE '/usr/local/bin/[a-z0-9_-]+' "$PROFILE/etc/shadowos/desktop/hyprland.lua" 2>/dev/null | sed 's|^/||' | sort -u)
 ok "Keybind targets checked"
 
+# ── 9. Executables stay executable on the ISO ────────────────────────────────
+# mkarchiso copies airootfs without file modes (cp --no-preserve=mode), so a
+# file arrives as 644 unless profiledef.sh's file_permissions names it. A
+# script that is executable here and missing there is a text file on the ISO,
+# and whatever starts it fails without a word.
+echo "==> Checking that executables are listed in profiledef.sh..."
+PROFILEDEF="$(dirname "$0")/profile/profiledef.sh"
+while IFS= read -r -d '' f; do
+    rel="/${f#"$PROFILE"/}"
+    grep -qF "[\"$rel\"]=" "$PROFILEDEF" \
+        || err "Executable here, but not in profiledef.sh file_permissions, so 644 on the ISO: $rel"
+done < <(find "$PROFILE" -type f -perm -u+x -print0)
+# What starts at login or from a key has to be among them.
+while IFS= read -r script; do
+    [[ -f "$PROFILE$script" ]] || continue
+    grep -qF "[\"$script\"]=" "$PROFILEDEF" \
+        || err "hyprland.lua starts $script, which profiledef.sh does not make executable"
+done < <(grep -ohE '/usr/local/bin/[a-z0-9_-]+' "$PROFILE/etc/shadowos/desktop/hyprland.lua" 2>/dev/null | sort -u)
+ok "Executables checked"
+
 # ── Result ────────────────────────────────────────────────────────────────────
 echo ""
 echo "────────────────────────────────────────"
