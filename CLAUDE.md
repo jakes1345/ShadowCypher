@@ -7,7 +7,7 @@ Sovereign personal security platform: network monitoring, CVE threat feed, encry
 | Layer | Tech |
 |-------|------|
 | Desktop app | **Qt6 C++** (`shadowcypher-qt/`): Widgets UI plus a C++ daemon, talking over local IPC |
-| Web app | Single-page HTML/JS (`www/index.html`), no build step |
+| Web app | Single-page HTML/JS (`www/app/index.html`) plus the marketing pages in `www/`, no build step |
 | API | Cloudflare Worker (`backend/api/src/index.ts`), TypeScript, Wrangler 4 |
 | Auth + DB | Supabase (PostgreSQL, Auth) |
 | Backup DB | Neon (PostgreSQL), mirrors Supabase via webhook |
@@ -31,7 +31,8 @@ shadowcypher-qt/
   daemon/               # C++ background daemon (scans, incidents, CVE feed, ghost mode, AI)
   core/                 # shared runtime, with tests in core/tests
   privacy-helper/       # root helper for Ghost mode's kill-switch, run through pkexec
-www/index.html          # entire web frontend (auth, chat, mail, dashboard, drive)
+www/index.html          # marketing homepage
+www/app/index.html      # entire web app (auth, chat, mail, dashboard, drive, office)
 www/js/identity.js      # client-side key derivation and OpenPGP identity keys
 backend/api/src/
   index.ts              # Worker entrypoint: routes, auth middleware
@@ -97,7 +98,7 @@ Required secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_WEBHOOK
 - Planning docs (`PHASE_*.md`, `*_IMPLEMENTATION.md`), which belong in notes, not the repo
 - IDE and tool configs (`.aider*`, `.cursor/`, `.crush/`)
 
-**Product directories on `main`:** `shadowcypher-qt/`, `www/`, `backend/`, `shadowos/`, `android/`, `blog/`. Supporting directories, each with a reason: `agent/` (Guardian agent, still offered), `assets/` and `packaging/` (used by the desktop and ShadowOS builds, and the Arch packages), `shadowscript/` (missions bundled with the desktop app). Anything else needs a reason.
+**Product directories on `main`:** `shadowcypher-qt/`, `www/`, `backend/`, `shadowos/`, `android/`. The blog lives in `www/blog/`. Supporting directories, each with a reason: `agent/` (Guardian agent, still offered), `assets/` and `packaging/` (used by the desktop and ShadowOS builds, and the Arch packages), `shadowscript/` (missions bundled with the desktop app). Anything else needs a reason.
 
 **Root-level files allowed:** LICENSE, README.md, CLAUDE.md, CONTRIBUTING.md, SECURITY.md, .gitignore. The website lives in `www/` only; don't put HTML, CSS, icons or other site files at the repo root.
 
@@ -112,7 +113,7 @@ Required secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_WEBHOOK
 
 ## Code conventions
 
-- `callApi(path, opts)` in `www/index.html` returns **parsed JSON**, not a `Response`. Don't call `.ok` or `.json()` on the result.
+- `callApi(path, opts)` in `www/app/index.html` returns **parsed JSON**, not a `Response`. Don't call `.ok` or `.json()` on the result.
 - `neonRegisterUser(env, userId, email, apiKey)`: the 4th argument is the API key string, not the handle.
 - API key pattern: `/^sc_live_[a-f0-9]{48}$/`
 - Look up auth users with `findAuthUserByEmail` (exact match). GoTrue ignores an `email` query parameter and returns every user.

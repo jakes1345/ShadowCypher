@@ -1,12 +1,12 @@
 # ShadowOS
 
-An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with Calamares. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the repos it has enabled, which include BlackArch and Chaotic-AUR.
+An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with Calamares. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories, and from Chaotic-AUR once the first-boot setup has added it.
 
 **Status: in development.** ShadowOS isn't ready for daily use yet. Expect things here to change as it comes together.
 
 ## What's in the image
 
-The full list is in `profile/packages.x86_64` (about 160 packages).
+The full list is in `profile/packages.x86_64` (about 170 packages).
 
 | Area | What ships |
 |---|---|
@@ -18,14 +18,19 @@ The full list is in `profile/packages.x86_64` (about 160 packages).
 | Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard, OpenVPN |
 | ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, built from `shadowcypher-qt/` during the ISO build |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
+| Browser and AI | LibreWolf, Ollama (no models until `shadowos-ai-setup`) |
 | Other | Flatpak with Flathub added, PipeWire, Bluetooth, zram |
-| Installer | Calamares, started with `shadowos-install` |
+| Installer | Calamares, started with `shadowos-install`, and archinstall |
 
-A few things the configs expect aren't in the package list yet:
+LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB). archinstall is there for the Qt6 installer in `installer/` (`shadowos-installer`), but the installer's archinstall config has not been checked against a current archinstall release.
 
-- LibreWolf is the default browser in the Hyprland config and `mimeapps.list`, but no browser is installed.
-- `shadowos-ai-setup` downloads three models (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB), but it needs Ollama, which isn't installed.
-- The Qt6 installer in `installer/` (`shadowos-installer`) drives archinstall, which isn't installed either, and its archinstall config has not been checked against a current archinstall release.
+## Privacy defaults
+
+- Every package repository must be signed, and the build stops on an unsigned package. Two packages come from BlackArch (Calamares and secure-delete); the installed system does not have that repository enabled.
+- NetworkManager does not run its connectivity check, so joining a network contacts nothing on its own. It does not send the hostname to DHCP servers and uses temporary IPv6 addresses.
+- DNS goes through dnscrypt-proxy to resolvers that publish a no-logging policy and do not filter (Quad9 unfiltered and Mullvad).
+- MAC addresses are randomized at boot.
+- Bluetooth is off until you turn it on. SSH is off.
 
 ## Layout
 
@@ -33,7 +38,7 @@ A few things the configs expect aren't in the package list yet:
 shadowos/
 ├── profile/                              archiso profile
 │   ├── packages.x86_64                   package list
-│   ├── pacman.conf                       core, extra, multilib, blackarch, chaotic-aur
+│   ├── pacman.conf                       core, extra, multilib, blackarch, chaotic-aur (signatures required)
 │   ├── profiledef.sh                     ISO name, boot modes, file permissions
 │   ├── airootfs/                         copied into the live root filesystem
 │   │   ├── etc/skel/.config/             default dotfiles (hypr, waybar, wofi, mako, foot, ghostty, ...)
@@ -51,6 +56,7 @@ shadowos/
 ├── installer/                            Qt6 installer (archinstall front end)
 ├── branding/                             wallpaper sources and desktop mock-ups
 ├── build.sh                              native build, wraps mkarchiso
+├── import-blackarch-keyring.sh           verifies and imports the keys for the two BlackArch packages
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
 ├── qemu-test.sh                          boots the newest ISO in QEMU

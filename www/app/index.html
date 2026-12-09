@@ -54,7 +54,7 @@
         <div class="nav-tabs" id="navTabs">
             <div class="nav-indicator" id="navIndicator"></div>
             <a onclick="navTo('home',this)" id="nav-home" class="nav-tab">Overview</a>
-            <a onclick="navTo('arsenal',this)" id="nav-arsenal" class="nav-tab">Arsenal</a>
+            <a onclick="navTo('arsenal',this)" id="nav-arsenal" class="nav-tab">Desktop</a>
             <a onclick="navTo('ghost',this)" id="nav-ghost" class="nav-tab">Privacy</a>
             <a onclick="navTo('guardian',this)" id="nav-guardian" class="nav-tab active">Guardian</a>
             <a onclick="navTo('chat',this)" id="nav-chat" class="nav-tab">💬 Chat</a>
@@ -63,7 +63,6 @@
             <a onclick="navTo('drive',this)" id="nav-drive" class="nav-tab">🗂 Drive</a>
             <a onclick="navTo('download',this)" id="nav-download" class="nav-tab">Download</a>
             <a onclick="navTo('shadowos',this)" id="nav-shadowos" class="nav-tab">ShadowOS</a>
-            <a href="/shadow.html" class="nav-tab" style="color:#b44aff;">Shadow</a>
             <a onclick="navTo('pricing',this)" id="nav-pricing" class="nav-tab">Pro</a>
             <a onclick="navTo('account',this)" id="nav-account" class="nav-tab">Account</a>
             <a onclick="signOut()" id="nav-signout" class="nav-tab" style="display:none;color:var(--accent-secondary);">Sign out</a>
@@ -76,9 +75,9 @@
         <!-- Hero -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:40px;min-height:calc(100vh - 200px);align-items:center;padding-bottom:60px;">
             <div class="hero-container" style="text-align:left;">
-                <div class="status-badge"><div class="status-dot"></div>v3.0.0 · Build verified</div>
+                <div class="status-badge"><div class="status-dot"></div>Open source</div>
                 <h1 class="hero-title">Privacy without<br><span style="color:var(--accent-primary);">trusting anyone.</span></h1>
-                <p class="hero-subtitle">Most VPNs just move the trust problem — now you're trusting a company instead of your ISP. ShadowCypher routes everything through Tor so there's no company to trust at all. No logs because there's nothing to log. No subscription. Runs entirely on your machine.</p>
+                <p class="hero-subtitle">Most VPNs just move the trust problem — now you're trusting a company instead of your ISP. ShadowCypher's Ghost Mode uses Tor and blocks anything that tries to go around it, so there's no company to trust. Network monitoring, the CVE feed and local AI run on your own machine.</p>
                 <div style="display:flex;gap:20px;flex-wrap:wrap;">
                     <a onclick="navTo('ghost',document.getElementById('nav-ghost'))" class="btn-primary">See how it works</a>
                     <a onclick="navTo('download',document.getElementById('nav-download'))" class="btn-primary" style="background:transparent;border:1px solid var(--accent-primary);color:var(--accent-primary);">Download</a>
@@ -136,20 +135,20 @@
                     <!-- Ghost status + stats row -->
                     <div style="background:#0d0d0f;border-top:1px solid #1a1a1a;padding:10px 16px;display:grid;grid-template-columns:repeat(4,1fr);gap:0;">
                         <div style="text-align:center;border-right:1px solid #1a1a1a;padding:4px 0;">
-                            <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">29</div>
-                            <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">MODULES</div>
+                            <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">17</div>
+                            <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">DESKTOP PAGES</div>
                         </div>
                         <div style="text-align:center;border-right:1px solid #1a1a1a;padding:4px 0;">
-                            <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">8</div>
-                            <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">GHOST LAYERS</div>
+                            <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">5</div>
+                            <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">SHADOWOS MODES</div>
                         </div>
                         <div style="text-align:center;border-right:1px solid #1a1a1a;padding:4px 0;">
                             <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">5</div>
                             <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">PLATFORMS</div>
                         </div>
                         <div style="text-align:center;padding:4px 0;">
-                            <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">9</div>
-                            <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">MCP TOOLS</div>
+                            <div style="font-family:var(--font-mono);font-size:1.1rem;font-weight:700;color:var(--accent-primary);">0</div>
+                            <div style="font-family:var(--font-mono);font-size:0.5rem;color:#555;letter-spacing:1px;margin-top:1px;">TRACKERS</div>
                         </div>
                     </div>
                 </div>
@@ -159,24 +158,24 @@
         <!-- Platform Ecosystem -->
         <div style="padding:80px 0 60px;border-top:1px solid var(--glass-border);">
             <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);letter-spacing:4px;margin-bottom:12px;opacity:0.7;">// THE PLATFORM</div>
-            <h2 style="font-size:2rem;font-weight:700;margin-bottom:16px;">Five tools. One sovereign stack.</h2>
-            <p style="color:var(--text-secondary);max-width:680px;margin-bottom:56px;line-height:1.8;">ShadowCypher isn't a single app. It's a multi-platform security environment where every component talks to every other. Run an engagement on desktop, monitor your LAN from your phone, get alerted when something moves.</p>
+            <h2 style="font-size:2rem;font-weight:700;margin-bottom:16px;">One sovereign stack.</h2>
+            <p style="color:var(--text-secondary);max-width:680px;margin-bottom:56px;line-height:1.8;">ShadowCypher isn't a single app. It's a multi-platform security environment where every component talks to every other. Watch your network on desktop, monitor your LAN from your phone, get alerted when something moves.</p>
 
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;">
 
                 <!-- ShadowOS -->
                 <div style="background:rgba(180,74,255,0.03);border:1px solid rgba(180,74,255,0.35);border-radius:8px;padding:28px;position:relative;overflow:hidden;">
-                    <div style="position:absolute;top:0;right:0;background:rgba(180,74,255,0.15);font-family:var(--font-mono);font-size:0.5rem;color:var(--accent-primary);letter-spacing:2px;padding:4px 10px;border-radius:0 8px 0 6px;">v0.1.0</div>
+                    <div style="position:absolute;top:0;right:0;background:rgba(180,74,255,0.15);font-family:var(--font-mono);font-size:0.5rem;color:var(--accent-primary);letter-spacing:2px;padding:4px 10px;border-radius:0 8px 0 6px;">IN DEVELOPMENT</div>
                     <div style="position:absolute;top:0;right:0;width:60px;height:60px;background:linear-gradient(135deg,var(--accent-primary),transparent);opacity:0.08;border-radius:0 8px 0 60px;"></div>
                     <div class="mono" style="font-size:0.55rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:14px;">ARCH LINUX · HYPRLAND · LIVE ISO</div>
                     <h3 style="font-size:1.1rem;font-weight:700;margin-bottom:10px;">ShadowOS</h3>
-                    <p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;margin-bottom:20px;">An Arch-based live/installable ISO. Pentest tools, dev environment, and gaming — all in one hardened OS. Hyprland compositor, custom Plymouth boot, 6 hot-swap security modes. ShadowCypher pre-installed.</p>
+                    <p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;margin-bottom:20px;">A small Arch-based system with the Hyprland desktop and ShadowCypher installed. Built as a privacy-focused daily driver. Not ready for daily use yet.</p>
                     <div class="mono" style="font-size:0.7rem;line-height:2;">
-                        <div style="color:var(--text-secondary);">→ 250+ packages (blackarch + AUR)</div>
-                        <div style="color:var(--text-secondary);">→ 6 modes: normal/dev/privacy/ghost/audit/undercover</div>
-                        <div style="color:var(--text-secondary);">→ Nmap, AbuseIPDB, CVE lookup, DNS audit...</div>
-                        <div style="color:var(--text-secondary);">→ Steam, Lutris, MangoHUD, GameMode</div>
-                        <div style="color:var(--text-secondary);">→ Ollama + ShadowCypher pre-loaded</div>
+                        <div style="color:var(--text-secondary);">→ About 170 chosen packages</div>
+                        <div style="color:var(--text-secondary);">→ 5 modes: normal/privacy/ghost/dev/gaming</div>
+                        <div style="color:var(--text-secondary);">→ linux-hardened kernel, AppArmor, Tor</div>
+                        <div style="color:var(--text-secondary);">→ nmap, Wireshark, WireGuard</div>
+                        <div style="color:var(--text-secondary);">→ ShadowCypher desktop app pre-installed</div>
                     </div>
                     <div style="margin-top:16px;">
                         <a onclick="navTo('shadowos',document.getElementById('nav-shadowos'))" style="font-family:var(--font-mono);font-size:0.7rem;color:var(--accent-primary);cursor:pointer;text-decoration:none;">Try it yourself →</a>
@@ -338,9 +337,9 @@
                     <div style="width:40px;height:40px;background:rgba(180,74,255,0.1);border:1px solid rgba(180,74,255,0.25);border-radius:8px;display:flex;align-items:center;justify-content:center;margin-bottom:16px;">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgb(180,74,255)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                     </div>
-                    <div class="mono" style="font-size:0.55rem;color:var(--accent-primary);letter-spacing:2px;margin-bottom:8px;">01 // ARSENAL</div>
-                    <div style="font-weight:600;margin-bottom:8px;font-size:0.95rem;">Tactical Modules</div>
-                    <div style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;">Network security tools: OSINT, CVE scanner, DNS audit, AbuseIPDB, breach check.</div>
+                    <div class="mono" style="font-size:0.55rem;color:var(--accent-primary);letter-spacing:2px;margin-bottom:8px;">01 // DESKTOP</div>
+                    <div style="font-weight:600;margin-bottom:8px;font-size:0.95rem;">Desktop App</div>
+                    <div style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;">The Qt6 app for Linux: network monitoring, CVE feed, Ghost Mode, local AI, mail, chat and drive.</div>
                     <div style="margin-top:16px;font-family:var(--font-mono);font-size:0.6rem;color:rgba(180,74,255,0.5);">Explore →</div>
                 </div>
 
@@ -350,7 +349,7 @@
                     </div>
                     <div class="mono" style="font-size:0.55rem;color:#94a3b8;letter-spacing:2px;margin-bottom:8px;">02 // GHOST</div>
                     <div style="font-weight:600;margin-bottom:8px;font-size:0.95rem;">Ghost Protocol</div>
-                    <div style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;">Privacy mode: routes traffic through Tor with kill-switch and MAC randomization.</div>
+                    <div style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;">Privacy mode in the desktop app: starts Tor and blocks every connection that does not use it.</div>
                     <div style="margin-top:16px;font-family:var(--font-mono);font-size:0.6rem;color:rgba(148,163,184,0.5);">Explore →</div>
                 </div>
 
@@ -403,8 +402,8 @@
                 <div>
                     <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);letter-spacing:4px;margin-bottom:12px;opacity:0.7;">// DESIGN PRINCIPLES</div>
                     <h2 style="font-size:1.8rem;font-weight:700;margin-bottom:20px;">Not built for the cloud.<br>Built for the operator.</h2>
-                    <p style="color:var(--text-secondary);line-height:1.8;margin-bottom:20px;">Most security tools phone home. ShadowCypher doesn't. The desktop app runs entirely offline — Ollama for AI inference, local SQLite for state. The agent daemon runs on your hardware. You own your data.</p>
-                    <p style="color:var(--text-secondary);line-height:1.8;">When you do use the cloud (dashboard, push alerts), it's Cloudflare Workers at the edge — your data never touches a central server.</p>
+                    <p style="color:var(--text-secondary);line-height:1.8;margin-bottom:20px;">Most security tools phone home. ShadowCypher doesn't. The desktop app keeps working offline, with Ollama for AI and its state in local files. The agent daemon runs on your hardware. You own your data.</p>
+                    <p style="color:var(--text-secondary);line-height:1.8;">When you do use the cloud (dashboard, push alerts), it's a Cloudflare Worker API with a Supabase database behind it. Mail and Drive files are encrypted to a key that never leaves your device.</p>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:16px;">
                     <div style="display:flex;gap:16px;align-items:flex-start;">
@@ -413,11 +412,11 @@
                     </div>
                     <div style="display:flex;gap:16px;align-items:flex-start;">
                         <div style="width:32px;height:32px;background:rgba(180,74,255,0.1);border:1px solid rgba(180,74,255,0.3);border-radius:4px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0.7rem;font-family:var(--font-mono);color:var(--accent-primary);">02</div>
-                        <div><div style="font-weight:600;margin-bottom:4px;">Cryptographic identity</div><div style="font-size:0.82rem;color:var(--text-secondary);">RSA-4096 key pairs. AES-256-GCM chat. X25519 forward secrecy. Every sensitive surface is encrypted.</div></div>
+                        <div><div style="font-weight:600;margin-bottom:4px;">Cryptographic identity</div><div style="font-size:0.82rem;color:var(--text-secondary);">Your password is split on your device with Argon2id. One half signs you in; the other unlocks your OpenPGP key, which never leaves the device.</div></div>
                     </div>
                     <div style="display:flex;gap:16px;align-items:flex-start;">
                         <div style="width:32px;height:32px;background:rgba(180,74,255,0.1);border:1px solid rgba(180,74,255,0.3);border-radius:4px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0.7rem;font-family:var(--font-mono);color:var(--accent-primary);">03</div>
-                        <div><div style="font-weight:600;margin-bottom:4px;">Local-first AI</div><div style="font-size:0.82rem;color:var(--text-secondary);">AI inference via Ollama runs on your machine. No API keys, no OpenAI, no data leaves your box.</div></div>
+                        <div><div style="font-weight:600;margin-bottom:4px;">Local-first AI</div><div style="font-size:0.82rem;color:var(--text-secondary);">With a local Ollama model, nothing leaves your machine. The hosted model and your own API key are optional.</div></div>
                     </div>
                     <div style="display:flex;gap:16px;align-items:flex-start;">
                         <div style="width:32px;height:32px;background:rgba(180,74,255,0.1);border:1px solid rgba(180,74,255,0.3);border-radius:4px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0.7rem;font-family:var(--font-mono);color:var(--accent-primary);">04</div>
@@ -429,229 +428,42 @@
 
     </div>
 
-    <!-- ARSENAL -->
+    <!-- DESKTOP APP -->
     <div id="page-arsenal" class="page">
         <div class="content-section">
-            <h2 style="font-size:2.5rem;margin-bottom:10px;letter-spacing:5px;">Tactical Arsenal</h2>
-            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;">29 purpose-built offensive and defensive modules across six mission areas. Every tool was built because it was needed in the field — no fluff, no overlap.</p>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:48px;">
-                <span style="font-family:var(--font-mono);font-size:0.65rem;padding:4px 12px;border:1px solid rgba(180,74,255,0.3);color:var(--accent-primary);">RECON</span>
-                <span style="font-family:var(--font-mono);font-size:0.65rem;padding:4px 12px;border:1px solid rgba(180,74,255,0.3);color:var(--accent-primary);">EXPLOIT</span>
-                <span style="font-family:var(--font-mono);font-size:0.65rem;padding:4px 12px;border:1px solid rgba(180,74,255,0.3);color:var(--accent-primary);">GHOST</span>
-                <span style="font-family:var(--font-mono);font-size:0.65rem;padding:4px 12px;border:1px solid rgba(180,74,255,0.3);color:var(--accent-primary);">C2</span>
-                <span style="font-family:var(--font-mono);font-size:0.65rem;padding:4px 12px;border:1px solid rgba(180,74,255,0.3);color:var(--accent-primary);">COMMS</span>
-                <span style="font-family:var(--font-mono);font-size:0.65rem;padding:4px 12px;border:1px solid rgba(180,74,255,0.3);color:var(--accent-primary);">DSL</span>
+            <h2 style="font-size:2.5rem;margin-bottom:10px;">Desktop app</h2>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">The ShadowCypher desktop app is written in C++ with Qt6 and runs on Linux. A background daemon does the scanning and the app shows you what it found. These are the pages it has today.</p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;margin:32px 0;">
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">DASHBOARD</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Device count, open incidents and recent scans for the network you are on.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">NETWORK GUARDIAN</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Finds the devices on your LAN and raises an incident when something changes, such as a new device or a gateway that changes its hardware address.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">CVE FEED</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Recent vulnerabilities from the NVD, marked with EPSS scores and whether CISA lists them as exploited. It keeps a saved copy, so the feed still opens without internet.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">GHOST MODE</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Starts Tor and turns on a kill-switch that blocks every connection that does not go through Tor.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">SHADOW AI</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">An assistant that can use a local Ollama model, your own API key, or the hosted model. The app scores local models and suggests the best one you have.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">MAIL, CHAT, DRIVE, CALENDAR</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">The same account services as this web app, in the desktop window.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">OSINT AND VULNERABILITIES</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Lookups for domains and addresses, and a view of the weaknesses found on your own devices.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">TOOL STATUS</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Shows which common security tools, such as nmap and Wireshark, are installed on your machine, with the command to install the ones that are missing. The app does not ship them.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">SHADOWSCRIPT</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Write and run small scripts, called missions, that automate checks.</p></div>
             </div>
-
-            <!-- Category: Command & Control -->
-            <div style="display:flex;align-items:center;gap:16px;margin-bottom:20px;">
-                <div style="width:3px;height:36px;background:linear-gradient(180deg,var(--accent-primary),transparent);border-radius:2px;flex-shrink:0;"></div>
-                <div>
-                    <div class="mono" style="font-size:0.55rem;color:#555;letter-spacing:3px;">CATEGORY 01</div>
-                    <div style="font-size:1rem;font-weight:700;color:#fff;letter-spacing:1px;">Command &amp; Control</div>
-                </div>
-                <div style="flex:1;height:1px;background:linear-gradient(90deg,rgba(180,74,255,0.15),transparent);"></div>
-            </div>
-
-            <!-- Module 1: NEXUS-COMMAND -->
-            <div style="border:1px solid var(--glass-border);border-radius:8px;margin-bottom:24px;overflow:hidden;">
-                <div style="display:grid;grid-template-columns:280px 1fr;gap:0;">
-                    <div style="padding:32px;background:rgba(180,74,255,0.04);border-right:1px solid var(--glass-border);">
-                        <div class="mono" style="font-size:0.55rem;color:#555;letter-spacing:3px;margin-bottom:8px;">MODULE 01</div>
-                        <h3 class="mono" style="color:var(--accent-primary);font-size:1.1rem;margin-bottom:12px;">NEXUS-COMMAND</h3>
-                        <p style="font-size:0.8rem;color:var(--text-secondary);line-height:1.7;">The main desktop HUD. Real-time Cairo gauges for CPU, RAM, network I/O. AI inference via local Ollama. Network topology war-map with live host discovery.</p>
-                        <div style="margin-top:16px;font-family:var(--font-mono);font-size:0.65rem;color:#555;letter-spacing:1px;">PYTHON · GTK3 · CAIRO · OLLAMA</div>
-                    </div>
-                    <div style="padding:32px;">
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
-                            <div>
-                                <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);margin-bottom:10px;">Capabilities</div>
-                                <ul style="list-style:none;font-size:0.8rem;color:var(--text-secondary);line-height:2.2;">
-                                    <li>→ Live system telemetry dashboard</li>
-                                    <li>→ Quantum-Core AI deep analysis</li>
-                                    <li>→ Network war-map (Nmap + Cairo)</li>
-                                    <li>→ Admin god panel (encrypted)</li>
-                                    <li>→ Lazy-loaded page architecture</li>
-                                </ul>
-                            </div>
-                            <div>
-                                <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);margin-bottom:10px;">AI Integration</div>
-                                <div style="background:#000;border:1px solid #222;border-radius:4px;padding:12px 14px;font-family:var(--font-mono);font-size:0.7rem;color:#0f0;line-height:2;">
-                                    <div style="color:#555;"># Natural language security ops</div>
-                                    <div>shadow &gt; scan my network</div>
-                                    <div>shadow &gt; am I anonymous?</div>
-                                    <div>shadow &gt; engage ghost mode</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Category: Intelligence -->
-            <div style="display:flex;align-items:center;gap:16px;margin-top:40px;margin-bottom:20px;">
-                <div style="width:3px;height:36px;background:linear-gradient(180deg,rgb(34,197,94),transparent);border-radius:2px;flex-shrink:0;"></div>
-                <div>
-                    <div class="mono" style="font-size:0.55rem;color:#555;letter-spacing:3px;">CATEGORY 02</div>
-                    <div style="font-size:1rem;font-weight:700;color:#fff;letter-spacing:1px;">Reconnaissance &amp; Intelligence</div>
-                </div>
-                <div style="flex:1;height:1px;background:linear-gradient(90deg,rgba(34,197,94,0.15),transparent);"></div>
-            </div>
-
-            <!-- Module 2: COVERT-INTEL -->
-            <div style="border:1px solid var(--glass-border);border-radius:8px;margin-bottom:24px;overflow:hidden;">
-                <div style="display:grid;grid-template-columns:280px 1fr;gap:0;">
-                    <div style="padding:32px;background:rgba(180,74,255,0.04);border-right:1px solid var(--glass-border);">
-                        <div class="mono" style="font-size:0.55rem;color:#555;letter-spacing:3px;margin-bottom:8px;">MODULE 02</div>
-                        <h3 class="mono" style="color:var(--accent-primary);font-size:1.1rem;margin-bottom:12px;">COVERT-INTEL</h3>
-                        <p style="font-size:0.8rem;color:var(--text-secondary);line-height:1.7;">Reconnaissance and OSINT. Fingerprint targets, discover infrastructure, sweep for vulnerabilities, and correlate findings with ExploitDB.</p>
-                        <div style="margin-top:16px;font-family:var(--font-mono);font-size:0.65rem;color:#555;letter-spacing:1px;">NMAP · SHERLOCK · NUCLEI · EXPLOITDB</div>
-                    </div>
-                    <div style="padding:32px;">
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
-                            <div>
-                                <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);margin-bottom:10px;">Tools</div>
-                                <ul style="list-style:none;font-size:0.8rem;color:var(--text-secondary);line-height:2.2;">
-                                    <li>→ Nmap service + OS fingerprinting</li>
-                                    <li>→ Sherlock — 300+ platform OSINT</li>
-                                    <li>→ Nuclei vulnerability sweep</li>
-                                    <li>→ Infrastructure recon (DNS, SSL)</li>
-                                    <li>→ ExploitDB CVE correlation</li>
-                                </ul>
-                            </div>
-                            <div>
-                                <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);margin-bottom:10px;">Output</div>
-                                <ul style="list-style:none;font-size:0.8rem;color:var(--text-secondary);line-height:2.2;">
-                                    <li>→ JSON + Markdown reports</li>
-                                    <li>→ Severity-ranked findings</li>
-                                    <li>→ CVE IDs with CVSS scores</li>
-                                    <li>→ Exportable to ShadowScript</li>
-                                </ul>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-
-            <!-- Source note -->
-            <div style="padding:24px;border:1px dashed rgba(180,74,255,0.2);border-radius:6px;text-align:center;">
-                <span style="font-size:0.82rem;color:var(--text-secondary);">All modules are open source. </span>
-                <a href="https://github.com/jakes1345/ShadowCypher" style="color:var(--accent-primary);font-size:0.82rem;">View full source on GitHub →</a>
-            </div>
+            <p style="color:var(--text-secondary);margin:24px 0;max-width:700px;line-height:1.8;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:14px 18px;">Sign-in happens in your browser: the app shows a code, you approve it at shadowcypher.site/device, and your password is never typed into the app.</p>
+            <a href="https://github.com/jakes1345/ShadowCypher/tree/main/shadowcypher-qt" target="_blank" rel="noopener" style="color:var(--accent-primary);font-family:var(--font-mono);font-size:0.75rem;">View the source on GitHub →</a>
         </div>
     </div>
 
-    <!-- GHOST PROTOCOL -->
+    <!-- GHOST MODE -->
     <div id="page-ghost" class="page">
         <div class="content-section">
             <h2 style="font-size:2.5rem;margin-bottom:10px;">Ghost Mode</h2>
-            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">If you came here looking for a VPN alternative — this is what you want. Ghost Mode routes <strong style="color:#fff;">all</strong> your traffic through Tor, not just your browser. Your MAC address gets randomized. DNS is locked so nothing leaks outside Tor. If the connection drops, iptables kills it — no accidental cleartext. One command on, one command off, one command to verify it's working.</p>
-            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">The fundamental difference from a VPN: there's no company in the middle. With a VPN, you're just moving your trust from your ISP to the VPN provider — and hoping they mean it when they say "no logs." With Tor, the architecture itself makes logging your traffic impossible for any single party. No promises required.</p>
-            <p style="color:var(--text-secondary);margin-bottom:40px;max-width:700px;line-height:1.8;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:14px 18px;"><strong style="color:#f59e0b;">Honest tradeoff:</strong> Tor is slower than a VPN. If you're streaming or gaming, that'll be noticeable. Ghost Mode is built for privacy when you actually need it — research, sensitive browsing, anything where you'd rather be slow and invisible than fast and trackable.</p>
-
-            <!-- VPN vs Ghost comparison -->
-            <div style="margin-bottom:40px;border:1px solid var(--glass-border);border-radius:8px;overflow:hidden;">
-                <div style="background:rgba(180,74,255,0.06);padding:14px 20px;border-bottom:1px solid var(--glass-border);">
-                    <span style="font-family:var(--font-mono);font-size:0.7rem;color:var(--accent-primary);letter-spacing:3px;">VPN vs GHOST MODE</span>
-                </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;font-family:var(--font-mono);font-size:0.72rem;">
-                    <div style="padding:12px 20px;border-bottom:1px solid #111;color:#555;font-size:0.62rem;letter-spacing:2px;border-right:1px solid #1a1a1a;">FEATURE</div>
-                    <div style="padding:12px 20px;border-bottom:1px solid #111;color:#555;font-size:0.62rem;letter-spacing:2px;border-right:1px solid #1a1a1a;">NORDVPN / PROTONVPN</div>
-                    <div style="padding:12px 20px;border-bottom:1px solid #111;color:var(--accent-primary);font-size:0.62rem;letter-spacing:2px;">SHADOWCYPHER GHOST</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">Hides your IP</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;border-right:1px solid #1a1a1a;">✓ (VPN server sees it)</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;">✓ (Tor exit node, not you)</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">No logs</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#f59e0b;border-right:1px solid #1a1a1a;">They promise. Trust them?</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;">Runs locally. Nothing to log.</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">MAC randomization</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#ef4444;border-right:1px solid #1a1a1a;">✗ Not included</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;">✓ Layer 3</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">DNS leak prevention</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#f59e0b;border-right:1px solid #1a1a1a;">Varies by client</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;">✓ Locked by iptables</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">Kill-switch</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#f59e0b;border-right:1px solid #1a1a1a;">App-level (bypassable)</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;">✓ Kernel-level iptables</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">Cost</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#f59e0b;border-right:1px solid #1a1a1a;">$4–$12/month</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;">Free. Always.</div>
-
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:var(--text-secondary);border-right:1px solid #1a1a1a;">Speed</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#22c55e;border-right:1px solid #1a1a1a;">Fast (single hop)</div>
-                    <div style="padding:11px 20px;border-bottom:1px solid #111;color:#f59e0b;">Slower (3 Tor hops) — tradeoff for real anonymity</div>
-
-                    <div style="padding:11px 20px;color:var(--text-secondary);border-right:1px solid #1a1a1a;">Open source</div>
-                    <div style="padding:11px 20px;color:#ef4444;border-right:1px solid #1a1a1a;">Partially / closed</div>
-                    <div style="padding:11px 20px;color:#22c55e;">✓ Fully. Read every line.</div>
-                </div>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">Ghost Mode is in the desktop app. It starts Tor and turns on a kill-switch: a firewall rule that blocks every outgoing connection except Tor's own. If Tor stops, nothing gets out until you turn Ghost Mode off.</p>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">The difference from a VPN is that there is no company in the middle. A VPN moves your trust from your internet provider to the VPN provider. Tor passes your traffic through three relays, and no single relay knows both who you are and where you are going.</p>
+            <p style="color:var(--text-secondary);margin:24px 0;max-width:700px;line-height:1.8;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:14px 18px;"><strong style="color:#f59e0b;">Honest tradeoffs:</strong> Tor is slower than a VPN. While Ghost Mode is on, an app only reaches the internet if it is set to use Tor (the SOCKS proxy on 127.0.0.1:9050, or Tor Browser); everything else is blocked, not rerouted. All IPv6 traffic is blocked.</p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;margin:32px 0;">
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">WHAT IT DOES</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Starts the Tor service if it is not running. Adds firewall rules for IPv4 and IPv6 that allow Tor and local traffic and drop the rest. Turning it off removes the rules, and stops Tor if Ghost Mode started it.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">WHAT IT NEEDS</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Linux with Tor and iptables installed. Turning it on or off asks for your administrator password, because only a small helper program runs as root and it accepts two commands: on and off.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">WHAT IT DOES NOT DO</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">It does not change your hardware (MAC) address, hostname or time zone, and it does not wipe anything. On ShadowOS, the privacy and ghost modes add MAC randomization and more.</p></div>
             </div>
-
-            <!-- How to use it (for normal humans) -->
-            <div style="margin-bottom:40px;">
-                <h3 style="font-size:1.1rem;font-weight:600;margin-bottom:20px;">Get private in 60 seconds</h3>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
-                    <div style="background:rgba(180,74,255,0.04);border:1px solid rgba(180,74,255,0.2);border-radius:8px;padding:24px;">
-                        <div style="font-family:var(--font-mono);font-size:1.6rem;font-weight:700;color:var(--accent-primary);margin-bottom:12px;">01</div>
-                        <div style="font-weight:600;margin-bottom:8px;">Install ShadowCypher</div>
-                        <div style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Clone the repo and run the installer. Takes about 2 minutes on any Linux machine. Tor is set up automatically.</div>
-                        <div style="margin-top:14px;background:#000;border-radius:4px;padding:10px 14px;font-family:var(--font-mono);font-size:0.7rem;color:#0f0;">git clone github.com/jakes1345/ShadowCypher</div>
-                    </div>
-                    <div style="background:rgba(180,74,255,0.04);border:1px solid rgba(180,74,255,0.2);border-radius:8px;padding:24px;">
-                        <div style="font-family:var(--font-mono);font-size:1.6rem;font-weight:700;color:var(--accent-primary);margin-bottom:12px;">02</div>
-                        <div style="font-weight:600;margin-bottom:8px;">Run one command</div>
-                        <div style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Ghost Mode engages 8 layers at once — Tor routing, kill-switch, MAC change, DNS lockdown. Everything.</div>
-                        <div style="margin-top:14px;background:#000;border-radius:4px;padding:10px 14px;font-family:var(--font-mono);font-size:0.7rem;color:#0f0;">sudo python3 ghost_mode.py engage</div>
-                    </div>
-                    <div style="background:rgba(180,74,255,0.04);border:1px solid rgba(180,74,255,0.2);border-radius:8px;padding:24px;">
-                        <div style="font-family:var(--font-mono);font-size:1.6rem;font-weight:700;color:var(--accent-primary);margin-bottom:12px;">03</div>
-                        <div style="font-weight:600;margin-bottom:8px;">Verify it's working</div>
-                        <div style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Shadow Audit checks every layer — IP, DNS, MAC, hostname, firewall. It tells you exactly what's exposed and fixes it.</div>
-                        <div style="margin-top:14px;background:#000;border-radius:4px;padding:10px 14px;font-family:var(--font-mono);font-size:0.7rem;color:#0f0;">python3 shadow_audit.py</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- The 8 layers + sub-tools -->
-            <h3 style="font-size:1.1rem;font-weight:600;margin-bottom:20px;">What's running under the hood</h3>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:30px;">
-                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);">
-                    <h3 class="mono" style="margin-bottom:20px;font-size:0.8rem;">8 LAYERS, ALL AT ONCE</h3>
-                    <ul class="mono" style="font-size:0.75rem;color:var(--accent-primary);list-style:none;line-height:2.5;">
-                        <li>01 // Tor transparent redirect — all traffic, not just browser</li>
-                        <li>02 // iptables kill-switch — connection dies if Tor drops</li>
-                        <li>03 // MAC randomization — new hardware identity</li>
-                        <li>04 // Hostname neutralization — nothing to fingerprint</li>
-                        <li>05 // Timezone → UTC — no timezone leaks</li>
-                        <li>06 // DNS leak prevention — no queries leaving Tor</li>
-                        <li>07 // RAM-only workspace — nothing written to disk</li>
-                        <li>08 // Log suppression — system logs paused</li>
-                    </ul>
-                </div>
-                <div style="display:grid;gap:16px;">
-                    <div class="module-card" style="clip-path:none;"><h3 class="mono" style="color:var(--accent-primary);margin-bottom:10px;font-size:0.8rem;">TRAFFIC MIRAGE</h3><p style="font-size:0.8rem;color:var(--text-secondary);">Makes Tor traffic look like normal HTTPS using obfs4 bridges — useful in countries or networks that block Tor. Adds cover traffic and timing noise to defeat correlation attacks.</p></div>
-                    <div class="module-card" style="clip-path:none;"><h3 class="mono" style="color:var(--accent-primary);margin-bottom:10px;font-size:0.8rem;">EMERGENCY WIPE</h3><p style="font-size:0.8rem;color:var(--text-secondary);">One command destroys all keys, session data, logs, and configs. 7-pass file shredding. If you need to disappear fast, this is the button.</p></div>
-                    <div class="module-card" style="clip-path:none;"><h3 class="mono" style="color:var(--accent-primary);margin-bottom:10px;font-size:0.8rem;">SHADOW AUDIT</h3><p style="font-size:0.8rem;color:var(--text-secondary);">Runs after Ghost Mode to verify every layer actually worked. Checks real DNS resolution, confirms your IP is a Tor exit node, validates firewall rules. Gives you a score and fixes what's broken.</p></div>
-                </div>
-            </div>
-
-            <!-- Restore -->
-            <div style="margin-top:32px;padding:24px 30px;background:var(--bg-surface);border:1px solid var(--glass-border);border-radius:6px;">
-                <div style="font-family:var(--font-mono);font-size:0.65rem;color:#555;letter-spacing:2px;margin-bottom:14px;">FULL COMMAND REFERENCE</div>
-                <code class="mono" style="font-size:0.85rem;color:var(--accent-primary);line-height:2.2;display:block;">
-                    sudo python3 ghost_mode.py engage &nbsp;&nbsp;&nbsp;&nbsp;# Go dark — all 8 layers<br>
-                    sudo python3 ghost_mode.py disengage &nbsp;# Back to normal<br>
-                    python3 shadow_audit.py &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# Verify every layer<br>
-                    python3 dead_drop.py panic &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# Emergency wipe
-                </code>
-            </div>
+            <h3 style="font-size:1.1rem;font-weight:600;margin:32px 0 12px;">How to use it</h3>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">Open the desktop app, go to Ghost Mode and press Enable. The page shows whether Tor is running and whether the kill-switch is on.</p>
+            <a onclick="navTo('download',document.getElementById('nav-download'))" style="color:var(--accent-primary);font-family:var(--font-mono);font-size:0.75rem;cursor:pointer;">Get the apps →</a>
         </div>
     </div>
 
@@ -1105,147 +917,38 @@
     <!-- SHADOWOS -->
     <div id="page-shadowos" class="page">
         <div class="content-section">
-            <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);letter-spacing:4px;margin-bottom:12px;opacity:0.7;">// SOVEREIGN OPERATING SYSTEM</div>
-            <h2 style="font-size:2.5rem;margin-bottom:10px;letter-spacing:5px;">ShadowOS</h2>
-            <p style="color:var(--text-secondary);margin-bottom:10px;max-width:720px;line-height:1.8;">An Arch Linux-based live/installable ISO. Security monitoring workstation, developer environment, and daily driver — all in one hardened OS with a custom Hyprland compositor, branded boot sequence, and ShadowCypher pre-installed at <code style="color:var(--accent-primary);">/opt/shadowcypher</code>.</p>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:48px;">
-                <span style="font-family:var(--font-mono);font-size:0.6rem;padding:4px 10px;background:rgba(180,74,255,0.08);border:1px solid rgba(180,74,255,0.25);color:var(--accent-primary);border-radius:3px;">v0.1.0</span>
-                <span style="font-family:var(--font-mono);font-size:0.6rem;padding:4px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);color:#22c55e;border-radius:3px;">ISO VERIFIED · ~7.4 GB</span>
-                <span style="font-family:var(--font-mono);font-size:0.6rem;padding:4px 10px;background:rgba(255,255,255,0.04);border:1px solid #333;color:#888;border-radius:3px;">x86_64 · UEFI + BIOS</span>
-                <span style="font-family:var(--font-mono);font-size:0.6rem;padding:4px 10px;background:rgba(255,255,255,0.04);border:1px solid #333;color:#888;border-radius:3px;">BUILD YOUR OWN</span>
+            <h2 style="font-size:2.5rem;margin-bottom:10px;">ShadowOS</h2>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">ShadowOS is a small Arch Linux system that boots into the Hyprland desktop with the ShadowCypher app installed. The aim is a privacy-focused daily driver with a short, chosen list of tools, about 170 packages.</p>
+            <p style="color:var(--text-secondary);margin:24px 0;max-width:700px;line-height:1.8;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:14px 18px;"><strong style="color:#f59e0b;">Status: in development.</strong> There is no download yet, and it is not ready for daily use. You can build the image yourself from the source.</p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;margin:32px 0;">
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">SYSTEM</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">The linux-hardened kernel by default, with the standard kernel as a fallback. Boots on UEFI and BIOS. Installs to disk with Calamares.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">DESKTOP</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">Hyprland, Waybar, Wofi, Mako, Hyprlock and the SDDM login screen, with ShadowCypher themes and wallpapers. Ghostty and Foot terminals, Zsh with Starship.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">PRIVACY AND SECURITY</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">A firewall that drops inbound connections, AppArmor, Tor, encrypted DNS to no-logging resolvers, firejail, USBGuard, fail2ban, KeePassXC and VeraCrypt. Joining a network contacts nothing on its own, and Bluetooth is off until you turn it on.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">NETWORK TOOLS</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">nmap, Wireshark, tcpdump, WireGuard and OpenVPN. More can be installed from the enabled repositories.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">SHADOWCYPHER</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">The desktop app, its daemon and the Ghost Mode helper, built from source when the image is built.</p></div>
+                <div class="module-card" style="clip-path:none;border-left:3px solid var(--accent-primary);"><h3 class="mono" style="margin-bottom:12px;font-size:0.8rem;">BROWSER AND LOCAL AI</h3><p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;">LibreWolf is the browser. Ollama is installed for local AI models; it holds none until you run the setup, which downloads about 14 GB.</p></div>
             </div>
-
-            <!-- Feature grid -->
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;margin-bottom:48px;">
-                <div style="background:rgba(180,74,255,0.03);border:1px solid var(--glass-border);border-radius:8px;padding:24px;">
-                    <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:12px;">SECURITY TOOLS</div>
-                    <div class="mono" style="font-size:0.72rem;color:var(--text-secondary);line-height:2.2;">
-                        <div>nmap · sqlmap · hydra · metasploit</div>
-                        <div>aircrack-ng · bettercap · john · hashcat</div>
-                        <div>rustscan · ffuf · feroxbuster · subfinder</div>
-                        <div>impacket · netexec · mitmproxy · nuclei</div>
-                        <div>wireshark · sshuttle · httpx · naabu</div>
-                    </div>
-                </div>
-                <div style="background:rgba(180,74,255,0.03);border:1px solid var(--glass-border);border-radius:8px;padding:24px;">
-                    <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:12px;">DEVELOPMENT</div>
-                    <div class="mono" style="font-size:0.72rem;color:var(--text-secondary);line-height:2.2;">
-                        <div>VSCode · neovim · helix · lazygit · gh</div>
-                        <div>docker · podman · kubectl · terraform</div>
-                        <div>rustup · go · nodejs · python</div>
-                        <div>Distrobox (Kali / Ubuntu / Debian containers)</div>
-                        <div>Flatpak · Flathub</div>
-                    </div>
-                </div>
-                <div style="background:rgba(180,74,255,0.03);border:1px solid var(--glass-border);border-radius:8px;padding:24px;">
-                    <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:12px;">DESKTOP + GAMING</div>
-                    <div class="mono" style="font-size:0.72rem;color:var(--text-secondary);line-height:2.2;">
-                        <div>Hyprland · Waybar · Wofi · Hyprlock</div>
-                        <div>SDDM custom theme · Plymouth boot splash</div>
-                        <div>Steam · Heroic · Lutris · PrismLauncher</div>
-                        <div>MangoHUD · GameScope · wine-staging</div>
-                        <div>LibreWolf · Mullvad Browser · Tor Browser</div>
-                    </div>
-                </div>
-                <div style="background:rgba(180,74,255,0.03);border:1px solid var(--glass-border);border-radius:8px;padding:24px;">
-                    <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:12px;">PRIVACY + HARDENING</div>
-                    <div class="mono" style="font-size:0.72rem;color:var(--text-secondary);line-height:2.2;">
-                        <div>linux-hardened kernel + sysctl hardening</div>
-                        <div>AppArmor · ufw · dnscrypt-proxy</div>
-                        <div>Tor · MAC randomization per-mode</div>
-                        <div>ShadowCypher GTK app pre-installed</div>
-                        <div>Ollama for local AI inference</div>
-                    </div>
-                </div>
+            <h3 style="font-size:1.1rem;font-weight:600;margin:32px 0 12px;">Modes</h3>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">Switch with <code>shadow-mode &lt;name&gt;</code> or Super+M.</p>
+            <div style="overflow-x:auto;">
+                <table style="width:100%;border-collapse:collapse;" class="mono">
+                    <tr><th style="padding:10px 12px;border-bottom:1px solid #333;font-size:0.65rem;letter-spacing:2px;text-align:left;color:var(--accent-primary);">MODE</th><th style="padding:10px 12px;border-bottom:1px solid #333;font-size:0.65rem;letter-spacing:2px;text-align:left;color:var(--accent-primary);">TOR</th><th style="padding:10px 12px;border-bottom:1px solid #333;font-size:0.65rem;letter-spacing:2px;text-align:left;color:var(--accent-primary);">WHAT CHANGES</th><th style="padding:10px 12px;border-bottom:1px solid #333;font-size:0.65rem;letter-spacing:2px;text-align:left;color:var(--accent-primary);">FOR</th></tr>
+                    <tr><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;"><strong style="color:#fff;">normal</strong></td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">off</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Inbound blocked except rate-limited SSH</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Daily use</td></tr>
+                    <tr><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;"><strong style="color:#fff;">privacy</strong></td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">on</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">All TCP and DNS sent through Tor, other outbound traffic dropped, MAC addresses randomized</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Travel and untrusted networks</td></tr>
+                    <tr><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;"><strong style="color:#fff;">ghost</strong></td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">on</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Everything in privacy, plus new USB devices blocked, Bluetooth and webcam off, a random hostname, home folder in memory, and a memory wipe at shutdown</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Maximum lockdown</td></tr>
+                    <tr><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;"><strong style="color:#fff;">dev</strong></td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">off</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Like normal, with ports 3000, 8080, 8443 and 9000 open</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Development</td></tr>
+                    <tr><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;"><strong style="color:#fff;">gaming</strong></td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">off</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Like normal, with the performance CPU governor</td><td style="padding:10px 12px;border-bottom:1px solid #1a1a1a;font-size:0.78rem;color:var(--text-secondary);vertical-align:top;">Games</td></tr>
+                </table>
             </div>
-
-            <!-- Modes table -->
-            <div style="margin-bottom:48px;">
-                <div class="mono" style="font-size:0.65rem;color:var(--text-secondary);letter-spacing:2px;margin-bottom:16px;">// 6 HOT-SWAP SECURITY MODES — switch with <code style="color:var(--accent-primary);">shadow-mode &lt;name&gt;</code> or SUPER+M</div>
-                <div style="border:1px solid var(--glass-border);border-radius:8px;overflow:hidden;">
-                    <table style="width:100%;border-collapse:collapse;font-size:0.8rem;font-family:var(--font-mono);">
-                        <thead>
-                            <tr style="background:rgba(180,74,255,0.06);border-bottom:1px solid var(--glass-border);">
-                                <th style="padding:12px 16px;text-align:left;color:var(--text-secondary);font-weight:500;font-size:0.65rem;letter-spacing:2px;">MODE</th>
-                                <th style="padding:12px 16px;text-align:left;color:var(--text-secondary);font-weight:500;font-size:0.65rem;letter-spacing:2px;">TOR</th>
-                                <th style="padding:12px 16px;text-align:left;color:var(--text-secondary);font-weight:500;font-size:0.65rem;letter-spacing:2px;">DNS</th>
-                                <th style="padding:12px 16px;text-align:left;color:var(--text-secondary);font-weight:500;font-size:0.65rem;letter-spacing:2px;">FIREWALL</th>
-                                <th style="padding:12px 16px;text-align:left;color:var(--text-secondary);font-weight:500;font-size:0.65rem;letter-spacing:2px;">USE CASE</th>
-                            </tr>
-                        </thead>
-                        <tbody style="color:#ddd;">
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:12px 16px;color:#22c55e;">normal</td><td style="padding:12px 16px;color:#555;">off</td><td style="padding:12px 16px;">dnscrypt</td><td style="padding:12px 16px;">deny in</td><td style="padding:12px 16px;color:var(--text-secondary);">Daily driver</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:12px 16px;color:var(--accent-primary);">dev</td><td style="padding:12px 16px;color:#555;">off</td><td style="padding:12px 16px;">dnscrypt</td><td style="padding:12px 16px;">docker open</td><td style="padding:12px 16px;color:var(--text-secondary);">Development</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:12px 16px;color:#ef4444;">audit</td><td style="padding:12px 16px;color:#555;">off</td><td style="padding:12px 16px;">dnscrypt</td><td style="padding:12px 16px;">scan open</td><td style="padding:12px 16px;color:var(--text-secondary);">Active audit</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:12px 16px;color:#f59e0b;">privacy</td><td style="padding:12px 16px;color:#22c55e;">on</td><td style="padding:12px 16px;">dnscrypt+Tor</td><td style="padding:12px 16px;">Tor-only</td><td style="padding:12px 16px;color:var(--text-secondary);">Travel / hostile networks</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:12px 16px;color:#94a3b8;">ghost</td><td style="padding:12px 16px;color:#22c55e;">on</td><td style="padding:12px 16px;">Tor-only</td><td style="padding:12px 16px;">drop all</td><td style="padding:12px 16px;color:var(--text-secondary);">Maximum lockdown</td></tr>
-                            <tr><td style="padding:12px 16px;color:#888;">undercover</td><td style="padding:12px 16px;color:#555;">off</td><td style="padding:12px 16px;">dnscrypt</td><td style="padding:12px 16px;">neutral</td><td style="padding:12px 16px;color:var(--text-secondary);">Low-profile / looks like a normal desktop</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Build + Test yourself -->
-            <div style="margin-bottom:40px;">
-                <div class="mono" style="font-size:0.65rem;color:var(--text-secondary);letter-spacing:2px;margin-bottom:20px;">// BUILD IT YOURSELF</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px;">
-                    <div>
-                        <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);margin-bottom:10px;letter-spacing:2px;">NATIVE (Arch host)</div>
-                        <div style="background:#000;border:1px solid #222;border-radius:6px;padding:16px;font-family:var(--font-mono);font-size:0.75rem;color:#94a3b8;line-height:2;">
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">sudo pacman -S archiso</span></div>
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">git clone https://github.com/jakes1345/ShadowCypher</span></div>
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">cd ShadowCypher/shadowos</span></div>
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">sudo ./build.sh</span></div>
-                            <div style="color:#555;"># out/shadowos-&lt;date&gt;-x86_64.iso (~7.4 GB)</div>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);margin-bottom:10px;letter-spacing:2px;">DOCKER (any host)</div>
-                        <div style="background:#000;border:1px solid #222;border-radius:6px;padding:16px;font-family:var(--font-mono);font-size:0.75rem;color:#94a3b8;line-height:2;">
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">git clone https://github.com/jakes1345/ShadowCypher</span></div>
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">cd ShadowCypher/shadowos</span></div>
-                            <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">./build-docker.sh</span></div>
-                            <div style="color:#555;"># builds in Arch-in-Docker, outputs ISO</div>
-                            <div style="color:#555;"># ~20-45 min depending on your hardware</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div style="margin-bottom:20px;">
-                    <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);margin-bottom:10px;letter-spacing:2px;">TEST IN QEMU (no USB needed)</div>
-                    <div style="background:#000;border:1px solid #222;border-radius:6px;padding:16px;font-family:var(--font-mono);font-size:0.75rem;color:#94a3b8;line-height:2;">
-                        <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">qemu-system-x86_64 -enable-kvm -m 4G -cdrom out/shadowos-*.iso -vga virtio</span></div>
-                    </div>
-                </div>
-
-                <div>
-                    <div class="mono" style="font-size:0.6rem;color:var(--accent-primary);margin-bottom:10px;letter-spacing:2px;">FLASH TO USB</div>
-                    <div style="background:#000;border:1px solid #222;border-radius:6px;padding:16px;font-family:var(--font-mono);font-size:0.75rem;color:#94a3b8;line-height:2;">
-                        <div><span style="color:#555;">$</span> <span style="color:var(--accent-primary);">sudo ./shadowos/flash-usb.sh out/shadowos-*.iso /dev/sdX</span> &nbsp;<span style="color:#555;"># replace sdX with your USB device</span></div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Credentials notice -->
-            <div style="padding:20px 24px;background:rgba(245,158,11,0.04);border:1px solid rgba(245,158,11,0.2);border-radius:6px;max-width:640px;">
-                <div class="mono" style="font-size:0.6rem;color:#f59e0b;letter-spacing:2px;margin-bottom:8px;">// DEFAULT LIVE ISO CREDENTIALS</div>
-                <div class="mono" style="font-size:0.8rem;color:var(--text-secondary);line-height:2;">
-                    <div>User: <span style="color:#fff;">shadow</span> &nbsp;/&nbsp; Password: <span style="color:#fff;">shadow</span></div>
-                    <div>Root: <span style="color:#fff;">shadow</span></div>
-                </div>
-                <p style="font-size:0.75rem;color:#555;margin-top:10px;margin-bottom:0;">These are reset by the installer. Do not leave them on installed systems.</p>
-            </div>
-
-            <!-- GitHub link -->
-            <div style="margin-top:40px;padding:24px;border:1px dashed rgba(180,74,255,0.2);border-radius:6px;text-align:center;">
-                <p style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:12px;">Full source, build scripts, branding renderer, and profile config are all open source.</p>
-                <a href="https://github.com/jakes1345/ShadowCypher/tree/main/shadowos" target="_blank" rel="noopener" style="color:var(--accent-primary);font-size:0.82rem;text-decoration:none;">View shadowos/ on GitHub →</a>
-            </div>
+            <h3 style="font-size:1.1rem;font-weight:600;margin:32px 0 12px;">Build it yourself</h3>
+            <code class="mono" style="display:block;background:#000;border:1px solid #1a1a1a;border-radius:6px;padding:16px 20px;font-size:0.75rem;color:var(--accent-primary);line-height:2;margin:16px 0;">git clone https://github.com/jakes1345/ShadowCypher<br>cd ShadowCypher/shadowos<br>sudo ./build.sh &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# on Arch, needs archiso<br>./build-docker.sh &nbsp;&nbsp;# on any host with Docker<br>bash qemu-test.sh &nbsp;&nbsp;# boot the image in a virtual machine</code>
+            <p style="color:var(--text-secondary);margin-bottom:16px;max-width:700px;line-height:1.8;">The live user is <code>shadow</code>. Its password is generated when the image is built and shown on the login screen. The root account is locked.</p>
+            <a href="https://github.com/jakes1345/ShadowCypher/tree/main/shadowos" target="_blank" rel="noopener" style="color:var(--accent-primary);font-family:var(--font-mono);font-size:0.75rem;">View shadowos/ on GitHub →</a>
         </div>
     </div>
 
     <!-- ── Shadow Office page ────────────────────────────────────────────── -->
-    <div id="page-office" class="page" style="display:none;">
+    <div id="page-office" class="page">
         <div style="display:flex;height:calc(100vh - 60px);overflow:hidden;flex-direction:column;">
             <!-- Sub-nav -->
             <div style="display:flex;gap:0;border-bottom:1px solid rgba(180,74,255,0.15);background:rgba(180,74,255,0.02);flex-shrink:0;">
@@ -1407,7 +1110,7 @@
                     <div class="price-period">forever</div>
                     <ul class="price-features">
                         <li>Full CLI toolkit</li>
-                        <li>29 tactical scripts</li>
+                        <li>ShadowScript missions</li>
                         <li>One-time network scan</li>
                         <li>Basic router audit</li>
                         <li>Local AI inference</li>
@@ -1463,7 +1166,7 @@
                             </tr>
                         </thead>
                         <tbody style="color:#ddd;">
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">CLI toolkit + 29 tactical scripts</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">CLI toolkit + ShadowScript missions</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">On-demand network scan</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">24/7 continuous monitoring</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Real-time threat alerts (ARP spoof, new device)</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
@@ -1939,7 +1642,7 @@
 
     <footer style="text-align:center;padding:60px 20px;border-top:1px solid var(--glass-border);margin-top:60px;">
         <p style="font-family:var(--font-heading);font-size:1rem;font-weight:700;letter-spacing:0.05em;margin-bottom:8px;">ShadowCypher</p>
-        <p style="color:var(--text-muted);font-size:0.78rem;">v3.0.0 · Go · Python · GTK3 · Arch Linux</p>
+        <p style="color:var(--text-muted);font-size:0.78rem;">Qt6 C++ desktop · Web · Android · ShadowOS</p>
         <div style="margin-top:20px;display:flex;gap:30px;justify-content:center;flex-wrap:wrap;">
             <a href="https://github.com/jakes1345/ShadowCypher" style="color:var(--accent-primary);text-decoration:none;font-size:0.8rem;">GitHub</a>
             <a href="/blog/" style="color:var(--accent-primary);text-decoration:none;font-size:0.8rem;">Blog</a>
@@ -2715,6 +2418,9 @@
         }
 
         async function refreshGuardian() {
+            // Signed out there is no key, so every call would fail. Returning to
+            // the tab calls this whether or not anyone is signed in.
+            if (!_sessionApiKey) return;
             const indicator = document.getElementById('guardian-refresh-indicator');
             if (indicator) indicator.style.opacity = '1';
             try {
@@ -3296,7 +3002,7 @@
         async function leaveTeam(team_id) {
             if (!confirm('Leave this team? You will lose any plan inheritance from it.')) return;
             try {
-                await callApi('/v1/teams/leave', { method: 'POST', body: JSON.stringify({ team_id }) });
+                await callApi('/v1/teams/leave', { method: 'DELETE', body: JSON.stringify({ team_id }) });
                 cliPrint('Left team.', 'var(--success)');
                 loadTeams();
             } catch (err) {
@@ -5452,7 +5158,7 @@
     </div>
 
     <!-- ── Shadow Drive page ─────────────────────────────────────────────── -->
-    <div id="page-drive" class="page" style="display:none;">
+    <div id="page-drive" class="page">
         <div style="display:flex;height:calc(100vh - 60px);overflow:hidden;flex-direction:column;">
             <!-- Drive header -->
             <div style="padding:14px 24px;border-bottom:1px solid rgba(180,74,255,0.12);display:flex;align-items:center;gap:10px;background:rgba(0,0,0,0.2);flex-shrink:0;flex-wrap:wrap;">
