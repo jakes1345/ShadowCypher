@@ -37,7 +37,7 @@ fi
 complaining=$MODE_STATE/apparmor-complain.before-ghost
 if [[ -s $complaining ]] && command -v aa-complain >/dev/null 2>&1; then
     xargs -d '\n' aa-complain < "$complaining" >/dev/null 2>&1 || true
-    echo "  ✓ AppArmor: $(wc -l < "$complaining") profiles back in complain mode"
+    echo "  ✓ AppArmor: the profiles in $(wc -l < "$complaining") files are back in complain mode"
 fi
 rm -f "$complaining"
 

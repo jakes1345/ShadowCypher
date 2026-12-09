@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# shadowos-bar — start the bar and make sure it is on screen.
+#
+# A running Waybar is not the same as a bar you can see. On a slow first boot
+# it has been seen alive, every module working, with no surface in Hyprland,
+# and it stayed that way until someone started a second one. Hyprland can run its
+# autostart before it answers on its own socket, which Waybar's workspace
+# module talks to, so the bar is started only once Hyprland answers. Then the
+# compositor is asked whether the bar is there. If it is not, Waybar is started
+# again, with longer waits each time for a machine that is merely slow, and
+# with the minimal config once the full one has failed twice or stopped with
+# an error.
+set -u
+
+FALLBACK=/etc/shadowos/desktop/waybar/config.fallback.jsonc
+WAITS=(30 60 120 120)   # seconds to wait for the surface, per attempt
+
+say() { logger -t shadowos-bar -- "$*" 2> /dev/null || true; }
+answers() { hyprctl version > /dev/null 2>&1; }
+
+# Not a Hyprland session: nothing to wait for and nothing to ask.
+[[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || exec waybar "$@"
+
+deadline=$((SECONDS + 60))
+until answers; do
+    if (( SECONDS >= deadline )); then
+        say "Hyprland does not answer, starting waybar without checking it"
+        exec waybar "$@"
+    fi
+    sleep 0.2
+done
+
+on_screen() { hyprctl layers 2> /dev/null | grep -q 'namespace: waybar'; }
+
+# A second copy would only draw a second bar.
+if on_screen; then
+    exit 0
+fi
+
+attempt=0
+use_fallback=0
+while (( attempt < ${#WAITS[@]} )); do
+    limit=${WAITS[attempt]}
+    attempt=$((attempt + 1))
+
+    args=("$@")
+    if (( use_fallback )) && [[ -r $FALLBACK ]]; then
+        args=(-c "$FALLBACK")
+    fi
+
+    waybar "${args[@]}" &
+    pid=$!
+
+    shown=0
+    deadline=$((SECONDS + limit))
+    while (( SECONDS < deadline )); do
+        kill -0 "$pid" 2> /dev/null || break
+        if on_screen; then
+            shown=1
+            break
+        fi
+        sleep 0.5
+    done
+
+    if (( shown )); then
+        since=$SECONDS
+        wait "$pid"
+        status=$?
+        # Stopped on purpose (pkill, logout), or the session is over.
+        if (( status == 0 || status == 130 || status == 143 )); then
+            exit 0
+        fi
+        answers || exit 0
+        say "waybar ended with status $status, starting it again"
+        # A bar that ran for a while and then broke gets a fresh count.
+        if (( SECONDS - since >= 60 )); then
+            attempt=0
+            use_fallback=0
+        fi
+        continue
+    fi
+
+    if kill -0 "$pid" 2> /dev/null; then
+        say "no bar on screen after ${limit}s, starting waybar again"
+        kill "$pid" 2> /dev/null
+        for ((tick = 0; tick < 10; tick++)); do
+            kill -0 "$pid" 2> /dev/null || break
+            sleep 0.5
+        done
+        kill -KILL "$pid" 2> /dev/null
+        wait "$pid" 2> /dev/null
+        # Twice with the full config is enough.
+        if (( attempt >= 2 )); then
+            use_fallback=1
+        fi
+    else
+        wait "$pid"
+        status=$?
+        answers || exit 0
+        # It stopped by itself before drawing anything: a config it cannot use.
+        say "waybar stopped with status $status before drawing, using the minimal config"
+        use_fallback=1
+        sleep 2
+    fi
+done
+
+say "giving up: no bar after $attempt attempts"
+exit 1

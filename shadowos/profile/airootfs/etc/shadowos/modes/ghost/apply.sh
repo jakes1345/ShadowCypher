@@ -50,7 +50,7 @@ if command -v aa-enforce >/dev/null 2>&1 && aa-enabled --quiet 2>/dev/null; then
     fi
     if [[ -s $complaining ]]; then
         xargs -d '\n' aa-enforce < "$complaining" >/dev/null 2>&1 || true
-        echo "  ✓ AppArmor: $(wc -l < "$complaining") profiles moved from complain to enforce"
+        echo "  ✓ AppArmor: the profiles in $(wc -l < "$complaining") files moved from complain to enforce"
     else
         echo "  ✓ AppArmor: every enabled profile was enforcing already"
     fi

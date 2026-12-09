@@ -109,12 +109,11 @@ sync_desktop() {
     )
     wallpaper="/usr/share/backgrounds/shadowos/${wallpapers[$mode]:-}"
     if [[ -f $wallpaper ]]; then
-        # -i 0: this user's Hyprland. sudo and pkexec have dropped
-        # HYPRLAND_INSTANCE_SIGNATURE, which hyprctl would otherwise need.
+        # hyprpaper where there is a GPU, swaybg where there is not.
         sudo -u "$user" \
             XDG_RUNTIME_DIR="/run/user/$uid" \
             WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" \
-            hyprctl -i 0 hyprpaper wallpaper ",$wallpaper" > /dev/null 2>&1 || true
+            /usr/local/bin/shadowos-wallpaper "$wallpaper" > /dev/null 2>&1 || true
     fi
 
     if command -v notify-send > /dev/null 2>&1; then

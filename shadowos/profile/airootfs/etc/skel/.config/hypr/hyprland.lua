@@ -13,8 +13,8 @@ local files    = "shadow-term -e yazi"
 
 -- === Autostart ===
 hl.on("hyprland.start", function()
-    hl.exec_cmd("hyprpaper")
-    hl.exec_cmd("waybar || (sleep 2 && waybar -c /etc/shadowos/desktop/waybar/config.fallback.jsonc)")
+    hl.exec_cmd("/usr/local/bin/shadowos-wallpaper")
+    hl.exec_cmd("/usr/local/bin/shadowos-bar")
     hl.exec_cmd("mako")
     hl.exec_cmd("hypridle")
     hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")

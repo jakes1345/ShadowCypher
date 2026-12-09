@@ -10,6 +10,7 @@ license=('MIT')
 depends=(
     'shadowos-tools'    # the shadow-* scripts behind the key bindings and the bar
     'hyprland' 'hyprpaper' 'hypridle' 'hyprlock' 'polkit-kde-agent'
+    'swaybg'            # the wallpaper where hyprpaper cannot run: no GPU, as in most VMs
     'waybar' 'mako' 'wofi' 'libnotify'
     'foot' 'ghostty'
     'wl-clipboard' 'cliphist' 'grim' 'slurp' 'swappy'
