@@ -1,0 +1,14 @@
+[Unit]
+Description=ShadowOS: end a remote-help session that a restart interrupted
+# shadow-help-me ends its session with a timer, and a timer does not survive a
+# restart. Without this, the one-time password and the password logins it
+# switched on would outlive the session for good.
+ConditionPathExists=/var/lib/shadowos/help-me.state
+Before=sshd.service tor.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/shadow-help-me-stop --quiet --boot
+
+# No [Install] section: always wanted by multi-user.target, through a link in
+# multi-user.target.wants. It does nothing unless a session was left open.
