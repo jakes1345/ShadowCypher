@@ -64,6 +64,12 @@ ip link add vbox netns "$BOX" type veth peer name vnet netns "$NET"
 box ip link set lo up
 net ip link set lo up
 box ip addr add 10.77.0.2/24 dev vbox
+# No router solicitations and no duplicate-address probes from box: they go out
+# by themselves for the first ten seconds of a link and would be counted against
+# whichever check happens to be running.
+for quiet in router_solicitations dad_transmits accept_ra; do
+    box bash -c "echo 0 > /proc/sys/net/ipv6/conf/vbox/$quiet" 2> /dev/null || true
+done
 have_ipv6=1
 box ip -6 addr add fd77::2/64 dev vbox nodad 2> /dev/null || have_ipv6=0
 box ip link set vbox up
@@ -99,17 +105,37 @@ arrived() {
 forget() { net nft flush set inet sniff seen; net nft reset counter inet sniff other > /dev/null; }
 
 # Servers on the internet side. Each says who it is.
-net socat TCP4-LISTEN:80,fork,reuseaddr SYSTEM:'echo internet' 2> /dev/null &
-net socat TCP4-LISTEN:9001,fork,reuseaddr SYSTEM:'echo relay' 2> /dev/null &
-net socat UDP4-LISTEN:53,bind="$WORLD",fork,reuseaddr SYSTEM:'read -r q; echo internet-dns' 2> /dev/null &
-(( have_ipv6 )) && net socat TCP6-LISTEN:80,fork,reuseaddr SYSTEM:'echo internet6' 2> /dev/null &
-net socat -u TCP4-LISTEN:8080,reuseaddr OPEN:"$work/stream",creat,append 2> /dev/null &
+# serve <command...>: start a stand-in server and remember it.
+servers=()
+serve() { "$@" 2> "$work/server.${#servers[@]}.err" & servers+=("$!"); }
+serve net socat TCP4-LISTEN:80,fork,reuseaddr SYSTEM:'echo internet'
+serve net socat TCP4-LISTEN:9001,fork,reuseaddr SYSTEM:'echo relay'
+serve net socat UDP4-LISTEN:53,bind="$WORLD",fork,reuseaddr SYSTEM:'read -r q; echo internet-dns'
+# ipv6only: without it this server takes IPv4 connections to port 80 as well,
+# and whichever of the two starts first gets the port.
+(( have_ipv6 )) && serve net socat TCP6-LISTEN:80,ipv6only=1,fork,reuseaddr SYSTEM:'echo internet6'
+serve net socat -u TCP4-LISTEN:8080,reuseaddr OPEN:"$work/stream",creat,append
 
 # Tor's two ports, run as the tor user, and a service on the machine itself.
-as "$TOR_UID" socat TCP4-LISTEN:9040,bind=127.0.0.1,fork,reuseaddr SYSTEM:'echo tor-transport' 2> /dev/null &
-as "$TOR_UID" socat UDP4-LISTEN:5353,bind=127.0.0.1,fork,reuseaddr SYSTEM:'read -r q; echo tor-dns' 2> /dev/null &
-box socat TCP4-LISTEN:22,fork,reuseaddr SYSTEM:'echo sshd' 2> /dev/null &
+serve as "$TOR_UID" socat TCP4-LISTEN:9040,bind=127.0.0.1,fork,reuseaddr SYSTEM:'echo tor-transport'
+serve as "$TOR_UID" socat UDP4-LISTEN:5353,bind=127.0.0.1,fork,reuseaddr SYSTEM:'read -r q; echo tor-dns'
+serve box socat TCP4-LISTEN:22,fork,reuseaddr SYSTEM:'echo sshd'
 sleep 0.5
+# A server that did not start would show up below as a firewall failure.
+for i in "${!servers[@]}"; do
+    kill -0 "${servers[i]}" 2> /dev/null && continue
+    echo "A stand-in server did not start: $(head -c 300 "$work/server.$i.err")" >&2
+    exit 2
+done
+# A new IPv6 link also reports its multicast groups, which cannot be switched
+# off. Start once a full second has passed with nothing arriving.
+settled=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    forget
+    sleep 1
+    if [[ -z $(arrived) ]]; then settled=1; break; fi
+done
+(( settled )) || { echo "The test network keeps sending by itself: [$(arrived)]" >&2; exit 2; }
 
 # ── Probes ──────────────────────────────────────────────────────────────────
 # Each prints the first line the far end sent back, or nothing.
