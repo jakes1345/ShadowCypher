@@ -262,6 +262,67 @@ settle_versions() {
 check "Settle versions" "Could not settle the package versions" settle_versions
 
 # ── Repository database ──────────────────────────────────────────────────────
+# signed_by <fingerprint> <file>: <file>.sig is a good signature on <file>,
+# made by that key.
+signed_by() {
+    gpg --batch --status-fd 1 --verify "$2.sig" "$2" 2> /dev/null |
+        awk -v fpr="$1" '$2 == "VALIDSIG" && toupper($NF) == toupper(fpr) { ok = 1 } END { exit !ok }'
+}
+
+# A database rebuilt from unchanged packages says what the published one says,
+# but it is not the same file: it has its own timestamps and a new signature.
+# Publishing it would replace the database and its signature on the release,
+# two files a user's pacman fetches one after the other, and gain nothing. So
+# when the published databases list exactly what the ones just built list, and
+# their signatures hold, the published files take the place of the built ones
+# and publish-release.sh finds nothing to upload.
+#
+# Anything short of that keeps the built ones. That is the usual case, a
+# package changed, and it is also what repairs a published database that is
+# incomplete or whose signature does not verify.
+keep_published_database() {
+    local kind f fpr rc dir="$published/database"
+    : > "$work/database.txt"
+    # An unsigned build is never published, and lists no signatures, so it
+    # cannot match a signed repository.
+    [[ -n ${PUBLISHED_URL:-} && -n ${SIGN_KEY:-} ]] || return 0
+    mkdir -p "$dir" || return 1
+
+    for kind in db files; do
+        f=$REPO_NAME.$kind
+        rc=0; fetch "$PUBLISHED_URL/$f" "$dir/$f" > /dev/null || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            echo "The published $f is missing or could not be read: the one built here will be published."
+            return 0
+        fi
+        rm -rf "$dir/$kind.published" "$dir/$kind.built"
+        mkdir -p "$dir/$kind.published" "$dir/$kind.built" || return 1
+        if ! bsdtar -xf "$dir/$f" -C "$dir/$kind.published"; then
+            echo "The published $f cannot be read as a database: the one built here will be published."
+            return 0
+        fi
+        bsdtar -xf "$repo/$f" -C "$dir/$kind.built" || return 1
+        # One directory per package, holding what the database says about it.
+        diff -r -q "$dir/$kind.published" "$dir/$kind.built" > /dev/null || return 0
+    done
+
+    fpr=$(gpg --batch --with-colons --list-keys "$SIGN_KEY" 2> /dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+    for kind in db files; do
+        f=$REPO_NAME.$kind
+        rc=0; fetch "$PUBLISHED_URL/$f.sig" "$dir/$f.sig" > /dev/null || rc=$?
+        if [[ $rc -ne 0 ]] || ! signed_by "$fpr" "$dir/$f"; then
+            echo "No package changed, but the published $f has no good signature from ${fpr:-$SIGN_KEY}: the database built here will be published to repair it."
+            return 0
+        fi
+    done
+
+    for kind in db files; do
+        cp "$dir/$REPO_NAME.$kind" "$dir/$REPO_NAME.$kind.sig" "$repo/" || return 1
+    done
+    echo unchanged > "$work/database.txt"
+    echo "No package changed: the published database and its signature are kept as they are, and there is nothing to publish."
+}
+
 build_database() {
     local f kind ext
     while read -r f; do
@@ -287,6 +348,7 @@ build_database() {
         done
     done
     rm -f ./*.old ./*.old.sig
+    keep_published_database || return 1
 }
 check "Build the $REPO_NAME database" "Could not build the repository database" build_database
 
@@ -448,6 +510,9 @@ if [[ -n ${SUMMARY:-} ]]; then
         else
             printf '| Package | Version |\n|---|---|\n'
             awk -F'\t' '{ printf "| `%s` | %s |\n", $1, $3 }' "$work/versions.tsv"
+        fi
+        if [[ $(< "$work/database.txt") == unchanged ]]; then
+            printf '\nNo package changed. The published database is kept as it is, and nothing is uploaded.\n'
         fi
     } > "$SUMMARY"
 fi
