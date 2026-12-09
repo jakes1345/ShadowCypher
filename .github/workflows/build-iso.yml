@@ -47,6 +47,19 @@ jobs:
       - name: Validate ShadowOS configuration
         run: bash shadowos/validate.sh
 
+      # Privacy and ghost mode promise that nothing leaves the machine except
+      # through Tor. This measures it, with the nftables the ISO ships, before
+      # an hour goes into building an image.
+      - name: Test the Tor firewall
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed nftables socat iproute2 iputils util-linux
+              bash /src/shadowos/tests/tor-firewall-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \

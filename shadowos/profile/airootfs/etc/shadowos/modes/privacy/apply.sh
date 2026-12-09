@@ -1,90 +1,107 @@
 #!/usr/bin/env bash
-# privacy — transparent Tor proxy + MAC randomize + encrypted DNS + firejail browsers
+# privacy — every connection goes through Tor or does not leave the machine.
+# Also: MAC addresses randomized, browsers sandboxed, nothing announced on
+# the local network, new USB devices blocked.
 set -e
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_torwall.sh
 
-systemctl start tor
-systemctl start dnscrypt-proxy 2>/dev/null || true
+# Set by "shadow-mode restore", which runs this before the network is up.
+boot=${SHADOWOS_BOOT:-}
 
-# MAC randomize all interfaces
-for iface in /sys/class/net/*; do
-    iface=$(basename "$iface")
-    [[ "$iface" == "lo" ]] && continue
-    ip link set "$iface" down 2>/dev/null || true
-    macchanger -r "$iface" 2>/dev/null || true
-    ip link set "$iface" up 2>/dev/null || true
-done
-echo "  ✓ MAC addresses randomized"
-
-# Transparent Tor proxy via nftables
-# All TCP from non-tor users → port 9040 (TransPort)
-# All DNS from non-tor users → port 5353 (DNSPort)
-TOR_UID=$(id -u tor 2>/dev/null || echo 43)
-# Remove any previous mode-specific overlay tables before adding ours.
-# Do NOT flush the entire ruleset — that wipes the base inet shadowos firewall.
-nft delete table inet anonsurf 2>/dev/null || true
-nft delete table ip6 anonsurf_v6 2>/dev/null || true
-nft delete table inet shadow_privacy 2>/dev/null || true
-nft delete table ip6 shadow_ipv6_block 2>/dev/null || true
-nft -f - << NFT
-table inet shadow_privacy {
-    chain prerouting {
-        type nat hook prerouting priority -100;
-        # Redirect DNS to Tor DNSPort
-        meta skuid != $TOR_UID udp dport 53 redirect to :5353
-        meta skuid != $TOR_UID tcp dport 53 redirect to :5353
-        # Redirect all TCP to Tor TransPort (transparent proxy)
-        meta skuid != $TOR_UID tcp flags & (fin|syn|rst|ack) == syn redirect to :9040
-    }
-    chain output {
-        type filter hook output priority 0; policy drop;
-        ct state established,related accept
-        oifname "lo" accept
-        meta skuid $TOR_UID accept
-    }
-}
-NFT
-echo "  ✓ Transparent Tor proxy active (ALL traffic through Tor)"
-
-# Configure Tor to listen for transparent + DNS connections
-if ! grep -q "TransPort 9040" /etc/tor/torrc 2>/dev/null; then
-    cat >> /etc/tor/torrc << 'TORRC'
-TransPort 9040
-DNSPort 5353
-AutomapHostsOnResolve 1
-VirtualAddrNetworkIPv4 10.192.0.0/10
-TORRC
-    systemctl restart tor
+# ── 1. The firewall, before anything else ────────────────────────────────────
+# From this line on nothing leaves except through Tor, the rest of this script
+# included. Connections that were open are cut off, not left to finish.
+if torwall_up; then
+    echo "  ✓ Firewall: only Tor may leave this machine"
+else
+    echo "  ✗ The Tor firewall could not be loaded. Is tor installed, and does it run as its own user?"
+    echo "    All network traffic is blocked rather than left open."
+    echo "    To get the network back: shadow-mode normal"
+    exit 1
 fi
 
-# Wrap browsers in firejail
-for browser in librewolf firefox chromium; do
-    if command -v "$browser" >/dev/null 2>&1; then
-        ln -sf /usr/bin/firejail "/usr/local/bin/$browser" 2>/dev/null || true
-    fi
-done
-echo "  ✓ Browsers sandboxed via firejail"
+# ── 2. Tor ───────────────────────────────────────────────────────────────────
+tor_was_running=0
+systemctl is-active --quiet tor && tor_was_running=1
+torrc=0
+torwall_configure_tor || torrc=$?
+case $torrc in
+    0)  echo "  ✓ /etc/tor/torrc: Tor now listens where the firewall sends connections" ;;
+    2)  echo "  ✗ Tor does not accept the settings this mode needs in /etc/tor/torrc."
+        echo "    Nothing leaves this machine. See: tor --verify-config"
+        echo "    To get the network back: shadow-mode normal"
+        exit 1 ;;
+esac
+if ! tor_listens_for_the_wall; then
+    echo "  ! /etc/tor/torrc sets a TransPort or DNSPort of its own. The firewall hands"
+    echo "    connections to 127.0.0.1:9040 and DNS to 127.0.0.1:5353; with Tor listening"
+    echo "    elsewhere nothing will get out. Nothing leaks either."
+fi
+if (( torrc == 0 && tor_was_running )); then
+    systemctl ${boot:+--no-block} restart tor || tor_failed=1
+else
+    started_by_mode tor || tor_failed=1
+fi
+if [[ -n ${tor_failed:-} ]]; then
+    echo "  ✗ Tor did not start. Nothing leaves this machine until it does."
+    echo "    See: systemctl status tor      To get the network back: shadow-mode normal"
+    exit 1
+fi
 
-# Kill all IPv6 — prevents Tor bypass via IPv6 stack (Parrot doesn't do this)
-nft add table ip6 shadow_ipv6_block 2>/dev/null || true
-nft 'add chain ip6 shadow_ipv6_block input  { type filter hook input   priority 0; policy drop; }' 2>/dev/null || true
-nft 'add chain ip6 shadow_ipv6_block output { type filter hook output  priority 0; policy drop; }' 2>/dev/null || true
-nft 'add chain ip6 shadow_ipv6_block forward{ type filter hook forward priority 0; policy drop; }' 2>/dev/null || true
-echo "  ✓ IPv6 stack fully blocked — no v6 leak path exists"
+# ── 3. The rest ──────────────────────────────────────────────────────────────
+if [[ -z $boot ]]; then
+    # A new MAC address on every interface. Not at boot: the interfaces are
+    # not up yet, and shadowos-mac-randomize.service is what does it then.
+    for iface in /sys/class/net/*; do
+        iface=$(basename "$iface")
+        [[ "$iface" == "lo" ]] && continue
+        [[ -d "/sys/class/net/$iface/device" ]] || continue
+        ip link set "$iface" down 2>/dev/null || true
+        macchanger -r "$iface" >/dev/null 2>&1 || true
+        ip link set "$iface" up 2>/dev/null || true
+    done
+    echo "  ✓ MAC addresses randomized"
+fi
 
-# Stop services that broadcast identity on the LAN (mDNS, printer discovery)
+# Browsers started from now on run inside firejail. /usr/local/bin comes
+# before /usr/bin in PATH, which is how a link there takes over the name.
+if command -v firejail >/dev/null 2>&1; then
+    for browser in librewolf firefox chromium; do
+        if [[ -x "/usr/bin/$browser" ]]; then
+            ln -sf /usr/bin/firejail "/usr/local/bin/$browser" 2>/dev/null || true
+        fi
+    done
+    echo "  ✓ Browsers sandboxed with firejail"
+fi
+
+# Stop services that announce this machine on the local network.
 for svc in avahi-daemon cups cups-browsed; do
     systemctl stop "$svc" 2>/dev/null || true
 done
-echo "  ✓ mDNS/Bonjour and CUPS stopped — no LAN beaconing"
 
-# I2P — second anonymity network alongside Tor
-if command -v i2pd >/dev/null 2>&1; then
-    systemctl start i2pd 2>/dev/null || true
-    echo "  ✓ I2P daemon started → HTTP proxy 127.0.0.1:4444 | SOCKS 127.0.0.1:4447"
+usb_guard_on
+
+# ── 4. Say what is true ──────────────────────────────────────────────────────
+[[ -n $boot ]] && exit 0
+
+# Tor needs a moment to build its first circuits. Until it has, the firewall
+# keeps everything in, so there is no leak in waiting; only no network yet.
+printf '  … waiting for Tor to connect'
+connected=0
+for _ in $(seq 1 45); do
+    if tor_is_connected; then
+        connected=1
+        break
+    fi
+    printf '.'
+    sleep 1
+done
+echo
+if (( connected )); then
+    echo "  ✓ Tor is connected. Everything now goes through it."
+else
+    echo "  ! Tor has not connected yet. Nothing leaves this machine until it does."
+    echo "    Watch it: journalctl -fu tor      Give up: shadow-mode normal"
 fi
-
-# USBGuard: block new USB devices
-systemctl start usbguard 2>/dev/null || true
-echo "  ✓ USBGuard active — new USB devices blocked"
-
-echo "  ✓ Privacy mode fully active"
+echo "  ✓ Privacy mode active"

@@ -37,20 +37,20 @@ pause
 # ── 2. modes ─────────────────────────────────────────────────────────────────
 header "Three modes"
 row "normal"  "daily driver — full network, all apps, no restrictions"
-row "privacy" "Tor routing, encrypted DNS, MAC randomized, firejail around browsers"
-row "ghost"   "maximum lockdown — Tor only, everything else blocked, ephemeral"
+row "privacy" "everything through Tor or not at all, MAC randomized, firejail around browsers"
+row "ghost"   "privacy, plus a home directory and system log in memory, USB locked"
 printf "\n  ${S}Each mode is a profile in${R} /etc/shadowos/modes/<name>/ ${S}that hot-swaps\n"
-printf "  firewall rules, DNS, autostart and the theme accent. Switching back\n"
-printf "  reverts cleanly — nothing persists between modes.${R}\n"
+printf "  the firewall, Tor, a few services and the theme accent. Switching back\n"
+printf "  puts back what the mode changed. privacy and ghost survive a reboot.${R}\n"
 pause
 
 # ── 3. shadow-mode ───────────────────────────────────────────────────────────
 header "The shadow-mode command"
-printf "  ${G}\$${R} shadow-mode ${B}status${R}        ${S}current mode + active firewall rules${R}\n"
+printf "  ${G}\$${R} shadow-mode ${B}status${R}        ${S}the mode, and a test of whether it holds${R}\n"
 printf "  ${G}\$${R} shadow-mode ${B}privacy${R}       ${S}switch (prompts for sudo)${R}\n"
 printf "  ${G}\$${R} shadow-mode ${B}ghost${R}\n"
 printf "  ${G}\$${R} shadow-mode ${B}normal${R}\n"
-printf "  ${G}\$${R} shadow-mode ${B}toggle-tor${R}    ${S}flip Tor system-wide in any mode${R}\n"
+printf "  ${G}\$${R} shadow-mode ${B}toggle-tor${R}    ${S}start or stop the Tor service${R}\n"
 printf "  ${G}\$${R} shadow-mode ${B}picker${R}        ${S}graphical picker (same as SUPER+M)${R}\n\n"
 printf "  ${S}Tor status right now:${R} $(svc tor)\n"
 pause

@@ -132,6 +132,12 @@ tooltip label {
   background: rgba(188, 140, 255, 0.12);
   border: 1px solid rgba(188, 140, 255, 0.45);
 }
+/* privacy or ghost on record, but traffic is leaving without Tor */
+#custom-mode.mode-alert {
+  color: #0d1117;
+  background: #e63946;
+  border: 1px solid #ff8088;
+}
 #custom-mode:hover {
   background: rgba(255, 255, 255, 0.08);
 }

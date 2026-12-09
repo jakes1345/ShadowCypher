@@ -12,14 +12,13 @@ depends=(
     # What the mode scripts call without checking for it first.
     'nftables' 'iproute2' 'tor' 'macchanger'
     'firejail'      # privacy mode points the browser commands at it
-    'usbguard'      # ghost mode stops if it cannot start it
+    'usbguard'      # privacy and ghost mode block new USB devices with it
 )
 optdepends=(
     'apparmor: ghost mode puts the loaded profiles in enforce mode'
-    'dnscrypt-proxy: encrypted DNS in privacy and ghost mode'
+    'dnscrypt-proxy: encrypted DNS outside privacy and ghost mode, where Tor resolves names'
     'conntrack-tools: normal mode clears tracked connections when it reopens the network'
     'cpupower: dev and gaming mode set the performance governor'
-    'i2pd: privacy mode starts it if it is installed'
     'gamemode: gaming mode'
     'docker: dev mode'
     'openssh: shadowos-harden can harden its server'
@@ -48,10 +47,11 @@ package() {
     install -Dm644 "$AIROOTFS/etc/modprobe.d/99-shadowos-blacklist.conf" \
         "$pkgdir/etc/modprobe.d/99-shadowos-blacklist.conf"
 
-    # Polkit rules. polkit owns the directory and keeps it at 750.
-    install -dm750 "$pkgdir/etc/polkit-1/rules.d"
-    install -m644 "$AIROOTFS/etc/polkit-1/rules.d/49-shadowos.rules" \
-        "$pkgdir/etc/polkit-1/rules.d/49-shadowos.rules"
+    # Polkit rules, where packages put theirs. /etc/polkit-1/rules.d, where the
+    # ISO has this file, is the admin's own directory and belongs to the
+    # polkitd group; a package that brings it along gets the group wrong.
+    install -Dm644 "$AIROOTFS/etc/polkit-1/rules.d/49-shadowos.rules" \
+        "$pkgdir/usr/share/polkit-1/rules.d/49-shadowos.rules"
 
     # OS identity. Not at /etc/os-release: a system has its own there already,
     # which belongs to no package, so pacman would only put this one next to

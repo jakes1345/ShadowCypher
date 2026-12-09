@@ -1,157 +1,290 @@
 #!/usr/bin/env bash
-# shadow-mode — ShadowOS personality switcher.
-# Hot-swap firewall, DNS, autostart, theme accent.
-# Usage: shadow-mode <normal|privacy|ghost|toggle-tor|picker|status>
+# shadow-mode — switch this machine between the ShadowOS modes.
+#
+#   shadow-mode <normal|privacy|ghost|dev|gaming>   switch
+#   shadow-mode status      what mode it is in, and whether that is really so
+#   shadow-mode check       exit 0 if nothing can leave except through Tor
+#   shadow-mode picker      choose from a menu
+#   shadow-mode toggle-tor  start or stop the Tor service
+#   shadow-mode restore     put the mode back (boot; shadowos-mode-restore.service)
+#   shadow-mode firewall    load the Tor firewall again if the mode calls for it
+#
+# Each mode is a directory in /etc/shadowos/modes with an apply.sh and a
+# revert.sh. This script runs them in the right order and keeps the record of
+# which mode the machine is in.
 
 set -euo pipefail
 
 MODE_DIR="/etc/shadowos/modes"
 STATE_FILE="/var/lib/shadowos/current-mode"
-mkdir -p "$(dirname "$STATE_FILE")"
+MODES=(normal privacy ghost dev gaming)
+# Present once the mode on record has been applied or put back since boot.
+RESTORED=/run/shadowos/mode-restored
 
 GREEN='\033[38;2;0;224;164m'
+RED='\033[38;2;230;57;70m'
 RESET='\033[0m'
 BOLD='\033[1m'
 
 usage() {
-    cat <<EOF
-${BOLD}shadow-mode${RESET} — ShadowOS personality switcher
+    echo -e "${BOLD}shadow-mode${RESET} — ShadowOS mode switcher
 
-  ${GREEN}normal${RESET}      Default daily-driver
-  ${GREEN}privacy${RESET}     Tor routing, MAC randomized, DNS encrypted, firejail wraps browsers
-  ${GREEN}ghost${RESET}       Maximum lockdown: Tor only, every other app blocked, ephemeral
-  ${GREEN}dev${RESET}         Performance CPU, open dev ports, start container runtime
-  ${GREEN}gaming${RESET}      Performance CPU, gamemode service
-  ${GREEN}toggle-tor${RESET}  Flip Tor system-wide regardless of current mode
-  ${GREEN}picker${RESET}      Show wofi mode picker
-  ${GREEN}status${RESET}      Show current mode + active rules
-EOF
+  ${GREEN}normal${RESET}      Daily driver: the network as the machine is set up to use it
+  ${GREEN}privacy${RESET}     Everything through Tor or not at all; MAC addresses randomized,
+              browsers sandboxed, new USB devices blocked
+  ${GREEN}ghost${RESET}       Privacy, plus a home directory and system log that live in memory,
+              USB locked to what is plugged in, Bluetooth and webcam off
+  ${GREEN}dev${RESET}         Performance CPU, development ports open, containers started
+  ${GREEN}gaming${RESET}      Performance CPU, GameMode
+
+  ${GREEN}status${RESET}      Show the mode, and test whether it holds
+  ${GREEN}check${RESET}       For scripts: exit 0 if nothing can leave except through Tor
+  ${GREEN}picker${RESET}      Choose a mode from a menu
+  ${GREEN}toggle-tor${RESET}  Start or stop the Tor service"
 }
 
+is_tor_mode() { [[ $1 == privacy || $1 == ghost ]]; }
+
+# current: the mode on record. Anything that is not the name of a mode, an
+# empty or damaged file included, reads as normal.
 current() {
-    [[ -f "$STATE_FILE" ]] && cat "$STATE_FILE" || echo "normal"
-}
-
-require_root() {
-    if [[ $EUID -ne 0 ]]; then
-        exec sudo \
-            MODE_DIR="$MODE_DIR" \
-            STATE_FILE="$STATE_FILE" \
-            DISPLAY="${DISPLAY:-}" \
-            DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
-            "$0" "$@"
+    local mode=""
+    [[ -r $STATE_FILE ]] && mode=$(tr -d '[:space:]' < "$STATE_FILE")
+    if [[ $mode =~ ^[a-z]+$ && -d $MODE_DIR/$mode ]]; then
+        echo "$mode"
+    else
+        echo normal
     fi
 }
 
+# can_leave: can a packet leave this machine without going through Tor?
+#
+# It tries to send one byte to an address that is reserved for documentation
+# and that no network routes, over IPv4 and over IPv6. The Tor firewall
+# refuses the send. Without that firewall the kernel takes the packet, and
+# then so it would anything else. Needs no privileges, which is what lets the
+# bar ask every few seconds.
+can_leave() {
+    local address
+    for address in 192.0.2.1 2001:db8::1; do
+        if (exec 3<> "/dev/udp/$address/9" && printf x >&3) 2> /dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+require_root() {
+    [[ $EUID -eq 0 ]] || exec sudo -- "$0" "$@"
+}
+
+# Whose desktop this is. sudo names the caller in SUDO_USER; pkexec, which is
+# how the picker and the key bindings get here, in PKEXEC_UID.
+desktop_user() {
+    if [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
+        echo "$SUDO_USER"
+    elif [[ -n ${PKEXEC_UID:-} && $PKEXEC_UID != 0 ]]; then
+        id -un "$PKEXEC_UID" 2> /dev/null || true
+    fi
+}
+
+# Colours, wallpaper and a notification for the new mode, in the desktop of
+# the person who asked for it. None of it matters to the mode itself.
+sync_desktop() {
+    local mode=$1 user=$2 uid wallpaper
+    [[ -n $user ]] || return 0
+    uid=$(id -u "$user")
+
+    sudo -u "$user" \
+        XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        /usr/local/bin/shadowos-theme-apply "$mode" 2> /dev/null || true
+
+    declare -A wallpapers=(
+        [normal]="shadowos-01-centaurus-a-1920x1080.png"
+        [privacy]="shadowos-09-seagull-1920x1080.png"
+        [ghost]="shadowos-05-collision-1920x1080.png"
+        [dev]="shadowos-04-pillars-1920x1080.png"
+        [gaming]="shadowos-07-dark-wolf-1920x1080.png"
+    )
+    wallpaper="/usr/share/backgrounds/shadowos/${wallpapers[$mode]:-}"
+    if [[ -f $wallpaper ]]; then
+        # -i 0: this user's Hyprland. sudo and pkexec have dropped
+        # HYPRLAND_INSTANCE_SIGNATURE, which hyprctl would otherwise need.
+        sudo -u "$user" \
+            XDG_RUNTIME_DIR="/run/user/$uid" \
+            WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" \
+            hyprctl -i 0 hyprpaper wallpaper ",$wallpaper" > /dev/null 2>&1 || true
+    fi
+
+    if command -v notify-send > /dev/null 2>&1; then
+        sudo -u "$user" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            notify-send -i security-high "ShadowOS" "mode → $mode" 2> /dev/null || true
+    fi
+}
+
+# The mode pill in the bar listens on this signal.
+refresh_bar() { pkill -RTMIN+8 waybar 2> /dev/null || true; }
+
 apply_mode() {
-    local mode="$1"
-    local profile="$MODE_DIR/$mode"
+    local mode=$1 profile="$MODE_DIR/$1" previous user
 
-    [[ -d "$profile" ]] || { echo "Unknown mode: $mode"; exit 1; }
+    [[ -x $profile/apply.sh ]] || { echo "shadow-mode: no such mode: $mode" >&2; exit 1; }
+    require_root "$mode"
+    mkdir -p "${STATE_FILE%/*}"
 
-    require_root "$@"
+    previous=$(current)
+    user=$(desktop_user)
 
-    # Revert previous mode before applying new one
-    PREV_MODE=$(current)
-    if [[ "$PREV_MODE" != "$mode" && -x "$MODE_DIR/$PREV_MODE/revert.sh" ]]; then
-        echo -e "${GREEN}▸${RESET} reverting ${BOLD}$PREV_MODE${RESET}"
-        "$MODE_DIR/$PREV_MODE/revert.sh" || true
+    # Undo the mode the machine is in. It is told where things are going:
+    # between privacy and ghost the Tor firewall has to stay exactly as it is,
+    # or the machine would be open for the moment in between.
+    if [[ $previous != "$mode" && -x $MODE_DIR/$previous/revert.sh ]]; then
+        echo -e "${GREEN}▸${RESET} leaving ${BOLD}$previous${RESET}"
+        SHADOWOS_NEXT_MODE="$mode" SHADOWOS_USER="$user" "$MODE_DIR/$previous/revert.sh" \
+            || echo "  ! $previous mode could not be undone completely; carrying on"
     fi
 
     echo -e "${GREEN}▸${RESET} switching to ${BOLD}$mode${RESET}"
 
-    # Run mode's apply.sh — each mode owns its own implementation
-    [[ -x "$profile/apply.sh" ]] && "$profile/apply.sh"
-
+    # On record before the mode is applied, not after. A privacy or ghost mode
+    # that fails half way leaves its firewall up with everything blocked, and
+    # the record has to say so: it is what brings the firewall back at boot.
     echo "$mode" > "$STATE_FILE"
+    mkdir -p "${RESTORED%/*}"
+    : > "$RESTORED"
 
-    # Whose desktop this is. sudo names the caller in SUDO_USER; pkexec, which
-    # is how the picker and the key bindings get here, in PKEXEC_UID.
-    local desktop_user="" uid
-    if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-        desktop_user="$SUDO_USER"
-    elif [[ -n "${PKEXEC_UID:-}" && "$PKEXEC_UID" != "0" ]]; then
-        desktop_user="$(id -un "$PKEXEC_UID" 2>/dev/null || true)"
+    if ! SHADOWOS_USER="$user" "$profile/apply.sh"; then
+        refresh_bar
+        echo -e "${RED}✗${RESET} ${BOLD}$mode${RESET} mode did not come up completely; see above" >&2
+        exit 1
     fi
 
-    # Sync Waybar/Hypr theme to mode personality
-    if [[ -n "$desktop_user" ]]; then
-        uid=$(id -u "$desktop_user")
-        sudo -u "$desktop_user" \
-            XDG_RUNTIME_DIR="/run/user/$uid" \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-            /usr/local/bin/shadowos-theme-apply "$mode" 2>/dev/null || true
+    sync_desktop "$mode" "$user"
+    refresh_bar
+    echo -e "${GREEN}✓${RESET} mode is now ${BOLD}$mode${RESET}"
+}
 
-        # Swap wallpaper to match mode
-        declare -A MODE_WALLPAPER=(
-            [normal]="shadowos-01-centaurus-a-1920x1080.png"
-            [privacy]="shadowos-09-seagull-1920x1080.png"
-            [ghost]="shadowos-05-collision-1920x1080.png"
-            [dev]="shadowos-04-pillars-1920x1080.png"
-            [gaming]="shadowos-07-dark-wolf-1920x1080.png"
-        )
-        WP_FILE="${MODE_WALLPAPER[$mode]:-}"
-        WP_PATH="/usr/share/backgrounds/shadowos/${WP_FILE}"
-        if [[ -n "$WP_FILE" && -f "$WP_PATH" ]]; then
-            # -i 0: this user's Hyprland. sudo and pkexec have dropped
-            # HYPRLAND_INSTANCE_SIGNATURE, which hyprctl would otherwise need.
-            sudo -u "$desktop_user" \
-                XDG_RUNTIME_DIR="/run/user/$uid" \
-                WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" \
-                hyprctl -i 0 hyprpaper wallpaper ",$WP_PATH" 2>/dev/null || true
+# firewall: load the Tor firewall again if the mode on record is privacy or
+# ghost and it is not there. Run after nftables.service, whose rule file may
+# have flushed it (nftables.service.d/shadowos-mode.conf).
+reload_firewall() {
+    [[ $EUID -eq 0 ]] || { echo "shadow-mode firewall has to run as root" >&2; exit 1; }
+    local mode
+    mode=$(current)
+    is_tor_mode "$mode" || return 0
+    # shellcheck source=/dev/null
+    source "$MODE_DIR/_torwall.sh"
+    torwall_is_up && return 0
+    echo "shadow-mode: the Tor firewall of $mode mode was not loaded; loading it"
+    torwall_up
+}
+
+# restore: run by shadowos-mode-restore.service before the network comes up.
+#
+# The Tor firewall lives in the kernel and is gone after a reboot, while the
+# record of the mode is on disk. Without this a machine switched off in
+# privacy mode would come back up saying "privacy" with nothing behind it.
+restore_mode() {
+    [[ $EUID -eq 0 ]] || { echo "shadow-mode restore has to run as root" >&2; exit 1; }
+    local mode first=1
+    mode=$(current)
+    [[ -e $RESTORED ]] && first=0
+    mkdir -p "${RESTORED%/*}"
+    : > "$RESTORED"
+
+    if is_tor_mode "$mode"; then
+        if (( first )); then
+            echo "shadow-mode: putting $mode mode back"
+            SHADOWOS_BOOT=1 "$MODE_DIR/$mode/apply.sh"
+        else
+            reload_firewall
+        fi
+    elif (( first )) && [[ $mode != normal ]]; then
+        # dev and gaming are a CPU setting, a few open ports and some started
+        # services. None of that outlives a reboot, so neither does the name.
+        echo normal > "$STATE_FILE"
+    fi
+}
+
+show_status() {
+    local mode leaves=0
+    mode=$(current)
+    can_leave && leaves=1
+
+    echo -e "mode:      ${BOLD}$mode${RESET}"
+    if is_tor_mode "$mode"; then
+        if (( leaves )); then
+            echo -e "network:   ${RED}NOT PROTECTED${RESET}: a test packet left this machine without Tor."
+            echo "           The Tor firewall is not loaded. Load it again: shadow-mode $mode"
+        else
+            echo -e "network:   ${GREEN}closed${RESET}: a test packet could not leave this machine without Tor"
+        fi
+    elif (( leaves )); then
+        echo "network:   open: connections leave this machine directly"
+    else
+        echo "network:   nothing can leave right now (offline, or a firewall is blocking)"
+    fi
+    echo "tor:       $(systemctl is-active tor 2> /dev/null || true)"
+    echo "dnscrypt:  $(systemctl is-active dnscrypt-proxy 2> /dev/null || true)"
+
+    # The firewall tables themselves can only be read as root.
+    if [[ $EUID -eq 0 ]] && command -v nft > /dev/null 2>&1; then
+        echo "firewall:  $(nft list tables 2> /dev/null | sed 's/^table //' | paste -sd, - | sed 's/,/, /g')"
+        if nft list table inet shadow_privacy > /dev/null 2>&1; then
+            if ! is_tor_mode "$mode"; then
+                echo "           The Tor firewall is still loaded although the mode is $mode."
+                echo "           Remove it: shadow-mode normal"
+            elif ! nft list chain inet shadow_privacy to_tor > /dev/null 2>&1; then
+                echo "           These are the emergency rules: the Tor firewall could not be"
+                echo "           loaded, so everything is blocked. Is tor installed?"
+            fi
         fi
     fi
-
-    # Notify desktop
-    if [[ -n "$desktop_user" ]] && command -v notify-send >/dev/null 2>&1; then
-        sudo -u "$desktop_user" \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-            notify-send -i security-high "ShadowOS" "mode → $mode" 2>/dev/null || true
-    fi
-
-    # Refresh the Waybar mode pill (custom/mode listens on signal 8)
-    pkill -RTMIN+8 waybar 2>/dev/null || true
-
-    # Switch AI model for this mode
-    if [[ -f /etc/shadowcypher/ai.json ]] && command -v jq >/dev/null 2>&1; then
-        MODEL=$(jq -r --arg m "$mode" '.models[$m] // .default_model' /etc/shadowcypher/ai.json 2>/dev/null)
-        [[ -n "$MODEL" ]] && echo "$mode → AI model: $MODEL"
-    fi
-
-    echo -e "${GREEN}✓${RESET} mode is now $mode"
+    is_tor_mode "$mode" && (( leaves )) && return 1
+    return 0
 }
 
 case "${1:-}" in
-    normal|privacy|ghost|dev|gaming) apply_mode "$1" ;;
+    normal | privacy | ghost | dev | gaming)
+        apply_mode "$1"
+        ;;
+    firewall)
+        reload_firewall
+        ;;
+    restore)
+        restore_mode
+        ;;
+    check)
+        # Says nothing; the exit status is the answer.
+        if can_leave; then exit 1; fi
+        ;;
     toggle-tor)
         require_root "$@"
         if systemctl is-active --quiet tor; then
             systemctl stop tor
             echo "tor stopped"
+            if is_tor_mode "$(current)"; then
+                echo "The mode is $(current): with Tor stopped, nothing leaves this machine."
+            fi
         else
             systemctl start tor
             echo "tor started"
         fi
         ;;
     picker)
-        choice=$(printf "normal\nprivacy\nghost\ndev\ngaming" | wofi --dmenu --prompt="mode →")
-        [[ -n "$choice" ]] && pkexec /usr/local/bin/shadow-mode "$choice"
+        choice=$(printf '%s\n' "${MODES[@]}" | wofi --dmenu --prompt="mode →") || exit 0
+        [[ -n $choice ]] && pkexec /usr/local/bin/shadow-mode "$choice"
         ;;
-    status|"")
-        cur=$(current)
-        echo "current mode: $cur"
-        echo
-        if nft list tables 2>/dev/null | grep -qE 'shadow|killswitch'; then
-            if [[ "$cur" == "normal" ]]; then
-                echo "warning: privacy/ghost firewall rules still active — run: sudo shadow-mode normal"
-                echo
-            fi
-        fi
-        echo "tor:        $(systemctl is-active tor 2>/dev/null || echo inactive)"
-        echo "dnscrypt:   $(systemctl is-active dnscrypt-proxy 2>/dev/null || echo inactive)"
-        echo "firewall:   $(nft list tables 2>/dev/null | tr '\n' ' ' || echo unknown)"
-        echo "mac:        $(cat /sys/class/net/*/address 2>/dev/null | head -3)"
+    status | "")
+        show_status
         ;;
-    -h|--help|help) usage ;;
-    *) usage; exit 1 ;;
+    -h | --help | help)
+        usage
+        ;;
+    *)
+        usage
+        exit 1
+        ;;
 esac

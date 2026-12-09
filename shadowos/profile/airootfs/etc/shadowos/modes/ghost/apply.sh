@@ -1,48 +1,114 @@
 #!/usr/bin/env bash
-# ghost — maximum lockdown: transparent Tor, firejail everything, USBGuard, ephemeral home
+# ghost — privacy mode, plus: a home directory that lives in memory, USB locked
+# to what is plugged in now, Bluetooth and the webcam off, a random hostname,
+# AppArmor profiles enforcing, memory wiped at shutdown.
 set -e
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_torwall.sh
 
-# Inherit all privacy protections
+boot=${SHADOWOS_BOOT:-}
+mkdir -p "$MODE_STATE"
+
+# Everything privacy mode does, the Tor firewall first.
 /etc/shadowos/modes/privacy/apply.sh
 
-# Block ALL USB except already-connected devices
-systemctl start usbguard
-usbguard generate-policy > /tmp/usbguard-boot-policy.rules 2>/dev/null || true
-[[ -f /tmp/usbguard-boot-policy.rules ]] && cp /tmp/usbguard-boot-policy.rules /etc/usbguard/rules.conf
-usbguard set-parameter InsertedDevicePolicy block
-echo "  ✓ USBGuard → only boot-time devices allowed"
-
-# Enable AppArmor enforce mode
-aa-enforce /etc/apparmor.d/* 2>/dev/null || true
-echo "  ✓ AppArmor → enforce mode"
-
-# Spawn ephemeral tmpfs over /home/shadow (session data gone on reboot)
-if ! mountpoint -q /home/shadow 2>/dev/null; then
-    mkdir -p /home/shadow
-    mount -t tmpfs -o size=2G,mode=700 tmpfs /home/shadow
-    cp -r /etc/skel/. /home/shadow/ 2>/dev/null || true
-    chown -R shadow:shadow /home/shadow 2>/dev/null || true
-    echo "  ✓ Ephemeral home mounted (tmpfs) — session data vanishes on reboot"
+# ── USB: only what is connected right now ────────────────────────────────────
+# The policy file is the owner's (or the ISO's). It is kept and put back by
+# revert.sh; ghost mode works on a list of the devices present at this moment.
+if command -v usbguard >/dev/null 2>&1 && [[ -d /dev/bus/usb ]]; then
+    rules=/etc/usbguard/rules.conf
+    new=$(mktemp "$rules.XXXXXX")
+    if usbguard generate-policy > "$new" 2>/dev/null && [[ -s $new ]]; then
+        [[ -e $MODE_STATE/usbguard-rules.before-ghost ]] || cp -p "$rules" "$MODE_STATE/usbguard-rules.before-ghost"
+        chmod 600 "$new"
+        mv "$new" "$rules"
+        # The daemon reads its rules when it starts.
+        systemctl ${boot:+--no-block} restart usbguard 2>/dev/null || true
+        echo "  ✓ USBGuard: only the devices connected now are allowed"
+    else
+        rm -f "$new"
+        echo "  - USBGuard could not list the connected devices; its policy is unchanged"
+    fi
 fi
 
-# Bluetooth kill — radio off at the rfkill level, daemon stopped
+# ── AppArmor ─────────────────────────────────────────────────────────────────
+# Profiles that only report what they would have blocked (complain mode) are
+# made to block it. Which ones those were is written down, so that leaving the
+# mode puts back exactly them: profiles that were already enforcing stay
+# enforcing, and ones the admin disabled are not touched.
+if command -v aa-enforce >/dev/null 2>&1 && aa-enabled --quiet 2>/dev/null; then
+    complaining=$MODE_STATE/apparmor-complain.before-ghost
+    if [[ ! -e $complaining ]]; then
+        : > "$complaining"
+        for profile in /etc/apparmor.d/*; do
+            [[ -f $profile ]] || continue
+            [[ -e /etc/apparmor.d/disable/${profile##*/} ]] && continue
+            if grep -qE '^[^#]*flags=\([^)]*complain' "$profile"; then
+                echo "$profile" >> "$complaining"
+            fi
+        done
+    fi
+    if [[ -s $complaining ]]; then
+        xargs -d '\n' aa-enforce < "$complaining" >/dev/null 2>&1 || true
+        echo "  ✓ AppArmor: $(wc -l < "$complaining") profiles moved from complain to enforce"
+    else
+        echo "  ✓ AppArmor: every enabled profile was enforcing already"
+    fi
+else
+    echo "  - AppArmor is not active on this system; nothing to enforce"
+fi
+
+# ── A home directory in memory ───────────────────────────────────────────────
+# For the person who switched the mode on (shadow-mode passes the name). What
+# is written to it is gone when ghost mode ends or the machine is switched
+# off; what was in the home directory before is untouched underneath.
+ghost_user="${SHADOWOS_USER:-}"
+[[ -z $ghost_user && -r $MODE_STATE/ghost-user ]] && ghost_user=$(< "$MODE_STATE/ghost-user")
+ghost_home=""
+[[ -n $ghost_user ]] && ghost_home=$(getent passwd "$ghost_user" | cut -d: -f6)
+if [[ -n $ghost_home && -d $ghost_home && $ghost_home != / ]]; then
+    echo "$ghost_user" > "$MODE_STATE/ghost-user"
+    if ! mountpoint -q "$ghost_home"; then
+        mount -t tmpfs -o "size=2G,mode=700,uid=$(id -u "$ghost_user"),gid=$(id -g "$ghost_user")" tmpfs "$ghost_home"
+        cp -a /etc/skel/. "$ghost_home/" 2>/dev/null || true
+        chown -R "$ghost_user:" "$ghost_home" 2>/dev/null || true
+        echo "  ✓ $ghost_home is in memory now: log out and in again to work in it"
+    fi
+else
+    echo "  - No desktop user to give an in-memory home to (run shadow-mode from your own account)"
+fi
+
+# ── The system log ───────────────────────────────────────────────────────────
+# Kept in memory while ghost mode lasts, so what happens in it is not written
+# to disk. The setting is in /etc so that it also holds from the first moment
+# of a boot in ghost mode.
+mkdir -p /etc/systemd/journald.conf.d
+if [[ ! -e /etc/systemd/journald.conf.d/00-shadowos-ghost.conf ]]; then
+    printf '# Written by ghost mode, removed when it ends.\n[Journal]\nStorage=volatile\n' \
+        > /etc/systemd/journald.conf.d/00-shadowos-ghost.conf
+    [[ -n $boot ]] || systemctl restart systemd-journald 2>/dev/null || true
+    echo "  ✓ System log kept in memory"
+fi
+
+# ── Radios and camera ────────────────────────────────────────────────────────
 rfkill block bluetooth 2>/dev/null || true
 systemctl stop bluetooth 2>/dev/null || true
-echo "  ✓ Bluetooth hardware radio blocked"
-
-# Webcam kill — unload UVC driver to prevent covert capture
+echo "  ✓ Bluetooth off"
 modprobe -r uvcvideo 2>/dev/null || true
-echo "  ✓ Webcam (UVC) driver unloaded"
+echo "  ✓ Webcam driver unloaded"
 
-# Randomize hostname — prevent LAN-level identity correlation across sessions
-mkdir -p /var/lib/shadowos
-ORIG_HOST=$(hostnamectl hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo "shadowos")
-echo "$ORIG_HOST" > /var/lib/shadowos/ghost-pre-hostname
-RAND_HOST="shadow-$(tr -dc 'a-f0-9' </dev/urandom 2>/dev/null | head -c8 || date +%s | sha256sum | head -c8)"
-hostnamectl set-hostname "$RAND_HOST" 2>/dev/null || true
-echo "  ✓ Hostname randomized → $RAND_HOST (real: $ORIG_HOST)"
+# ── Hostname ─────────────────────────────────────────────────────────────────
+# A random one, so the local network cannot tell this session from the name.
+# Not at boot: the one chosen when the mode was switched on is still set.
+if [[ -z $boot && ! -e /var/lib/shadowos/ghost-pre-hostname ]]; then
+    ORIG_HOST=$(hostnamectl hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo "shadowos")
+    echo "$ORIG_HOST" > /var/lib/shadowos/ghost-pre-hostname
+    RAND_HOST="host-$(tr -dc 'a-f0-9' </dev/urandom 2>/dev/null | head -c8)"
+    hostnamectl set-hostname "$RAND_HOST" 2>/dev/null || true
+    echo "  ✓ Hostname is now $RAND_HOST"
+fi
 
-# Register RAM wipe on shutdown
+# ── Memory wipe at shutdown ──────────────────────────────────────────────────
 cat > /etc/systemd/system/shadowos-ramwipe.service << 'UNIT'
 [Unit]
 Description=ShadowOS Ghost — Secure RAM Wipe on Shutdown
@@ -55,10 +121,10 @@ TimeoutStartSec=30
 [Install]
 WantedBy=shutdown.target reboot.target halt.target
 UNIT
-systemctl daemon-reload
-systemctl enable shadowos-ramwipe.service 2>/dev/null || true
-echo "  ✓ RAM wipe on shutdown armed"
+if [[ -z $boot ]]; then
+    systemctl daemon-reload
+    systemctl enable shadowos-ramwipe.service 2>/dev/null || true
+fi
+echo "  ✓ Memory is wiped at shutdown"
 
-echo ""
-echo "👻 Ghost Mode: MAXIMUM LOCKDOWN"
-echo "   All traffic → Tor | Home → tmpfs | USB → blocked | AppArmor → enforced"
+echo "  ✓ Ghost mode active"

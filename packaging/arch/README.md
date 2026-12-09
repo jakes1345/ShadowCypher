@@ -57,10 +57,16 @@ No package enables a service. The units are there to turn on:
 
 ## What installing changes
 
-Almost nothing takes effect by being installed: the configuration is for accounts created afterwards, the units are off, and the desktop is a session you pick. Two things do:
+Almost nothing takes effect by being installed: the configuration is for accounts created afterwards, the desktop is a session you pick, and the units are off, with the exceptions listed here.
 
 - **The system calls itself ShadowOS.** `shadowos-base` points `/etc/os-release` at `/usr/share/shadowos/os-release`. It only does that when the link is still the one Arch made; a file or link of your own stays. To go back, run `sudo ln -sfn ../usr/lib/os-release /etc/os-release`. Later upgrades leave your choice alone, and removing the package restores Arch's link. The hostname is never touched.
 - **The sysctl settings** in `/etc/sysctl.d/99-shadowos.conf` apply from the next boot. The file is yours to edit; pacman keeps your version on upgrades.
+- **Two units run at every boot, and one runs after `nftables.service`.** They do nothing until you use the feature they belong to.
+  - `shadowos-mode-restore.service` loads the Tor-only firewall again before the network comes up, if the machine was switched off in `privacy` or `ghost` mode. Without it a reboot would leave the machine saying "privacy" with nothing behind it.
+  - A drop-in for `nftables.service` loads that firewall again whenever the service has run, because a rule file that starts with `flush ruleset` removes it. In any other mode it does nothing, and your rule file is not touched.
+  - `shadow-help-me-boot.service` ends a `shadow-help-me` session that a restart interrupted.
+
+  To switch one off: `sudo systemctl mask <unit>`.
 
 ## The desktop on an existing system
 

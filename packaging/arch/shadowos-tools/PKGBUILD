@@ -19,7 +19,7 @@ optdepends=(
     'libnotify: desktop notifications'
     'foot: a terminal for shadow-term (it tries ghostty, kitty, foot, alacritty)'
     'ollama: shadow-ai-overlay and shadowos-ai-setup'
-    'openssh: shadow-help-me'
+    'openssh: shadow-help-me opens its SSH server as a Tor onion service'
     'torsocks: shadow-update --over-tor'
     'flatpak: shadow-update and shadow-play'
     'mpv: shadow-stream'
@@ -56,11 +56,30 @@ package() {
         install_script "$name"
     done
 
-    # systemd units. None is enabled by installing the package.
+    # systemd units. Installing the package enables none of these three.
     for unit in shadowos-firstboot shadowos-mac-randomize shadowos-vpn-killswitch; do
         install -Dm644 "$AIROOTFS/etc/systemd/system/$unit.service" \
             "$pkgdir/usr/lib/systemd/system/$unit.service"
     done
+    # The exceptions, which are on from the start. Each does nothing until the
+    # feature it belongs to is used, and each closes a gap that would
+    # otherwise be left open exactly when nobody is looking:
+    #  - shadowos-mode-restore puts privacy or ghost mode back at boot. Without
+    #    it a machine says "privacy" after a reboot with no firewall behind it.
+    #  - The drop-in loads the Tor firewall again after nftables.service, whose
+    #    rule file may flush every table.
+    #  - shadow-help-me-boot ends a remote-help session a restart cut short;
+    #    the timer that would have ended it does not survive one.
+    install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+    for unit in shadowos-mode-restore shadow-help-me-boot; do
+        install -Dm644 "$AIROOTFS/etc/systemd/system/$unit.service" \
+            "$pkgdir/usr/lib/systemd/system/$unit.service"
+        ln -s "../$unit.service" \
+            "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/$unit.service"
+    done
+    install -Dm644 "$AIROOTFS/etc/systemd/system/nftables.service.d/shadowos-mode.conf" \
+        "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-mode.conf"
+
     install -Dm644 "$AIROOTFS/etc/systemd/user/shadowos-welcome.service" \
         "$pkgdir/usr/lib/systemd/user/shadowos-welcome.service"
 

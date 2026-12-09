@@ -111,17 +111,41 @@ Disk encryption: tick "Encrypt system" on the installer's partition page. The in
 
 ## Modes
 
-`shadow-mode <name>` runs `/etc/shadowos/modes/<name>/apply.sh` after reverting the previous mode. `Super+M` opens a Wofi picker, `Super+Shift+M` goes back to `normal`, and `Super+Shift+T` toggles Tor on its own.
+`shadow-mode <name>` undoes the mode the machine is in and runs `/etc/shadowos/modes/<name>/apply.sh`. `Super+M` opens a Wofi picker, `Super+Shift+M` goes back to `normal`, and `Super+Shift+T` starts or stops the Tor service on its own.
 
 | Mode | What it does |
 |---|---|
-| `normal` | Stops Tor, reloads the base nftables rules (inbound dropped except rate-limited SSH) and restarts dnscrypt-proxy |
-| `privacy` | Starts Tor and dnscrypt-proxy, randomizes MAC addresses, sends all TCP and DNS through Tor's transparent proxy, drops other outbound traffic, and wraps LibreWolf, Firefox and Chromium in firejail |
-| `ghost` | Everything in `privacy`, plus USBGuard blocking new USB devices, AppArmor in enforce mode, a tmpfs home for the `shadow` user, Bluetooth and the webcam driver off, a random hostname, and a RAM wipe on shutdown |
+| `normal` | Removes the Tor firewall, stops Tor if a mode started it, and reloads the base nftables rules (inbound dropped except rate-limited SSH) |
+| `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, runs LibreWolf, Firefox and Chromium inside firejail, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on |
+| `ghost` | Everything in `privacy`, plus: a home directory and a system log that live in memory, USBGuard allowing only the devices connected at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, a random hostname, and a RAM wipe at shutdown |
 | `dev` | `normal` networking, performance CPU governor, starts Docker and the Podman socket if installed, opens ports 3000, 8080, 8443 and 9000, and 5432 and 6379 on loopback only |
 | `gaming` | Performance CPU governor and Feral GameMode if installed |
 
-`shadow-mode status` shows the current mode, Tor, dnscrypt-proxy, the nftables tables and MAC addresses. There is also a `pentest` script in `etc/shadowos/modes/`, but `shadow-mode` doesn't accept it as a mode yet.
+There is also a `pentest` script in `etc/shadowos/modes/`, but `shadow-mode` doesn't accept it as a mode yet.
+
+### What privacy and ghost mode guarantee
+
+The firewall is `etc/shadowos/modes/privacy/tor.nft`. While it is loaded:
+
+- TCP connections, from any program and any user including root, are handed to Tor. So is every DNS query, whichever resolver it was addressed to.
+- Everything else is refused at once: other UDP (QUIC, WebRTC, NTP), ping, and all of IPv6. Programs get an error; nothing waits for a timeout.
+- Only Tor itself, recognised by the user it runs as, connects to the network, and only over TCP. DHCP can still renew the lease.
+- Connections that were open when the mode was switched on are cut, not left to finish outside Tor.
+- Nothing on the network can open a connection to the machine, and it does not answer ping.
+
+If the firewall cannot be loaded (Tor missing, or running as root), the mode loads rules that block everything instead and says so. It never falls back to an open network. The same goes for Tor not connecting: until it does, nothing leaves.
+
+The mode survives a reboot. `shadowos-mode-restore.service` loads the firewall again before any network service starts, and after `nftables.service`, whose rule file may flush every table.
+
+The mode on record is checked against the kernel, not trusted. `shadow-mode status` and the mode pill in the bar try to send a packet past Tor each time they run; if it gets out, the pill turns red and reads "privacy is OFF". `shadow-mode check` gives scripts the same answer as an exit status.
+
+`tests/tor-firewall-test.sh` measures all of the above instead of reading it off the rules: it builds a machine and a network out of two network namespaces, loads the rules, tries to get out in each of these ways, and counts what arrives on the other side. It needs root, `nft` and `socat`, and touches nothing outside its namespaces.
+
+```bash
+sudo tests/tor-firewall-test.sh
+```
+
+What these modes do not do: hide that you are using Tor from the network you are on (there are no bridges set up), isolate applications from each other the way separate virtual machines do, or stop a program from telling a website who you are. A browser that is not Tor Browser is recognisable as itself even through Tor. Signing in to a Wi-Fi network's login page has to be done in `normal` mode.
 
 ## Live session login
 
