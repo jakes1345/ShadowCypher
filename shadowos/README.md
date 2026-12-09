@@ -128,7 +128,9 @@ There is also a `pentest` script in `etc/shadowos/modes/`, but `shadow-mode` doe
 
 The firewall is `etc/shadowos/modes/privacy/tor.nft`. While it is loaded:
 
-- TCP connections, from any program and any user including root, are handed to Tor. So is every DNS query, whichever resolver it was addressed to.
+- TCP connections to the internet, from any program and any user including root, are handed to Tor. So is every DNS query, whichever resolver it was addressed to.
+- `.onion` names work in any program that looks names up the ordinary way: Tor answers with a stand-in address from `127.192.0.0/10` (the `VirtualAddrNetworkIPv4` line in `torrc`, which the firewall reads) and knows the site again when the connection arrives.
+- The local network is out of reach: connections to the router, a printer, a NAS or any other address that is not on the internet (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local, carrier-grade NAT) are refused. Tor cannot reach them, and they do not go out beside it.
 - Everything else is refused at once: other UDP (QUIC, WebRTC, NTP), ping, and all of IPv6. Programs get an error; nothing waits for a timeout.
 - Only Tor itself, recognised by the user it runs as, connects to the network, and only over TCP. DHCP can still renew the lease.
 - Connections that were open when the mode was switched on are cut, not left to finish outside Tor.

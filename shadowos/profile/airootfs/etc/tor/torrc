@@ -18,9 +18,11 @@ SocksPort 127.0.0.1:9152 IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth
 TransPort 127.0.0.1:9040
 DNSPort 127.0.0.1:5353
 # .onion names looked up through the DNS port get a stand-in address from
-# this range, which Tor then recognises when the connection arrives.
+# this range, which Tor then recognises when the connection arrives. It is
+# Tor's default, a corner of loopback: no network you join can be using it.
+# The firewall reads the range from here.
 AutomapHostsOnResolve 1
-VirtualAddrNetworkIPv4 10.192.0.0/10
+VirtualAddrNetworkIPv4 127.192.0.0/10
 
 # Control port for Tor-aware applications (cookie authentication, no password).
 ControlPort 9051

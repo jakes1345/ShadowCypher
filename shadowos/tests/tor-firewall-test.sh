@@ -39,6 +39,8 @@ USER_UID=4302       # an ordinary user
 WORLD=203.0.113.10  # an address "on the internet"
 WORLD6=2001:db8::10
 ROUTER=10.77.0.1    # the LAN side of the router
+ONIONS=127.192.0.0/10  # where Tor's stand-in addresses for .onion names are
+ONION=127.192.44.7     # one of them
 work="$(mktemp -d)"
 chmod 755 "$work"
 
@@ -144,6 +146,13 @@ tcp() { as "$1" timeout 4 bash -c 'exec 3<>"/dev/tcp/$0/$1" && IFS= read -r -t 3
 # and would throw the rest of the reply away.
 udp() { as "$1" timeout 4 bash -c 'exec 3<>"/dev/udp/$0/$1" && echo hello >&3 && timeout 2 dd bs=512 count=1 <&3 2> /dev/null' "$2" "$3" 2> /dev/null; }
 echo_request() { as "$1" ping -c 1 -W 1 "$2" > /dev/null 2>&1 && echo pong; }
+# How a connection ends for the program that made it: "refused" if it is turned
+# down at once, nothing if it connects or is left to time out.
+refusal() {
+    local said
+    said=$(as "$1" env LC_ALL=C timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$2" "$3" 2>&1)
+    [[ $said == *"Connection refused"* ]] && echo refused
+}
 # What "shadow-mode check" concludes when that user runs it.
 verdict() { if as "$1" bash "$SWITCH" check; then echo closed; else echo open; fi; }
 
@@ -184,7 +193,7 @@ forget
 
 echo
 echo "With $RULES loaded:"
-if ! box nft -D tor_uid="$TOR_UID" -f "$RULES"; then
+if ! box nft -D tor_uid="$TOR_UID" -D onion_net="$ONIONS" -f "$RULES"; then
     echo "  FAIL  nft does not accept the rules"
     exit 1
 fi
@@ -203,8 +212,17 @@ forget
 
 check "TCP to the internet goes to Tor"                 "$(tcp $USER_UID $WORLD 80)"     tor-transport ""
 check "TCP to the internet from root goes to Tor"       "$(tcp 0 $WORLD 80)"             tor-transport ""
-check "TCP to the local network goes to Tor"            "$(tcp $USER_UID $ROUTER 80)"    tor-transport ""
 check "TCP to another port goes to Tor"                 "$(tcp $USER_UID $WORLD 9001)"   tor-transport ""
+check "a .onion site's stand-in address goes to Tor"    "$(tcp $USER_UID $ONION 80)"     tor-transport ""
+# Tor cannot reach these and turns them away, and the Tor in Arch (0.4.9.17)
+# falls over if such a connection is the first it is handed. The resolver asks
+# the router over TCP as soon as Tor is slow to answer, so that happened.
+check "TCP to the router is refused, not handed to Tor" "$(refusal $USER_UID $ROUTER 80)" refused ""
+check "the same from root"                              "$(refusal 0 $ROUTER 80)"        refused ""
+check "DNS over TCP to the router is refused"           "$(refusal $USER_UID $ROUTER 53)" refused ""
+for lan in 10.200.3.4 172.16.5.5 192.168.1.1 100.64.0.1 169.254.169.254; do
+    check "TCP to $lan is refused, not handed to Tor"   "$(refusal $USER_UID $lan 80)"   refused ""
+done
 check "DNS to a resolver on the internet goes to Tor"   "$(udp $USER_UID $WORLD 53)"     tor-dns ""
 check "DNS to the router goes to Tor"                   "$(udp $USER_UID $ROUTER 53)"    tor-dns ""
 check "DNS to a resolver on this machine goes to Tor"   "$(udp $USER_UID 127.0.0.1 53)"  tor-dns ""
@@ -238,6 +256,21 @@ check "nothing on the network can connect to this machine" "$got" "" ""
 got=$(net ping -c 1 -W 1 10.77.0.2 > /dev/null 2>&1 && echo pong)
 forget
 check "this machine does not answer ping"                 "$got" "" ""
+
+# The stand-in range is torrc's to name. The firewall is loaded with whatever
+# onion_range reads from there.
+echo
+echo "With a torrc that names another range for .onion stand-ins:"
+echo 'VirtualAddrNetworkIPv4 10.192.0.0/10' > "$work/torrc"
+range=$(source "$TORWALL" && onion_range "$work/torrc")
+if ! box nft -D tor_uid="$TOR_UID" -D onion_net="$range" -f "$RULES"; then
+    echo "  FAIL  nft does not accept the rules with the range \"$range\""
+    exit 1
+fi
+forget
+check "an address in that range goes to Tor"            "$(tcp $USER_UID 10.192.3.4 80)" tor-transport ""
+check "the rest of 10.0.0.0/8 is still refused"         "$(refusal $USER_UID $ROUTER 80)" refused ""
+check "a torrc that names none means Tor's default"     "$(source "$TORWALL" && onion_range /dev/null)" "$ONIONS" ""
 
 echo
 echo "After the rules are removed again:"

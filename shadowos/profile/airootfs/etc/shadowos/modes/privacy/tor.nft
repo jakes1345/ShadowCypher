@@ -1,7 +1,10 @@
 #!/usr/sbin/nft -f
 # Privacy and ghost mode: nothing leaves this machine except through Tor.
 #
-#   nft -D tor_uid=$(id -u tor) -f /etc/shadowos/modes/privacy/tor.nft
+#   nft -D tor_uid=$(id -u tor) -D onion_net=127.192.0.0/10 \
+#       -f /etc/shadowos/modes/privacy/tor.nft
+#
+# onion_net is torrc's VirtualAddrNetworkIPv4 (see the to_tor chain).
 #
 # Loading it is one transaction: either all of this is in force or none of it
 # is, and loading it again replaces it. shadowos/tests/tor-firewall-test.sh
@@ -27,8 +30,24 @@ table inet shadow_privacy {
         # makes .onion names resolve.
         meta nfproto ipv4 udp dport 53 redirect to :5353
 
+        # A .onion name has no address. Tor's DNS port answers with a stand-in
+        # from the range torrc names, and knows the site again when the
+        # connection arrives. Tor's default range is a corner of loopback,
+        # which no real network can be using, so this comes before the rule
+        # that keeps loopback on the machine.
+        ip daddr $onion_net meta l4proto tcp redirect to :9040
+
         # Connections to this machine itself stay here.
         oifname "lo" return
+
+        # Addresses that are not on the internet: the local network and its
+        # router, link-local, carrier-grade NAT, multicast. Tor cannot reach
+        # them and turns them away, so they are not handed to it at all. They
+        # fall through to the out chain, which refuses them at once. This is
+        # the list Tor itself calls internal, plus multicast and reserved.
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+                   169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
+                   224.0.0.0/3 } return
 
         # Every other TCP connection is handed to Tor.
         meta nfproto ipv4 meta l4proto tcp redirect to :9040
@@ -55,9 +74,9 @@ table inet shadow_privacy {
         # runs out.
         meta nfproto ipv4 udp sport 68 udp dport 67 accept
 
-        # Everything else: other UDP (QUIC, NTP, WebRTC), ping, all of IPv6.
-        # Rejected rather than dropped so that programs fail at once instead
-        # of hanging.
+        # Everything else: other UDP (QUIC, NTP, WebRTC), ping, all of IPv6,
+        # and TCP to the local network. Rejected rather than dropped so that
+        # programs fail at once instead of hanging.
         meta l4proto tcp reject with tcp reset
         reject with icmpx admin-prohibited
     }

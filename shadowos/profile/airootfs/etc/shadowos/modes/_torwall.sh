@@ -26,6 +26,16 @@ tor_user() {
     echo "${user:-tor}"
 }
 
+# onion_range [torrc]: the addresses Tor's DNS port hands out in place of
+# .onion names: the last VirtualAddrNetworkIPv4 line in torrc, or Tor's own
+# default where there is none. The firewall sends that range to Tor.
+onion_range() {
+    local range
+    range=$(awk 'tolower($1) ~ /^virtualaddrnetwork(ipv4)?$/ { r = $2 } END { print r }' "${1:-/etc/tor/torrc}" 2> /dev/null)
+    [[ $range =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || range=127.192.0.0/10
+    echo "$range"
+}
+
 # torwall_up: after this returns, nothing leaves the machine except through
 # Tor. It returns 1 if it had to settle for the emergency rules, which let
 # nothing out at all: a mode that cannot route through Tor must not leave the
@@ -41,7 +51,7 @@ torwall_up() {
     # system service would then count as Tor.
     user=$(tor_user)
     if uid=$(id -u "$user" 2> /dev/null) && (( uid != 0 )) \
-        && nft -D tor_uid="$uid" -f "$TORWALL_RULES"; then
+        && nft -D tor_uid="$uid" -D onion_net="$(onion_range)" -f "$TORWALL_RULES"; then
         return 0
     fi
     nft -f - << 'EOF'
@@ -89,9 +99,8 @@ torwall_configure_tor() {
     has TransPort   || add+=$'TransPort 127.0.0.1:9040\n'
     has DNSPort     || add+=$'DNSPort 127.0.0.1:5353\n'
     # Names are looked up through Tor's DNS port, which answers .onion names
-    # with a stand-in address from this range.
+    # with a stand-in address (onion_range above).
     has AutomapHostsOnResolve  || add+=$'AutomapHostsOnResolve 1\n'
-    has VirtualAddrNetworkIPv4 || add+=$'VirtualAddrNetworkIPv4 10.192.0.0/10\n'
     # A SOCKS port for Tor Browser (shadow-torbrowser), set up the way the
     # browser sets up its own Tor: each site gets circuits of its own. A torrc
     # with no SocksPort line has Tor's default one on 9050, which naming any
