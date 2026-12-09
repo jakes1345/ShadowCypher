@@ -7,6 +7,10 @@ TORWALL_RULES=/etc/shadowos/modes/privacy/tor.nft
 # What a mode remembers about the machine as it found it. Under /var/lib, so a
 # reboot in the middle of a mode does not lose it.
 MODE_STATE=/var/lib/shadowos/mode-state
+# Where the system's Tor listens for Tor Browser in these modes. Not 9150: that
+# is where the browser's own Tor listens in the other modes, and a machine may
+# run both. shadow-torbrowser knows the same number.
+TOR_BROWSER_PORT=9152
 
 # torwall_is_up: is the Tor-only firewall in force right now?
 torwall_is_up() {
@@ -88,6 +92,14 @@ torwall_configure_tor() {
     # with a stand-in address from this range.
     has AutomapHostsOnResolve  || add+=$'AutomapHostsOnResolve 1\n'
     has VirtualAddrNetworkIPv4 || add+=$'VirtualAddrNetworkIPv4 10.192.0.0/10\n'
+    # A SOCKS port for Tor Browser (shadow-torbrowser), set up the way the
+    # browser sets up its own Tor: each site gets circuits of its own. A torrc
+    # with no SocksPort line has Tor's default one on 9050, which naming any
+    # port switches off, so that one is then named as well.
+    if ! tor_listens_for_the_browser; then
+        has SocksPort || add+=$'SocksPort 9050\n'
+        add+="SocksPort 127.0.0.1:$TOR_BROWSER_PORT IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth"$'\n'
+    fi
     unset -f has
     [[ -n $add ]] || return 1
 
@@ -95,8 +107,8 @@ torwall_configure_tor() {
     {
         cat "$torrc"
         printf '\n## Added by ShadowOS privacy mode: Tor under its own user, listening where\n'
-        printf '## the mode'"'"'s firewall hands it connections and DNS queries. Harmless in\n'
-        printf '## any other mode.\n%s' "$add"
+        printf '## the mode'"'"'s firewall hands it connections and DNS queries, and where\n'
+        printf '## shadow-torbrowser points Tor Browser. Harmless in any other mode.\n%s' "$add"
     } > "$new"
     if tor --verify-config -f "$new" > /dev/null 2>&1; then
         chmod --reference="$torrc" "$new" 2> /dev/null || chmod 644 "$new"
@@ -122,6 +134,12 @@ tor_listens_for_the_wall() {
     local torrc=/etc/tor/torrc
     grep -qiE '^[[:space:]]*TransPort[[:space:]]+(127\.0\.0\.1:)?9040([[:space:]]|$)' "$torrc" 2> /dev/null \
         && grep -qiE '^[[:space:]]*DNSPort[[:space:]]+(127\.0\.0\.1:)?5353([[:space:]]|$)' "$torrc" 2> /dev/null
+}
+
+# tor_listens_for_the_browser: does torrc give Tor Browser its SOCKS port?
+tor_listens_for_the_browser() {
+    grep -qiE "^[[:space:]]*SocksPort[[:space:]]+((127\.0\.0\.1|localhost):)?$TOR_BROWSER_PORT([[:space:]]|\$)" \
+        /etc/tor/torrc 2> /dev/null
 }
 
 # tor_is_connected: has the Tor that is running now finished connecting?

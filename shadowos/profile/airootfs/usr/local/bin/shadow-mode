@@ -226,6 +226,8 @@ show_status() {
         echo "network:   nothing can leave right now (offline, or a firewall is blocking)"
     fi
     echo "tor:       $(systemctl is-active tor 2> /dev/null || true)"
+    # How Tor reaches its network: directly, or through bridges (shadow-bridges).
+    echo "bridges:   $(/usr/local/bin/shadow-bridges state 2> /dev/null || echo "off")"
     echo "dnscrypt:  $(systemctl is-active dnscrypt-proxy 2> /dev/null || true)"
 
     # The firewall tables themselves can only be read as root.

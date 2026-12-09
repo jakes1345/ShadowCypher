@@ -2,7 +2,7 @@
 # ShadowOS settings hub — network, audio, display, security, updates in one picker.
 set -euo pipefail
 
-WOFI_OPTS=(--dmenu --prompt "settings" --width 480 --height 420 --cache-file /dev/null)
+WOFI_OPTS=(--dmenu --prompt "settings" --width 480 --height 460 --cache-file /dev/null)
 
 entries=(
     "Wi-Fi & connections"
@@ -11,6 +11,8 @@ entries=(
     "Display & monitors"
     "Appearance (GTK theme)"
     "Personality mode"
+    "Tor Browser"
+    "Tor bridges"
     "Firewall (nftables)"
     "Privacy leak test"
     "Security score"
@@ -55,6 +57,12 @@ case "$pick" in
         ;;
     "Personality mode")
         exec shadow-mode picker
+        ;;
+    "Tor Browser")
+        exec /usr/local/bin/shadow-torbrowser
+        ;;
+    "Tor bridges")
+        exec /usr/local/bin/shadow-bridges menu
         ;;
     "Firewall (nftables)")
         run_term "nftables" "sudo nft list ruleset"

@@ -30,6 +30,7 @@ PACKAGES=(
     shadowos-mirrorlist
     shadowos-base
     shadowos-branding
+    shadowos-tor-transports
     shadowos-tools
     shadowos-hyprland-config
     shadowos-firefox-config
@@ -110,7 +111,18 @@ build_package() {
     else
         args+=(--nodeps)
     fi
-    (cd "$here/$pkg" && makepkg "${args[@]}") || return 1
+    # A package that downloads its source names the key that signs it
+    # (validpgpkeys) and keeps that key beside its PKGBUILD. makepkg gets a
+    # keyring holding those keys and nothing else, so the check does not
+    # depend on a key server or on what the builder's own keyring trusts.
+    local keys=("$here/$pkg"/keys/pgp/*.asc) keyring="$work/source-keys/$pkg"
+    if [[ -e ${keys[0]} ]]; then
+        mkdir -p "$keyring" && chmod 700 "$keyring"
+        gpg --homedir "$keyring" --batch --quiet --import "${keys[@]}" || return 1
+        (cd "$here/$pkg" && GNUPGHOME="$keyring" makepkg "${args[@]}") || return 1
+    else
+        (cd "$here/$pkg" && makepkg "${args[@]}") || return 1
+    fi
 
     mapfile -t files < <(package_file "$pkg")
     if [[ ${#files[@]} -ne 1 ]]; then

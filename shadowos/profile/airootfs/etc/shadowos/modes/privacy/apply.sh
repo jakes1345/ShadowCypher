@@ -48,6 +48,11 @@ if [[ -n ${tor_failed:-} ]]; then
     echo "    See: systemctl status tor      To get the network back: shadow-mode normal"
     exit 1
 fi
+# Bridges are a setting of Tor's, not of the mode: they hold in every mode.
+bridges=$(/usr/local/bin/shadow-bridges state 2> /dev/null || true)
+if [[ -n $bridges && $bridges != off ]]; then
+    echo "  ✓ Tor reaches its network through $bridges"
+fi
 
 # ── 3. The rest ──────────────────────────────────────────────────────────────
 if [[ -z $boot ]]; then
@@ -100,8 +105,14 @@ done
 echo
 if (( connected )); then
     echo "  ✓ Tor is connected. Everything now goes through it."
+    echo "    For the web: Tor Browser (Super+Shift+B, or shadow-torbrowser)"
 else
     echo "  ! Tor has not connected yet. Nothing leaves this machine until it does."
     echo "    Watch it: journalctl -fu tor      Give up: shadow-mode normal"
+    if [[ -z $bridges || $bridges == off ]]; then
+        echo "    If this network blocks Tor, bridges may get through: shadow-bridges builtin"
+    else
+        echo "    Bridges take longer. If these are blocked too, get your own: shadow-bridges --help"
+    fi
 fi
 echo "  ✓ Privacy mode active"

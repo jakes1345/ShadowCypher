@@ -20,3 +20,9 @@ branding/work/
 *.pem
 authorized_keys.bak
 pkg-cache/
+
+# Put into the tree by build.sh (fetch-tor-transports.sh), from the Tor
+# Project's signed bundle
+profile/airootfs/usr/lib/shadowos/tor/
+profile/airootfs/usr/share/shadowos/tor/pt_config.json
+profile/airootfs/usr/share/licenses/shadowos-tor-transports/

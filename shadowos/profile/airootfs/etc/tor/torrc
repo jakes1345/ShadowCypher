@@ -8,6 +8,11 @@ User tor
 SocksPort 9050
 SocksPolicy accept 127.0.0.0/8
 
+# Tor Browser's port in privacy and ghost mode (shadow-torbrowser), set up the
+# way the browser sets up its own Tor: each site gets circuits of its own.
+# Streams that arrive here share no circuits with the rest of the system's.
+SocksPort 127.0.0.1:9152 IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth
+
 # Where privacy and ghost mode's firewall hands every other connection and
 # every DNS query (/etc/shadowos/modes/privacy/tor.nft). Local only.
 TransPort 127.0.0.1:9040

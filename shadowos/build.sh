@@ -111,6 +111,13 @@ else
   echo "   Installer source not found at $INSTALLER_SRC — skipping" >&2
 fi
 
+# ── Tor's obfs4 transport ────────────────────────────────────────────────
+# shadow-bridges points Tor at lyrebird, and Arch has no package of it. The
+# files come from the Tor Project's signed bundle, the way the package
+# shadowos-tor-transports gets them. Without them the image would offer
+# bridges that cannot work, so a failure stops the build.
+bash "$HERE/fetch-tor-transports.sh" "$AIROOTFS"
+
 # ── BlackArch signing keys ───────────────────────────────────────────────
 # The image takes Calamares and secure-delete from BlackArch, and
 # profile/pacman.conf requires signed packages from every repository.

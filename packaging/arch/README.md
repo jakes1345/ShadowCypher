@@ -40,7 +40,8 @@ sudo pacman -Sy
 | `shadowos-meta` | Depends on all of the below plus upstream defaults |
 | `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`) and `shadowos-harden` |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
-| `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag` and the rest, with their systemd units and polkit actions |
+| `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges` and the rest, with their systemd units and polkit actions |
+| `shadowos-tor-transports` | lyrebird, the program Tor needs for obfs4 bridges, and the Tor Project's list of built-in bridges, both from their signed Tor Expert Bundle. Used by `shadow-bridges`. |
 | `shadowos-hyprland-config` | The desktop: the "Hyprland (ShadowOS)" login session and the Hyprland, Waybar, Mako, Wofi, terminal and Zsh configuration, with everything they start as dependencies |
 | `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
@@ -67,6 +68,7 @@ Almost nothing takes effect by being installed: the configuration is for account
   - `shadow-help-me-boot.service` ends a `shadow-help-me` session that a restart interrupted.
 
   To switch one off: `sudo systemctl mask <unit>`.
+- **Tor Browser and bridges change something only when you ask.** `shadow-torbrowser` installs the Tor Project's browser into `/opt/shadowos/tor-browser` and keeps its downloads and a refreshed copy of their signing key in `/var/lib/shadowos/torbrowser`; `shadow-torbrowser remove` deletes both. `shadow-bridges` writes a marked block into `/etc/tor/torrc`, and `shadow-bridges off` takes it out again. `shadow-mode privacy` adds a SOCKS port for the browser to `torrc` (`127.0.0.1:9152`) next to the settings it already added. The packages themselves put nothing there.
 
 ## The desktop on an existing system
 
@@ -115,7 +117,7 @@ On Arch, as a normal user who can `sudo pacman`:
 packaging/arch/build-repo.sh /tmp/shadowos-repo
 ```
 
-That builds all ten packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
+That builds all eleven packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
 
 - has pacman resolve every package against `[shadowos]` plus the official repositories;
 - checks that no package ships a file another package owns;
@@ -123,6 +125,8 @@ That builds all ten packages and the repository database, unsigned, into the dir
 - has Hyprland check the packaged `hyprland.lua` (`Hyprland --verify-config`) with each hardware profile and each mode colour. It installs `hyprland` for this if it is missing.
 
 `SIGN_KEY=<fingerprint>` signs the result and has pacman verify it against the key in `shadowos-keyring/`.
+
+One package downloads what it ships: `shadowos-tor-transports` takes the Tor Project's Tor Expert Bundle from `archive.torproject.org`. Its PKGBUILD pins the file's checksum and names the key that must have signed it; that key is in the package's `keys/pgp/`, and the build gives makepkg a keyring holding it and nothing else. To move to a newer bundle, raise `pkgver` and replace the checksum with the one in the Tor Project's signed `sha256sums-signed-build.txt` for that release.
 
 Run like that, every package comes out at release 1. To build what the workflow would publish, with the versions users would see, point the script at the published repository:
 

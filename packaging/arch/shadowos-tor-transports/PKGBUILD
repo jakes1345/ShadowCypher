@@ -1,0 +1,40 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+pkgname=shadowos-tor-transports
+# The Tor Browser release whose Tor Expert Bundle this is. Raise it, and the
+# checksum with it, when the Tor Project puts out a new one.
+pkgver=16.0.4
+pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
+pkgdesc="What Tor needs to connect through obfs4 bridges: the Tor Project's lyrebird and its list of built-in bridges, for shadow-bridges"
+arch=('x86_64')
+url="https://www.torproject.org/download/tor/"
+# lyrebird is BSD-2-Clause; the rest are the Go libraries built into it. The
+# full texts are in the bundle's own notice file, installed below.
+license=('BSD-2-Clause' 'BSD-3-Clause' 'MIT' 'Apache-2.0' 'CC0-1.0' '0BSD')
+depends=('glibc')
+# The Tor Project's own build, as it is in every Tor Browser: stripping it or
+# splitting debug symbols off would make it a different file from theirs.
+options=('!strip' '!debug')
+
+# Arch has no package of lyrebird, and the obfs4proxy that other repositories
+# carry is an old release with a known weakness in how it hides the traffic.
+# So this is the Tor Project's signed Tor Expert Bundle, from their archive,
+# which keeps every release (dist.torproject.org only has the current one).
+# makepkg checks the signature against the key in keys/pgp, which
+# build-repo.sh hands it, and the checksum pins the one file.
+source=("https://archive.torproject.org/tor-package-archive/torbrowser/$pkgver/tor-expert-bundle-linux-x86_64-$pkgver.tar.gz"{,.asc})
+sha256sums=('a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7'
+            'SKIP')
+validpgpkeys=('EF6E286DDA85EA2A4BA7DE684E2C6E8793298290')   # Tor Browser Developers (signing key)
+
+# Also run by shadowos/fetch-tor-transports.sh, which puts the same files into
+# the ISO. Keep it to plain installs from $srcdir into $pkgdir.
+package() {
+    # Not in /usr/bin: nobody runs it by hand, Tor starts it.
+    install -Dm755 "$srcdir/tor/pluggable_transports/lyrebird" \
+        "$pkgdir/usr/lib/shadowos/tor/lyrebird"
+    # The bridges that ship with Tor Browser ("shadow-bridges builtin").
+    install -Dm644 "$srcdir/tor/pluggable_transports/pt_config.json" \
+        "$pkgdir/usr/share/shadowos/tor/pt_config.json"
+    install -Dm644 "$srcdir/docs/lyrebird.txt" \
+        "$pkgdir/usr/share/licenses/$pkgname/lyrebird.txt"
+}
