@@ -135,6 +135,9 @@ The release numbers live in the published repository, not in git. If the publish
 
 - On a pull request that touches the packages it builds them unsigned and publishes nothing.
 - On `main` it signs them and publishes to the [`arch-repo`](https://github.com/jakes1345/ShadowCypher/releases/tag/arch-repo) release with `publish-release.sh`: the new package versions go up first, then the database, and then the versions they replace are removed. Packages that did not change are not touched.
+- When no package changed, nothing is uploaded, the database included. The build keeps the published database and its signature in place of the ones it has just made, which would say the same thing in different bytes. It only does so when the published database lists exactly what the build lists and its signatures verify; otherwise the new one is published, which also repairs a published database that is incomplete or wrongly signed.
+
+pacman fetches the database and its signature as two files, and a release replaces them one after the other. Someone who syncs in the seconds between can get "invalid or corrupted database (PGP signature)"; running `pacman -Sy` again clears it. That window only opens while a run is publishing a changed database.
 
 The repository is not kept in git: `main` is protected, and `shadowos-branding` is larger than GitHub's 100 MB file limit. `https://shadowcypher.site/arch/shadowos/x86_64/` is a redirect to the release assets (`www/_redirects`), and `install.sh` and `shadowos.gpg` are served from `www/arch/`.
 

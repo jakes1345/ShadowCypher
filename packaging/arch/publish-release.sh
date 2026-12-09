@@ -7,7 +7,8 @@
 # write to its releases. The publish-arch workflow is the only thing meant to
 # run this.
 #
-# Only what changed is uploaded. A package file that the published database
+# Only what changed is uploaded; a run that changed no package uploads nothing
+# at all, the database included. A package file that the published database
 # lists is never replaced: its name carries its version, pacman keeps
 # downloaded packages by name, and build-repo.sh gives changed contents a new
 # version. Being asked to replace one means something upstream went wrong, so
@@ -85,9 +86,25 @@ if (( ${#leftover[@]} )); then
 fi
 
 # The databases last, so they never list a package that is not there yet.
+# One that is on the release already, byte for byte, stays where it is:
+# build-repo.sh hands back the published databases when no package changed,
+# and replacing them would only give users a moment in which the database and
+# its signature do not belong together.
+databases=0
 for f in "$REPO_NAME.files" "$REPO_NAME.files.sig" "$REPO_NAME.db" "$REPO_NAME.db.sig"; do
-    [[ ! -e $f ]] || gh release upload "$tag" --clobber "$f"
+    [[ -e $f ]] || continue
+    if cut -f1 "$tmp/assets.tsv" | grep -qxF "$f" &&
+        [[ $(published_sha "$f") == "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ]]; then
+        continue
+    fi
+    gh release upload "$tag" --clobber "$f"
+    databases=$((databases + 1))
 done
+if (( databases )); then
+    echo "Database files uploaded: $databases."
+else
+    echo "The database is already published as it is: nothing uploaded for it."
+fi
 
 # Then drop whatever the new database no longer lists.
 gh release view "$tag" --json assets --jq '.assets[].name' |
