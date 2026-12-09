@@ -514,7 +514,7 @@ show_status() {
         # Only through Tor, and in this mode that is the browser's own.
         [[ -r $(latest_known) ]] && latest=$(tr -d '[:space:]' < "$(latest_known)")
         [[ $latest =~ ^[0-9]+(\.[0-9a-z]+)+$ ]] || latest=""
-        say "current:    not asked: that goes through Tor, and the browser is not running${latest:+ (last seen: $latest)}"
+        say "current:    not asked: that goes through Tor, and Tor Browser is not running or not connected yet${latest:+ (last seen: $latest)}"
     else
         say "current:    could not ask the Tor Project just now"
     fi
