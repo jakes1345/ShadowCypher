@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# shadowos-welcome — first-boot welcome. Runs once, stamps itself, never again.
-# Launched by shadowos-welcome.service / hyprland exec-once. Offline, no installs.
+# shadowos-welcome — the welcome guide: pick a mode, learn three keys.
+#
+#   shadowos-welcome           how the session starts it: shown once per account,
+#                              then never again
+#   shadowos-welcome --again   from the menu or the settings: always shown
+#
+# Offline, installs nothing.
 
 STAMP="$HOME/.config/shadowos/welcome.stamp"
-[[ -f "$STAMP" ]] && exit 0
+if [[ ${1:-} != --again && -f $STAMP ]]; then
+    exit 0
+fi
 
-# Not attached to a terminal (systemd/exec-once)? Re-launch inside one.
-if [[ ! -t 0 && -n "${WAYLAND_DISPLAY:-}" && -z "${SHADOWOS_WELCOME_TTY:-}" ]]; then
+# Not in a terminal window? Open one. Both ends are checked: the session starts
+# this with the login VT as its input and nowhere to write to, and the guide
+# then ran unseen, waiting for an Enter nobody could type.
+if [[ ! ( -t 0 && -t 1 ) && -n "${WAYLAND_DISPLAY:-}" && -z "${SHADOWOS_WELCOME_TTY:-}" ]]; then
     export SHADOWOS_WELCOME_TTY=1
-    command -v shadow-term >/dev/null && exec shadow-term --title "Welcome to ShadowOS" -e "$0"
+    command -v shadow-term >/dev/null && exec shadow-term --title "Welcome to ShadowOS" -e "$0" "$@"
     for term in ghostty kitty foot alacritty; do
-        command -v "$term" >/dev/null && exec "$term" -e "$0"
+        command -v "$term" >/dev/null && exec "$term" -e "$0" "$@"
     done
     exit 0
 fi
@@ -36,14 +45,18 @@ printf "${R}   ${S}ShadowCypher  ·  sovereign personal security${R}\n\n"
 line
 printf "\n${W}${B}Welcome.${R} ${S}ShadowOS has three modes. Pick one now, switch any time.${R}\n\n"
 printf "  ${G}${B}normal${R}    daily driver — full network, all apps, no restrictions\n"
-printf "  ${G}${B}privacy${R}   Tor routing, encrypted DNS, MAC randomized, sandboxed browsers\n"
-printf "  ${G}${B}ghost${R}     maximum lockdown — Tor only, everything else blocked, ephemeral\n\n"
+printf "  ${G}${B}privacy${R}   everything through Tor or not at all, MAC randomized, sandboxed browsers\n"
+printf "  ${G}${B}ghost${R}     privacy, plus a home directory and system log kept in memory, USB locked\n\n"
 line
 
 # ── pick a mode ──────────────────────────────────────────────────────────────
 mode=""
 if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wofi >/dev/null; then
-    mode=$(printf "normal\nprivacy\nghost" | wofi --dmenu --prompt="default mode →" 2>/dev/null)
+    # Low on the screen: in the middle it covers the three lines above, which
+    # are what the choice is made from.
+    mode=$(printf "normal\nprivacy\nghost" \
+        | wofi --dmenu --prompt="default mode →" --location=bottom --yoffset=-120 \
+               --height=200 --cache-file /dev/null 2>/dev/null)
 fi
 if [[ -z "$mode" ]]; then
     printf "\n${W}Default mode${R} ${S}[normal/privacy/ghost]${R} ${G}▸${R} "
@@ -52,9 +65,15 @@ fi
 mode="${mode,,}"
 case "$mode" in normal|privacy|ghost) ;; *) mode="normal" ;; esac
 
-printf "\n${G}▸${R} setting mode: ${B}$mode${R}\n"
-if ! shadow-mode "$mode"; then
-    printf "${S}  (could not apply now — run: sudo shadow-mode $mode)${R}\n"
+# Switching needs the password; staying in the mode the machine is in does not.
+current=$({ tr -d '[:space:]' < /var/lib/shadowos/current-mode; } 2>/dev/null)
+if [[ $mode == "${current:-normal}" ]]; then
+    printf "\n${G}▸${R} staying in ${B}$mode${R} mode\n"
+else
+    printf "\n${G}▸${R} setting mode: ${B}$mode${R}\n"
+    if ! shadow-mode "$mode"; then
+        printf "${S}  (could not apply now — run: sudo shadow-mode $mode)${R}\n"
+    fi
 fi
 
 # ── keybinds ─────────────────────────────────────────────────────────────────

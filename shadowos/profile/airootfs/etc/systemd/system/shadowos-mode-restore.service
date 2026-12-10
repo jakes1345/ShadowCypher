@@ -1,0 +1,21 @@
+[Unit]
+Description=ShadowOS: put privacy or ghost mode back before the network comes up
+# The Tor-only firewall of those modes lives in the kernel and is gone after a
+# reboot; the record of the mode is on disk. This closes the gap: the firewall
+# is loaded again before any network service may start.
+ConditionPathExists=/var/lib/shadowos/current-mode
+# After the machine's own rules: a rule file that starts with "flush ruleset"
+# would otherwise take the Tor firewall away again.
+After=nftables.service
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/shadow-mode restore
+
+# No [Install] section: the unit is always wanted by multi-user.target (a link
+# in multi-user.target.wants, on the ISO and in the shadowos-tools package).
+# It does nothing unless the mode on record is privacy or ghost. To switch it
+# off regardless: systemctl mask shadowos-mode-restore.service

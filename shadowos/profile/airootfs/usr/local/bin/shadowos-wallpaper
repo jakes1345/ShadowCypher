@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# shadowos-wallpaper [picture] — show the wallpaper, with or without a GPU.
+#
+#   shadowos-wallpaper             start the wallpaper for this session
+#   shadowos-wallpaper <picture>   change it
+#
+# hyprpaper draws through the GPU and stops at once where it cannot get a
+# buffer from one, which is every virtual machine without 3D acceleration.
+# swaybg draws the same picture into shared memory and runs anywhere.
+set -u
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf"
+
+# The picture hyprpaper.conf names: "path = <file>" in a wallpaper block, or
+# the older "wallpaper = <monitor>,<file>".
+configured_picture() {
+    [[ -r $CONF ]] || return 1
+    local picture
+    picture=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$CONF" | head -n 1)
+    if [[ -z $picture ]]; then
+        picture=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[^,]*,[[:space:]]*//p' "$CONF" | head -n 1)
+    fi
+    picture=${picture%"${picture##*[![:space:]]}"}
+    picture=${picture/#\~/$HOME}
+    [[ -n $picture ]] && printf '%s\n' "$picture"
+}
+
+running() { pgrep -u "$(id -u)" -x "$1" > /dev/null 2>&1; }
+
+# hyprctl finds the compositor through a variable sudo and pkexec drop.
+hypr() {
+    if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+        hyprctl "$@"
+    else
+        hyprctl -i 0 "$@"
+    fi
+}
+
+without_gpu() {
+    local picture=$1
+    command -v swaybg > /dev/null 2>&1 || return 1
+    [[ -r $picture ]] || return 1
+    pkill -u "$(id -u)" -x swaybg 2> /dev/null
+    setsid -f swaybg -m fill -i "$picture" > /dev/null 2>&1
+}
+
+if [[ $# -gt 0 ]]; then
+    picture=$1
+    [[ -r $picture ]] || { echo "shadowos-wallpaper: cannot read $picture" >&2; exit 1; }
+    if running hyprpaper; then
+        hypr hyprpaper wallpaper ",$picture" > /dev/null 2>&1
+    else
+        without_gpu "$picture"
+    fi
+    exit
+fi
+
+if running hyprpaper || running swaybg; then
+    exit 0
+fi
+
+hyprpaper > /dev/null 2>&1 &
+# 2> /dev/null: the shell would report a crash in its own words.
+wait $! 2> /dev/null
+status=$?
+
+# It only comes back when it was stopped or could not run.
+if (( status == 0 || status == 130 || status == 143 )); then
+    exit 0
+fi
+picture=$(configured_picture) || exit "$status"
+without_gpu "$picture"

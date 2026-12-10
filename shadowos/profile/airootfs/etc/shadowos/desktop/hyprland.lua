@@ -1,6 +1,7 @@
 -- ShadowOS — Hyprland config
--- Canonical copy: /etc/shadowos/desktop/hyprland.lua (re-deployed on every login by
--- shadowos-session-start). Put personal tweaks in ~/.config/hypr/user.lua instead.
+-- On a system installed from the ShadowOS ISO, shadowos-session-start deploys
+-- this file again from /etc/shadowos/desktop at every login. Put personal
+-- tweaks in ~/.config/hypr/user.lua: it is loaded last and never replaced.
 
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 
@@ -12,8 +13,8 @@ local files    = "shadow-term -e yazi"
 
 -- === Autostart ===
 hl.on("hyprland.start", function()
-    hl.exec_cmd("hyprpaper")
-    hl.exec_cmd("waybar || (sleep 2 && waybar -c /etc/shadowos/desktop/waybar/config.fallback.jsonc)")
+    hl.exec_cmd("/usr/local/bin/shadowos-wallpaper")
+    hl.exec_cmd("/usr/local/bin/shadowos-bar")
     hl.exec_cmd("mako")
     hl.exec_cmd("hypridle")
     hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
@@ -126,6 +127,7 @@ run(mod .. " + Return", terminal)
 run(mod .. " + T",      terminal)
 run(mod .. " + D",      launcher)
 run(mod .. " + B",      browser)
+run(mod .. " + SHIFT + B", "/usr/local/bin/shadow-torbrowser")
 run(mod .. " + E",      files)
 run(mod .. " + C",      "shadow-term -e nvim")
 run(mod .. " + N",      "shadow-term -e btop")

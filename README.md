@@ -90,7 +90,7 @@ The web app and the desktop app use the same API, a Cloudflare Worker backed by:
 
 ## ShadowOS
 
-Still in development. An Arch-based live ISO with Hyprland, `linux-hardened`, nftables, AppArmor, Tor and dnscrypt-proxy, with the ShadowCypher desktop app built in. `shadow-mode <normal|privacy|ghost|dev|gaming>` switches the firewall, Tor routing and a few services in one command.
+Still in development. An Arch-based live ISO with Hyprland, `linux-hardened`, nftables, AppArmor, Tor and dnscrypt-proxy, with the ShadowCypher desktop app built in. `shadow-mode <normal|privacy|ghost|dev|gaming>` switches the firewall, Tor routing and a few services in one command. In `privacy` and `ghost` mode every connection goes through Tor or does not leave the machine; `shadowos/tests/tor-firewall-test.sh` measures that.
 
 ```bash
 cd shadowos

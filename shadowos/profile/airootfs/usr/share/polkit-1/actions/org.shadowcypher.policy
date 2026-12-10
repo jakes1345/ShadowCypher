@@ -27,16 +27,17 @@
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
 
-  <action id="org.shadowcypher.shadowos-install">
-    <description>Run ShadowOS installer</description>
-    <message>Authentication required to run the ShadowOS installer</message>
+  <!-- No "keep": which bridges Tor connects through decides who sees this
+       machine's address, so every change asks. -->
+  <action id="org.shadowcypher.shadow-bridges">
+    <description>Change the bridges the system's Tor connects through</description>
+    <message>Authentication required to change the bridges Tor connects through</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
-      <allow_active>auth_admin_keep</allow_active>
+      <allow_active>auth_admin</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/shadowos-install</annotate>
-    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/shadow-bridges</annotate>
   </action>
 
 </policyconfig>

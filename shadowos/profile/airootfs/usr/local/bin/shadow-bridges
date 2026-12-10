@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# shadow-bridges — let the system's Tor reach the Tor network through bridges,
+# for networks that block Tor and for when using Tor should not be seen.
+#
+#   shadow-bridges status         are bridges in use, which, and how far Tor has got
+#   shadow-bridges builtin        use the bridges that ship with Tor Browser
+#   shadow-bridges use <line>...  use your own, as bridges.torproject.org hands them out
+#   shadow-bridges use -          the same, one bridge per line on standard input
+#   shadow-bridges off            connect to the Tor network directly again
+#   shadow-bridges menu           choose from a menu
+#
+# This is about the system's Tor: the one privacy and ghost mode send
+# everything through. Tor Browser in the other modes runs a Tor of its own and
+# has its own bridge settings (Settings → Connection).
+#
+# A bridge is a way into the Tor network that is not on the public list of
+# relays, so a network that blocks that list does not block it. obfs4 bridges
+# also disguise the traffic, so that it does not look like Tor to someone
+# watching the line. The ones built into Tor Browser are public and get blocked
+# where censorship is thorough; bridges of your own, from
+# https://bridges.torproject.org or by mail to bridges@torproject.org, are
+# handed out a few at a time for that reason.
+#
+# Only obfs4 bridges and plain ones are taken. The other kinds (snowflake,
+# meek, webtunnel, conjure) first look up a name or talk UDP outside Tor, and
+# the firewall of privacy and ghost mode lets Tor's user make TCP connections
+# and nothing else.
+#
+# The settings live in /etc/tor/torrc, between two marker lines this command
+# owns. They hold in every mode and after a restart.
+
+set -uo pipefail
+
+TORRC=/etc/tor/torrc
+# lyrebird, the Tor Project's program that speaks obfs4, and the list of
+# built-in bridges, both as shipped in their signed Tor Expert Bundle.
+TRANSPORT=/usr/lib/shadowos/tor/lyrebird
+BUILTIN=/usr/share/shadowos/tor/pt_config.json
+BEGIN='## >>> shadow-bridges'
+END='## <<< shadow-bridges'
+
+GREEN='\033[38;2;0;224;164m'
+RED='\033[38;2;230;57;70m'
+RESET='\033[0m'
+BOLD='\033[1m'
+
+say()  { printf '%b\n' "$*"; }
+fail() { printf '%b\n' "${RED}✗${RESET} $*" >&2; exit 1; }
+usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; }
+need_root() { [[ $EUID -eq 0 ]] || exec sudo -- "$0" "$@"; }
+
+# ── What torrc says now ──────────────────────────────────────────────────────
+# managed: the lines between the markers.
+managed() {
+    [[ -r $TORRC ]] || return 0
+    awk -v b="$BEGIN" -v e="$END" 'index($0, e) == 1 { on = 0 } on { print } index($0, b) == 1 { on = 1 }' "$TORRC"
+}
+# kind: "builtin" or "own", as the opening marker records it; empty if off.
+kind() {
+    [[ -r $TORRC ]] || return 0
+    awk -v b="$BEGIN" 'index($0, b) == 1 { print $4; exit }' "$TORRC"
+}
+bridge_count() { managed | grep -c '^Bridge ' || true; }
+
+# unmanaged: bridge settings in torrc that this command did not write.
+unmanaged() {
+    [[ -r $TORRC ]] || return 0
+    awk -v b="$BEGIN" -v e="$END" '
+        index($0, b) == 1 { on = 1 }
+        !on && tolower($1) ~ /^(usebridges|bridge|clienttransportplugin)$/ { print }
+        index($0, e) == 1 { on = 0 }' "$TORRC"
+}
+
+state() {
+    local n
+    n=$(bridge_count)
+    case $(kind) in
+        builtin) echo "built-in obfs4 bridges ($n)" ;;
+        own)     echo "your own bridges ($n)" ;;
+        *)       if [[ -n $(unmanaged) ]]; then echo "set by hand in $TORRC"; else echo "off"; fi ;;
+    esac
+}
+
+# ── Bridge lines ─────────────────────────────────────────────────────────────
+# checked <line>: print the line as torrc wants it, or say why not and fail.
+# What comes out is one line of letters, digits and a few signs, so nothing a
+# caller passes in can add a setting of its own to torrc.
+checked() {
+    local line=$1 transport
+    local ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}' ipv6='\[[0-9A-Fa-f:.]+\]' fpr='[0-9A-Fa-f]{40}'
+    local addr="($ipv4|$ipv6):[0-9]{1,5}"
+    line=$(tr -s '[:blank:]' ' ' <<< "$line" | sed -E 's/^ //; s/ $//; s/^[Bb]ridge //')
+    [[ $line == *$'\n'* ]] && { echo "not one line" >&2; return 1; }
+    transport=${line%% *}
+    if [[ $line =~ ^obfs4\ $addr\ $fpr(\ [a-z][a-z0-9-]*=[A-Za-z0-9+/=_.:-]+)+$ && $line == *" cert="* ]]; then
+        echo "$line"
+    elif [[ $line =~ ^$addr(\ $fpr)?$ ]]; then
+        echo "$line"
+    else
+        case $transport in
+            snowflake | meek | meek_lite | webtunnel | conjure)
+                echo "$transport bridges cannot be used here: they look up a name or use UDP outside Tor, which the firewall of privacy and ghost mode refuses. Ask for obfs4 bridges." >&2 ;;
+            obfs2 | obfs3 | scramblesuit)
+                echo "$transport is no longer safe to use. Ask for obfs4 bridges." >&2 ;;
+            *)
+                echo "not a bridge line: ${line:0:60}" >&2 ;;
+        esac
+        return 1
+    fi
+}
+
+builtin_bridges() {
+    [[ -r $BUILTIN ]] || fail "The list of built-in bridges is missing: $BUILTIN"
+    jq -er '.bridges.obfs4[]' "$BUILTIN" 2> /dev/null \
+        || fail "The list of built-in bridges cannot be read: $BUILTIN"
+}
+
+# ── Changing torrc ───────────────────────────────────────────────────────────
+# block_is_whole: the part this command owns has to be intact before it is
+# replaced. With its closing line gone, everything after the opening line
+# would be taken for it and removed.
+block_is_whole() {
+    awk -v b="$BEGIN" -v e="$END" '
+        index($0, b) == 1 { if (open) bad = 1; open = 1; n++ }
+        index($0, e) == 1 { if (!open) bad = 1; open = 0 }
+        END { exit (bad || open || n > 1) }' "$TORRC"
+}
+
+# write_bridges <kind> <bridge line>...: with no bridge lines, bridges are
+# switched off. torrc is replaced only by a file that Tor itself accepts.
+write_bridges() {
+    local label=$1 new line
+    shift
+    [[ -f $TORRC ]] || fail "$TORRC is missing. Is tor installed?"
+    command -v tor > /dev/null 2>&1 || fail "tor is not installed."
+    block_is_whole || fail "The part of $TORRC that this command writes, between the lines\n    $BEGIN\n    $END\n  is damaged. Put it right or delete it by hand, then run this again."
+    new=$(mktemp "$TORRC.XXXXXX") || fail "Cannot write next to $TORRC."
+    # Everything that is there, without what this command wrote before.
+    awk -v b="$BEGIN" -v e="$END" '
+            index($0, b) == 1 { on = 1 }
+            !on { print }
+            index($0, e) == 1 { on = 0 }' "$TORRC" > "$new"
+    if (( $# )); then
+        # On a line of its own, whatever the file ended in.
+        [[ -s $new && -n $(tail -c 1 "$new") ]] && echo >> "$new"
+        {
+            printf '%s %s — written by "shadow-bridges"; change it with that command\n' "$BEGIN" "$label"
+            printf 'UseBridges 1\n'
+            # Only needed for obfs4, and harmless beside plain bridges.
+            printf 'ClientTransportPlugin obfs4 exec %s\n' "$TRANSPORT"
+            for line in "$@"; do printf 'Bridge %s\n' "$line"; done
+            printf '%s\n' "$END"
+        } >> "$new"
+    fi
+    if ! tor --verify-config -f "$new" > /dev/null 2>&1; then
+        tor --verify-config -f "$new" 2>&1 | grep -E '\[(warn|err)\]' | tail -n 3 >&2
+        rm -f "$new"
+        fail "Tor does not accept these settings. $TORRC is as it was."
+    fi
+    chmod --reference="$TORRC" "$new" 2> /dev/null || chmod 644 "$new"
+    chown --reference="$TORRC" "$new" 2> /dev/null || true
+    mv "$new" "$TORRC" || { rm -f "$new"; fail "Could not replace $TORRC."; }
+}
+
+# A Tor that is running reads its bridges when it starts. Under the firewall
+# of privacy and ghost mode nothing leaves while it is down.
+restart_tor() {
+    systemctl is-active --quiet tor 2> /dev/null || return 0
+    if systemctl restart tor; then
+        say "  ✓ Tor restarted. Watch it connect: journalctl -fu tor"
+    else
+        say "  ${RED}!${RESET} Tor did not come back up. See: systemctl status tor"
+        return 1
+    fi
+}
+
+refuse_if_set_by_hand() {
+    [[ -z $(unmanaged) ]] && return 0
+    fail "$TORRC has bridge settings of its own, outside the part this command writes:\n$(unmanaged | sed 's/^/    /')\n  Remove those lines to manage bridges with this command, or keep doing it by hand."
+}
+
+use_bridges() {
+    local label=$1 line good count=0 bad=0 lines=() obfs4=0
+    shift
+    refuse_if_set_by_hand
+    for line in "$@"; do
+        [[ -z ${line//[[:space:]]/} || $line =~ ^[[:space:]]*# ]] && continue
+        if good=$(checked "$line"); then
+            lines+=("$good")
+            [[ $good == obfs4\ * ]] && obfs4=1
+            count=$((count + 1))
+        else
+            bad=$((bad + 1))
+        fi
+    done
+    (( bad == 0 )) || fail "$bad of the lines cannot be used. Nothing was changed."
+    (( count )) || fail "No bridge lines given."
+    if (( obfs4 )) && [[ ! -x $TRANSPORT ]]; then
+        fail "obfs4 needs $TRANSPORT, which is missing.\n  On an installed system it is in the package shadowos-tor-transports."
+    fi
+    write_bridges "$label" "${lines[@]}"
+    say "${GREEN}✓${RESET} Tor now connects through ${BOLD}$count${RESET} $([[ $label == builtin ]] && echo built-in || echo "of your own") bridge$( (( count == 1 )) || echo s)"
+    restart_tor
+}
+
+bridges_off() {
+    if [[ -z $(kind) ]]; then
+        [[ -n $(unmanaged) ]] && refuse_if_set_by_hand
+        say "Bridges are off already."
+        return 0
+    fi
+    write_bridges off
+    say "${GREEN}✓${RESET} Bridges are off: Tor connects to the Tor network directly"
+    restart_tor
+}
+
+show_status() {
+    local run progress mode=""
+    say "bridges:    ${BOLD}$(state)${RESET}"
+    managed | awk '$1 == "Bridge" { if ($2 == "obfs4") print "              obfs4 " $3; else print "              plain " $2 }'
+    if [[ -n $(unmanaged) && -n $(kind) ]]; then
+        say "            ${RED}!${RESET} $TORRC has bridge settings outside this command's part as well"
+    fi
+    if [[ -x $TRANSPORT ]]; then
+        say "transport:  $("$TRANSPORT" -version 2> /dev/null | head -n 1) ($TRANSPORT)"
+    else
+        say "transport:  ${RED}missing${RESET}: $TRANSPORT (package shadowos-tor-transports)"
+    fi
+    say "tor:        $(systemctl is-active tor 2> /dev/null || true)"
+    # What this run of Tor last said about connecting. The journal may not be
+    # this user's to read.
+    run=""
+    systemctl is-active --quiet tor 2> /dev/null && run=$(systemctl show -p InvocationID --value tor 2> /dev/null)
+    if [[ -n $run ]]; then
+        progress=$(journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat 2> /dev/null \
+            | grep -o 'Bootstrapped [0-9]*%[^:]*: .*' | tail -n 1)
+        [[ -n $progress ]] && say "            $progress"
+    fi
+    [[ -r /var/lib/shadowos/current-mode ]] && mode=$(tr -d '[:space:]' < /var/lib/shadowos/current-mode)
+    if [[ $mode != privacy && $mode != ghost ]]; then
+        say "mode:       ${mode:-normal}. The system's Tor is what privacy and ghost mode use; Tor Browser"
+        say "            in this mode runs its own and has its own bridge settings."
+    fi
+}
+
+# menu: the same three choices, for the desktop.
+menu() {
+    local choice clip lines=() out
+    command -v wofi > /dev/null 2>&1 || fail "The menu needs wofi. In a terminal: shadow-bridges builtin | use | off"
+    choice=$(printf '%s\n' \
+        "Off: connect to Tor directly" \
+        "Built-in bridges (obfs4)" \
+        "My own bridges, from the clipboard" \
+        | wofi --dmenu --prompt "bridges: $(state)" --width 520 --height 220 --cache-file /dev/null) || exit 0
+    case $choice in
+        Off*)      out=$(pkexec /usr/local/bin/shadow-bridges off 2>&1) ;;
+        Built-in*) out=$(pkexec /usr/local/bin/shadow-bridges builtin 2>&1) ;;
+        My\ own*)
+            clip=$(wl-paste --no-newline 2> /dev/null || true)
+            [[ -n $clip ]] || { notify-send "Tor bridges" "The clipboard is empty. Copy the bridge lines first." 2> /dev/null; exit 1; }
+            mapfile -t lines <<< "$clip"
+            out=$(pkexec /usr/local/bin/shadow-bridges use "${lines[@]}" 2>&1) ;;
+        *) exit 0 ;;
+    esac
+    # Without the colour codes, which a notification would show as they are.
+    notify-send "Tor bridges" "$(sed 's/\x1b\[[0-9;]*m//g' <<< "$out" | tail -n 4)" 2> /dev/null || true
+}
+
+case "${1:-status}" in
+    status)
+        show_status
+        ;;
+    state)
+        # One line, for shadow-mode status.
+        state
+        ;;
+    builtin)
+        need_root "$@"
+        mapfile -t lines < <(builtin_bridges)
+        use_bridges builtin "${lines[@]}"
+        ;;
+    use)
+        shift
+        (( $# )) || fail "Which bridges?  shadow-bridges use '<bridge line>' ...   or   shadow-bridges use -"
+        if [[ $1 == - ]]; then
+            # Read before sudo asks for a password on the same terminal.
+            mapfile -t lines
+            [[ $EUID -eq 0 ]] || exec sudo -- "$0" use "${lines[@]}"
+        else
+            need_root use "$@"
+            lines=("$@")
+        fi
+        use_bridges own "${lines[@]}"
+        ;;
+    off)
+        need_root "$@"
+        bridges_off
+        ;;
+    menu)
+        menu
+        ;;
+    -h | --help | help)
+        usage
+        ;;
+    *)
+        usage
+        exit 1
+        ;;
+esac

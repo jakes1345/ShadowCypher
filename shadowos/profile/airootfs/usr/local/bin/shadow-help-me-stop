@@ -1,15 +1,94 @@
 #!/usr/bin/env bash
-# Revoke an active shadow-help-me session immediately.
-set -e
-if [[ $EUID -ne 0 ]]; then
-    exec sudo -E "$0" "$@"
+# shadow-help-me-stop — end a shadow-help-me session.
+#
+# The one place a session is taken apart. It runs when the owner revokes the
+# session, when its time is up (shadow-help-me-expire.timer), when
+# shadow-help-me fails half way, and at boot if a reboot interrupted a session
+# (shadow-help-me-boot.service). Safe to run when nothing is open.
+#
+#   shadow-help-me-stop [--quiet] [--boot]
+set -uo pipefail
+
+[[ $EUID -eq 0 ]] || exec sudo -- "$0" "$@"
+
+HS_DIR=/var/lib/tor/shadowos-help-me
+HS_CONF=/etc/tor/torrc.d/shadowos-help-me.conf
+SSHD_OVERRIDE=/etc/ssh/sshd_config.d/99-help-me.conf
+STATE=/var/lib/shadowos/help-me.state
+
+quiet=0 boot=0
+for option in "$@"; do
+    case $option in
+        --quiet) quiet=1 ;;
+        # At boot, from shadow-help-me-boot.service, which runs before the SSH
+        # server and Tor. Neither is up yet and nobody is logged in, so there
+        # is no service to reload and no session to end. Asking systemd for
+        # either here would wait for services that are waiting for this.
+        --boot) boot=1 ;;
+    esac
+done
+say() { (( quiet )) || echo "$@"; }
+
+if [[ ! -e $STATE && ! -e $SSHD_OVERRIDE && ! -e $HS_CONF && ! -e $HS_DIR ]]; then
+    say "No remote-help session is open."
+    exit 0
 fi
-CLEANUP="/var/lib/shadowos/help-me-cleanup.sh"
-if [[ -x "$CLEANUP" ]]; then
-    "$CLEANUP"
-    rm -f "$CLEANUP"
-    systemctl stop shadow-help-me-cleanup.timer 2>/dev/null || true
-    echo "shadow-help-me revoked."
-else
-    echo "no active session."
+
+# What shadow-help-me wrote down before it changed anything.
+recorded() { sed -n "s/^$1=//p" "$STATE" 2> /dev/null | head -n 1; }
+user=$(recorded user)
+failed=0
+
+# The password first: it is what matters most, and nothing below can fail in
+# a way that should stop it from being put back.
+if [[ -n $user && $(recorded password_saved) == 1 ]]; then
+    if usermod -p "$(recorded orig_hash)" "$user"; then
+        say "  ✓ $user has their own password again"
+    else
+        failed=1
+        echo "  ✗ Could not put back the password of $user." >&2
+        echo "    It is still the one-time password. Set a new one: sudo passwd $user" >&2
+    fi
 fi
+
+# No more logins: the password rule for sshd and the onion service both go.
+rm -f "$SSHD_OVERRIDE" "$HS_CONF"
+rm -rf "$HS_DIR"
+
+if (( ! boot )); then
+    if [[ $(recorded started_sshd) == 1 ]]; then
+        # It was not running before the session; it does not stay on after it.
+        systemctl stop sshd 2> /dev/null || true
+    else
+        systemctl try-reload-or-restart sshd 2> /dev/null || true
+    fi
+    if [[ $(recorded started_tor) == 1 ]]; then
+        systemctl stop tor 2> /dev/null || true
+    else
+        systemctl reload tor 2> /dev/null || true
+    fi
+
+    # Whoever is still logged in through the onion service is logged out.
+    # Those connections arrived on the loopback address; a login from the
+    # network or at the machine itself is somebody else's and stays.
+    if [[ -n $user ]] && command -v loginctl > /dev/null 2>&1; then
+        while read -r session _; do
+            [[ -n $session ]] || continue
+            details=$(loginctl show-session "$session" -p Name -p Remote -p RemoteHost -p Service 2> /dev/null) || continue
+            if grep -qx "Name=$user" <<< "$details" && grep -qx "Remote=yes" <<< "$details" \
+                && grep -qxE "RemoteHost=(127\.0\.0\.1|::1)" <<< "$details" && grep -qx "Service=sshd" <<< "$details"; then
+                loginctl terminate-session "$session" 2> /dev/null || true
+            fi
+        done < <(loginctl list-sessions --no-legend 2> /dev/null)
+    fi
+
+    systemctl stop shadow-help-me-expire.timer 2> /dev/null || true
+fi
+
+if (( failed )); then
+    # Kept, so that running this again can still restore the password.
+    exit 1
+fi
+rm -f "$STATE"
+logger -t shadow-help-me "remote help session ended" 2> /dev/null || true
+say "Remote help is off: no onion service, no password logins."

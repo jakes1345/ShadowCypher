@@ -1,149 +1,162 @@
 #!/usr/bin/env bash
-# shadow-help-me — expose SSH over a Tor hidden service for remote debugging.
-# Generates a one-time password, prints the .onion address, and auto-disables
-# after the specified duration. Privacy-first: nothing leaves your machine
-# until you explicitly invoke this command.
+# shadow-help-me — let someone you trust log in to this machine for a while.
+#
+#   shadow-help-me [minutes]      1 to 240, default 60
+#
+# It opens SSH as a Tor onion service, so the machine needs no open port and
+# gives away no address, and gives your account a one-time password to read
+# out to the helper. Password logins are switched on for your account only,
+# and only for connections that come in through the onion service; the rest
+# of the SSH server's settings stay as they are.
+#
+# Everything is undone by shadow-help-me-stop: when you run it, when the time
+# is up, when this script fails part way, and at boot if the machine was
+# restarted in the middle of a session.
 set -euo pipefail
 
-if [[ $EUID -ne 0 ]]; then
-    exec sudo -E "$0" "$@"
+[[ $EUID -eq 0 ]] || exec sudo -- "$0" "$@"
+
+HS_DIR=/var/lib/tor/shadowos-help-me
+HS_CONF=/etc/tor/torrc.d/shadowos-help-me.conf
+SSHD_OVERRIDE=/etc/ssh/sshd_config.d/99-help-me.conf
+STATE=/var/lib/shadowos/help-me.state
+STOP=/usr/local/bin/shadow-help-me-stop
+
+TEAL=$'\e[38;2;0;224;164m'
+RED=$'\e[38;2;255;107;107m'
+DIM=$'\e[2m'
+BOLD=$'\e[1m'
+RESET=$'\e[0m'
+
+die() { echo "${RED}shadow-help-me:${RESET} $*" >&2; exit 1; }
+
+minutes=${1:-60}
+[[ $minutes =~ ^[0-9]{1,3}$ ]] && (( minutes >= 1 && minutes <= 240 )) \
+    || die "the time is a number of minutes from 1 to 240 (got \"$minutes\")"
+
+# The account the helper logs in to is the one that asked.
+user=${SUDO_USER:-}
+if [[ -z $user || $user == root ]] || ! id "$user" > /dev/null 2>&1; then
+    die "run it from your own account (not as root): the helper logs in as you"
 fi
 
-DURATION_MIN="${1:-60}"
-if (( DURATION_MIN < 1 || DURATION_MIN > 240 )); then
-    echo "duration must be 1-240 minutes (got $DURATION_MIN)"
-    exit 1
-fi
+command -v sshd > /dev/null 2>&1 || die "there is no SSH server here. Install it: sudo pacman -S openssh"
+command -v tor > /dev/null 2>&1 || die "tor is not installed"
 
-HS_DIR="/var/lib/tor/shadowos-help-me"
-HS_CONF="/etc/tor/torrc.d/shadowos-help-me.conf"
-SSHD_OVERRIDE="/etc/ssh/sshd_config.d/99-help-me.conf"
-STATE="/var/lib/shadowos/help-me.state"
-mkdir -p /var/lib/shadowos /etc/tor/torrc.d
+# A session that is still open ends before a new one starts.
+"$STOP" --quiet || die "the previous session could not be closed; see above"
 
-TEAL='\033[38;2;0;224;164m'
-RED='\033[38;2;255;107;107m'
-DIM='\033[2m'
-BOLD='\033[1m'
-RESET='\033[0m'
-
-cleanup_command() {
-    cat <<'EOF'
-#!/usr/bin/env bash
-set -e
-HS_DIR="/var/lib/tor/shadowos-help-me"
-HS_CONF="/etc/tor/torrc.d/shadowos-help-me.conf"
-SSHD_OVERRIDE="/etc/ssh/sshd_config.d/99-help-me.conf"
-STATE="/var/lib/shadowos/help-me.state"
-
-if [[ -f "$STATE" ]]; then
-    ORIG_HASH=$(grep '^orig_hash=' "$STATE" | cut -d= -f2-)
-    [[ -n "$ORIG_HASH" ]] && echo "shadow:$ORIG_HASH" | chpasswd -e 2>/dev/null || true
-fi
-
-rm -f "$HS_CONF" "$SSHD_OVERRIDE" "$STATE"
-rm -rf "$HS_DIR"
-systemctl reload tor 2>/dev/null || true
-systemctl reload sshd 2>/dev/null || true
-logger -t shadow-help-me "remote SSH endpoint disabled"
-EOF
+# From here on, anything that goes wrong takes the whole session down again.
+# A half-open one would leave password logins on with nobody watching.
+opened=0
+undo() {
+    (( opened )) && return
+    echo "${RED}Something failed; closing everything that was opened.${RESET}" >&2
+    "$STOP" --quiet || true
 }
+trap undo EXIT
 
-# === Stop any existing instance first ===
-if [[ -f "$STATE" ]]; then
-    echo -e "${DIM}clearing previous help-me session...${RESET}"
-    bash -c "$(cleanup_command)" 2>/dev/null || true
-fi
+mkdir -p /var/lib/shadowos /etc/tor/torrc.d
+started_sshd=0 started_tor=0
+systemctl is-active --quiet sshd || started_sshd=1
+systemctl is-active --quiet tor || started_tor=1
 
-# === Ensure sshd + tor are up ===
-systemctl is-active --quiet sshd  || systemctl start sshd
-systemctl is-active --quiet tor   || systemctl start tor
+# Written down before anything is changed, so that it can be put back even
+# if this script is killed on the next line.
+(
+    umask 077
+    printf 'user=%s\nstarted_sshd=%s\nstarted_tor=%s\n' "$user" "$started_sshd" "$started_tor" > "$STATE"
+)
 
-# === Force password auth temporarily (otherwise pubkey-only) ===
-cat > "$SSHD_OVERRIDE" <<EOF
-# Temporary — managed by shadow-help-me
-PasswordAuthentication yes
-PermitRootLogin no
+systemctl start sshd || die "the SSH server does not start: systemctl status sshd"
+systemctl start tor || die "Tor does not start: systemctl status tor"
+
+# ── SSH: a password login for this account, from the onion service only ──────
+cat > "$SSHD_OVERRIDE" << EOF
+# Temporary: written by shadow-help-me, removed by shadow-help-me-stop.
+# The Tor onion service delivers its connections to the loopback address.
+Match User $user LocalAddress 127.0.0.1
+    PasswordAuthentication yes
 EOF
+chmod 644 "$SSHD_OVERRIDE"
+sshd -t || die "the SSH server does not accept the temporary rule"
+effective=$(sshd -T -C "user=$user,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22" 2> /dev/null) \
+    || die "could not read the SSH server's configuration"
+grep -qix 'passwordauthentication yes' <<< "$effective" \
+    || die "the SSH server ignores /etc/ssh/sshd_config.d (no Include line in sshd_config?)"
+ssh_port=$(awk 'tolower($1) == "port" { print $2; exit }' <<< "$effective")
 systemctl reload sshd
 
-# === One-time password for shadow user ===
-OTP=$(tr -dc 'A-Z2-7' </dev/urandom | head -c 12)
+# ── The one-time password ────────────────────────────────────────────────────
+# 80 random bits, in groups that can be read out over the phone.
+otp=$(head -c 10 /dev/urandom | base32)
+otp="${otp:0:4}-${otp:4:4}-${otp:8:4}-${otp:12:4}"
+(
+    umask 077
+    printf 'orig_hash=%s\npassword_saved=1\n' "$(getent shadow "$user" | cut -d: -f2)" >> "$STATE"
+)
+printf '%s:%s\n' "$user" "$otp" | chpasswd
 
-# Backup current hash so we can restore it
-ORIG_HASH=$(getent shadow shadow | cut -d: -f2)
-echo "orig_hash=$ORIG_HASH" > "$STATE"
-chmod 600 "$STATE"
-
-echo "shadow:$OTP" | chpasswd
-
-# === Hidden service config ===
-mkdir -p "$HS_DIR"
-chown tor:tor "$HS_DIR"
-chmod 700 "$HS_DIR"
-
-cat > "$HS_CONF" <<EOF
-HiddenServiceDir $HS_DIR
-HiddenServicePort 22 127.0.0.1:22
-HiddenServiceVersion 3
-EOF
-
-# Make sure tor includes the .d directory
-if ! grep -q "^%include /etc/tor/torrc.d" /etc/tor/torrc 2>/dev/null; then
-    echo "%include /etc/tor/torrc.d" >> /etc/tor/torrc
+# ── The onion service ────────────────────────────────────────────────────────
+install -d -o tor -g tor -m 700 "$HS_DIR"
+printf 'HiddenServiceDir %s\nHiddenServicePort 22 127.0.0.1:%s\n' "$HS_DIR" "${ssh_port:-22}" > "$HS_CONF"
+chmod 644 "$HS_CONF"
+if ! grep -q '^%include /etc/tor/torrc.d' /etc/tor/torrc 2> /dev/null; then
+    printf '\n## Added by shadow-help-me.\n%%include /etc/tor/torrc.d/*.conf\n' >> /etc/tor/torrc
 fi
-
+tor --verify-config -f /etc/tor/torrc > /dev/null 2>&1 || die "Tor does not accept the onion service: tor --verify-config"
 systemctl reload tor
 
-# === Wait for hostname ===
-echo -ne "${DIM}waiting for .onion...${RESET}"
-for i in {1..30}; do
-    [[ -f "$HS_DIR/hostname" ]] && break
+printf '%s' "${DIM}waiting for the onion address${RESET}"
+for _ in {1..30}; do
+    [[ -s $HS_DIR/hostname ]] && break
     sleep 1
-    echo -n "."
+    printf '.'
 done
 echo
+[[ -s $HS_DIR/hostname ]] || die "Tor did not set up the onion service: journalctl -u tor"
+onion=$(< "$HS_DIR/hostname")
 
-if [[ ! -f "$HS_DIR/hostname" ]]; then
-    echo -e "${RED}tor never generated hostname — check 'systemctl status tor'${RESET}"
-    bash -c "$(cleanup_command)"
-    exit 1
+# ── The end, arranged before the session is announced ────────────────────────
+systemctl stop shadow-help-me-expire.timer 2> /dev/null || true
+systemctl reset-failed shadow-help-me-expire.service 2> /dev/null || true
+# AccuracySec: a timer may otherwise fire up to a minute late.
+systemd-run --quiet --on-active="${minutes}min" --timer-property=AccuracySec=1s --unit=shadow-help-me-expire \
+    --description="End the shadow-help-me session" "$STOP" --quiet \
+    || die "could not set the timer that ends the session"
+
+opened=1
+logger -t shadow-help-me "remote help session opened for $user, $minutes minutes" 2> /dev/null || true
+
+connected=1
+# shellcheck source=/dev/null
+if source /etc/shadowos/modes/_torwall.sh 2> /dev/null && ! tor_is_connected; then
+    connected=0
 fi
 
-ONION=$(cat "$HS_DIR/hostname")
-EXPIRES=$(date -d "+$DURATION_MIN min" "+%H:%M %Z")
+cat << EOF
 
-# === Schedule cleanup ===
-CLEANUP_SCRIPT="/var/lib/shadowos/help-me-cleanup.sh"
-cleanup_command > "$CLEANUP_SCRIPT"
-chmod 700 "$CLEANUP_SCRIPT"
+${TEAL}${BOLD}   ShadowOS · remote help is open${RESET}
 
-systemd-run --on-active="${DURATION_MIN}min" --unit=shadow-help-me-cleanup \
-    "$CLEANUP_SCRIPT" >/dev/null 2>&1
+   ${BOLD}Give these to the person helping you, and to nobody else:${RESET}
 
-# === Print share block ===
-clear
-cat <<EOF
-${TEAL}${BOLD}
-   ┌──────────────────────────────────────────────────────────┐
-   │  ShadowOS  ·  remote help endpoint LIVE                  │
-   └──────────────────────────────────────────────────────────┘
-${RESET}
-   ${BOLD}share this with whoever you trust:${RESET}
+       ${TEAL}address${RESET}    $onion
+       ${TEAL}user${RESET}       $user
+       ${TEAL}password${RESET}   $otp
+       ${TEAL}ends${RESET}       in $minutes min ($(date -d "+$minutes min" '+%H:%M %Z')), or at the next restart
 
-       ${TEAL}.onion${RESET}     $ONION
-       ${TEAL}user${RESET}       shadow
-       ${TEAL}password${RESET}   $OTP
-       ${TEAL}expires${RESET}    in $DURATION_MIN min  ($EXPIRES)
+   ${BOLD}They connect, from a machine with Tor, with:${RESET}
 
-   ${BOLD}connect from anywhere with tor:${RESET}
+       torsocks ssh $user@$onion
 
-       ${DIM}\$${RESET} torsocks ssh shadow@$ONION
-       ${DIM}# or with proxychains:${RESET}
-       ${DIM}\$${RESET} proxychains4 ssh shadow@$ONION
+   ${BOLD}Until it ends, the password above is also the password of your own
+   account${RESET}: for the lock screen and for sudo. Yours comes back when the
+   session ends.
 
-   ${BOLD}revoke right now:${RESET}
-
-       ${DIM}\$${RESET} sudo shadow-help-me-stop
+   ${BOLD}End it now:${RESET}  shadow-help-me-stop
 
 EOF
+if (( ! connected )); then
+    echo "   ${DIM}Tor is still connecting. The address works once it has: journalctl -fu tor${RESET}"
+    echo
+fi

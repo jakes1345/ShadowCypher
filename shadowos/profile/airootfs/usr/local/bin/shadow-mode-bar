@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
-# shadow-mode-bar — emit the Waybar mode pill (JSON: text, class, tooltip).
-# State is written by shadow-mode to /var/lib/shadowos/current-mode.
+# shadow-mode-bar — the mode pill in Waybar (JSON: text, class, tooltip).
+#
+# shadow-mode keeps the mode in /var/lib/shadowos/current-mode. For privacy
+# and ghost that record is not taken on trust: every time the pill is drawn,
+# "shadow-mode check" tries to get a packet out past Tor, and the pill turns
+# into a warning if it can.
 set -uo pipefail
 
 STATE_FILE="/var/lib/shadowos/current-mode"
 mode="$({ tr -d '[:space:]' < "$STATE_FILE"; } 2>/dev/null)"
+class=""
 
 case "$mode" in
     privacy)
         icon="󱇯"
-        desc="Tor routing · MAC randomized · encrypted DNS"
+        desc="Everything through Tor · MAC randomized · browsers sandboxed"
         ;;
     ghost)
         icon="󰄷"
-        desc="Maximum lockdown · Tor only · ephemeral"
+        desc="Everything through Tor · home and log in memory · USB locked"
         ;;
     dev)
         icon="󰲋"
@@ -30,5 +35,12 @@ case "$mode" in
         ;;
 esac
 
-printf '{"text":"%s %s","alt":"%s","class":"mode-%s","tooltip":"ShadowOS mode: %s\\n%s\\n\\nClick to switch  ·  SUPER+M"}\n' \
-    "$icon" "$mode" "$mode" "$mode" "$mode" "$desc"
+text="$icon $mode"
+if [[ $mode == privacy || $mode == ghost ]] && ! /usr/local/bin/shadow-mode check; then
+    class="mode-alert"
+    text="󰀦 $mode is OFF"
+    desc="NOT PROTECTED: connections are leaving this machine without Tor.\\nThe Tor firewall is not loaded. Click and choose $mode to load it again."
+fi
+
+printf '{"text":"%s","alt":"%s","class":"%s","tooltip":"ShadowOS mode: %s\\n%s\\n\\nClick to switch  ·  SUPER+M"}\n' \
+    "$text" "$mode" "${class:-mode-$mode}" "$mode" "$desc"

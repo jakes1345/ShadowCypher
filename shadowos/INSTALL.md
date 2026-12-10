@@ -83,10 +83,10 @@ These are reset during install — the installer makes you set a real password.
 Once installed, switch the OS's security posture instantly:
 
 ```bash
-shadow-mode pentest    # firewall opens, raw sockets for nmap, no Tor
-shadow-mode privacy    # all egress via Tor, MAC randomized, browsers in firejail
-shadow-mode ghost      # Tor only, every other app blocked
+shadow-mode privacy    # everything through Tor or not at all, MAC randomized, browsers in firejail
+shadow-mode ghost      # privacy, plus a home directory and system log in memory, USB locked
 shadow-mode dev        # docker daemon up, normal firewall
+shadow-mode gaming     # performance CPU governor, GameMode
 shadow-mode normal     # daily driver (default)
 ```
 
@@ -108,7 +108,7 @@ Or open the wofi picker: **Super + M**
 
 **Hyprland is black after login:** older Intel GPUs need `WLR_RENDERER=pixman`. Add `hl.env("WLR_RENDERER", "pixman")` to `~/.config/hypr/user.lua`.
 
-**Tor doesn't start in privacy mode:** run `sudo systemctl status tor` — usually a transient bridge issue. `shadow-mode normal && shadow-mode privacy` re-applies cleanly.
+**No network in privacy mode:** nothing leaves the machine until Tor has connected, which can take a minute. `shadow-mode status` says whether the firewall holds and `journalctl -fu tor` shows Tor's progress. A network that blocks Tor, or one with a login page, will not work in this mode: `shadow-mode normal` opens the network again.
 
 ## Where to get help
 

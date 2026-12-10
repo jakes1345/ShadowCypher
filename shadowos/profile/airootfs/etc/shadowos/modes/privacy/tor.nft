@@ -1,0 +1,95 @@
+#!/usr/sbin/nft -f
+# Privacy and ghost mode: nothing leaves this machine except through Tor.
+#
+#   nft -D tor_uid=$(id -u tor) -D onion_net=127.192.0.0/10 \
+#       -f /etc/shadowos/modes/privacy/tor.nft
+#
+# onion_net is torrc's VirtualAddrNetworkIPv4 (see the to_tor chain).
+#
+# Loading it is one transaction: either all of this is in force or none of it
+# is, and loading it again replaces it. shadowos/tests/tor-firewall-test.sh
+# checks every claim below with real packets.
+#
+# It needs Tor to listen on 127.0.0.1:9040 (TransPort) and 127.0.0.1:5353
+# (DNSPort). Until Tor does, nothing gets out at all, which is the point.
+
+table inet shadow_privacy
+delete table inet shadow_privacy
+
+table inet shadow_privacy {
+    # Where new connections go. Locally made packets pass the output hook, not
+    # prerouting, so this is the hook that has to carry the redirect.
+    chain to_tor {
+        type nat hook output priority -100; policy accept;
+
+        # Tor's own connections are the only ones that leave as they are.
+        meta skuid $tor_uid return
+
+        # DNS is answered by Tor wherever the query was addressed: the router,
+        # a public resolver or a resolver on this machine. That is also what
+        # makes .onion names resolve.
+        meta nfproto ipv4 udp dport 53 redirect to :5353
+
+        # A .onion name has no address. Tor's DNS port answers with a stand-in
+        # from the range torrc names, and knows the site again when the
+        # connection arrives. Tor's default range is a corner of loopback,
+        # which no real network can be using, so this comes before the rule
+        # that keeps loopback on the machine.
+        ip daddr $onion_net meta l4proto tcp redirect to :9040
+
+        # Connections to this machine itself stay here.
+        oifname "lo" return
+
+        # Addresses that are not on the internet: the local network and its
+        # router, link-local, carrier-grade NAT, multicast. Tor cannot reach
+        # them and turns them away, so they are not handed to it at all. They
+        # fall through to the out chain, which refuses them at once. This is
+        # the list Tor itself calls internal, plus multicast and reserved.
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+                   169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
+                   224.0.0.0/3 } return
+
+        # Every other TCP connection is handed to Tor.
+        meta nfproto ipv4 meta l4proto tcp redirect to :9040
+    }
+
+    # What may leave. There is no "established" rule on purpose: a connection
+    # that was open before the mode was switched on must not carry on in the
+    # clear, and Tor's own packets are let through by who sends them.
+    chain out {
+        type filter hook output priority filter; policy drop;
+
+        oifname "lo" accept
+
+        # A packet that to_tor has just redirected still carries the interface
+        # it would have left by when it passes here; the kernel turns it round
+        # to loopback right after. So it is let through by where it is going.
+        # 127.0.0.1 cannot be routed out of the machine.
+        ip daddr 127.0.0.1 tcp dport 9040 accept
+        ip daddr 127.0.0.1 udp dport 5353 accept
+
+        meta skuid $tor_uid meta l4proto tcp accept
+
+        # DHCP renewals, or the machine drops off the network when its lease
+        # runs out.
+        meta nfproto ipv4 udp sport 68 udp dport 67 accept
+
+        # Everything else: other UDP (QUIC, NTP, WebRTC), ping, all of IPv6,
+        # and TCP to the local network. Rejected rather than dropped so that
+        # programs fail at once instead of hanging.
+        meta l4proto tcp reject with tcp reset
+        reject with icmpx admin-prohibited
+    }
+
+    # Nothing on the network may start a conversation with this machine.
+    chain in {
+        type filter hook input priority filter; policy drop;
+
+        iifname "lo" accept
+        ct state established,related accept
+    }
+
+    chain through {
+        type filter hook forward priority filter; policy drop;
+    }
+}
