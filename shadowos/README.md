@@ -144,8 +144,11 @@ The mode on record is checked against the kernel, not trusted. `shadow-mode stat
 
 `tests/tor-firewall-test.sh` measures all of the above instead of reading it off the rules: it builds a machine and a network out of two network namespaces, loads the rules, tries to get out in each of these ways, and counts what arrives on the other side. It needs root, `nft` and `socat`, and touches nothing outside its namespaces.
 
+`tests/tor-first-stream-test.sh` does the same with the real Tor in place of stand-ins: the `tor` that is installed, the ISO's `torrc` and the same rules, in a namespace with no way out. It checks that the local network never reaches Tor, that a `.onion` name gets a stand-in address and Tor knows the site again when the connection arrives, and that the connections Tor turns away do not bring it down. That last one is not a given. Tor 0.4.9 crashes if the first connection it is handed after starting is one it refuses on its transparent port, and a port scan of the machine is such a connection. `tor.service` therefore runs `shadowos-tor-first-stream` each time Tor has started, which makes one request Tor accepts and withdraws it before anything can be sent. The test starts by saying whether the installed Tor still needs that.
+
 ```bash
 sudo tests/tor-firewall-test.sh
+sudo tests/tor-first-stream-test.sh
 ```
 
 What these modes do not do: isolate applications from each other the way separate virtual machines do, or stop a program from telling a website who you are. A browser that is not Tor Browser is recognisable as itself even through Tor, so use Tor Browser for the web (below). The network you are on can see that you are using Tor unless you set up bridges (below). Signing in to a Wi-Fi network's login page has to be done in `normal` mode.

@@ -73,6 +73,9 @@ package() {
     #    rule file may flush every table.
     #  - shadow-help-me-boot ends a remote-help session a restart cut short;
     #    the timer that would have ended it does not survive one.
+    #  - The drop-in for tor.service runs shadowos-tor-first-stream each time
+    #    Tor has started. Without it the Tor of this release crashes on the
+    #    first connection it refuses, which a port scan of the machine is.
     install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
     for unit in shadowos-mode-restore shadow-help-me-boot; do
         install -Dm644 "$AIROOTFS/etc/systemd/system/$unit.service" \
@@ -82,6 +85,8 @@ package() {
     done
     install -Dm644 "$AIROOTFS/etc/systemd/system/nftables.service.d/shadowos-mode.conf" \
         "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-mode.conf"
+    install -Dm644 "$AIROOTFS/etc/systemd/system/tor.service.d/shadowos-first-stream.conf" \
+        "$pkgdir/usr/lib/systemd/system/tor.service.d/shadowos-first-stream.conf"
 
     install -Dm644 "$AIROOTFS/etc/systemd/user/shadowos-welcome.service" \
         "$pkgdir/usr/lib/systemd/user/shadowos-welcome.service"

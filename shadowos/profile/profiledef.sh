@@ -51,6 +51,7 @@ file_permissions=(
   ["/usr/local/bin/shadowos-diag"]="0:0:0755"
   ["/usr/local/bin/shadowos-update-gui"]="0:0:0755"
   ["/usr/local/bin/shadowos-vpn-killswitch"]="0:0:0755"
+  ["/usr/local/bin/shadowos-tor-first-stream"]="0:0:0755"
   ["/usr/local/bin/shadowos-mac-randomize"]="0:0:0755"
   ["/usr/local/bin/shadowos-theme-apply"]="0:0:0755"
   ["/usr/local/bin/shadowcypher-autostart"]="0:0:0755"

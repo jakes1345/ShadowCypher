@@ -64,6 +64,14 @@ while IFS= read -r -d '' f; do
         fi
     done < <(grep "^ExecStart=" "$f" 2>/dev/null || true)
 done < <(find "$PROFILE" -name "*.service" -print0)
+# Drop-ins add commands to units that belong to other packages (nftables,
+# tor). A command that is missing fails quietly there: the "-" in front of it
+# says its failure is not the unit's.
+while IFS= read -r -d '' f; do
+    while IFS= read -r bin; do
+        [[ -f "${PROFILE}${bin}" ]] || err "Drop-in ${f#"$PROFILE"}: runs $bin, which is not in the profile"
+    done < <(sed -nE 's/^Exec[A-Za-z]+=[-+!@:]*(\/usr\/local\/[^ ]+).*/\1/p' "$f")
+done < <(find "$PROFILE" -path "*.service.d/*.conf" -print0)
 ok "Systemd units checked"
 
 # ── 4b. pacman hooks ─────────────────────────────────────────────────────────
