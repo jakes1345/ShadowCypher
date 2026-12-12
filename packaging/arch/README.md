@@ -38,15 +38,16 @@ sudo pacman -Sy
 | `shadowos-keyring` | The repo signing key |
 | `shadowos-mirrorlist` | Server list for the repo |
 | `shadowos-meta` | Depends on all of the below plus upstream defaults |
-| `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, os-release |
+| `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`) and `shadowos-harden` |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
-| `shadowos-tools` | The ISO's `/usr/local/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag` and the rest, with their systemd units and polkit actions |
+| `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges` and the rest, with their systemd units and polkit actions |
+| `shadowos-tor-transports` | lyrebird, the program Tor needs for obfs4 bridges, and the Tor Project's list of built-in bridges, both from their signed Tor Expert Bundle. Used by `shadow-bridges`. |
 | `shadowos-hyprland-config` | The desktop: the "Hyprland (ShadowOS)" login session and the Hyprland, Waybar, Mako, Wofi, terminal and Zsh configuration, with everything they start as dependencies |
 | `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
 
-The packages take their files from `shadowos/profile/airootfs` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change.
+The packages take their files from `shadowos/profile/airootfs` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`).
 
 No package enables a service. The units are there to turn on:
 
@@ -55,39 +56,59 @@ No package enables a service. The units are there to turn on:
 - `shadowos-firstboot`: adds the Chaotic-AUR repository, installs LibreWolf and Ghostty from it, refreshes the mirror list and downloads about 14 GB of AI models.
 - `shadowcypher-daemon` (a user unit): run the app's daemon from login. The app starts it by itself otherwise.
 
+## What installing changes
+
+Almost nothing takes effect by being installed: the configuration is for accounts created afterwards, the desktop is a session you pick, and the units are off, with the exceptions listed here.
+
+- **The system calls itself ShadowOS.** `shadowos-base` points `/etc/os-release` at `/usr/share/shadowos/os-release`. It only does that when the link is still the one Arch made; a file or link of your own stays. To go back, run `sudo ln -sfn ../usr/lib/os-release /etc/os-release`. Later upgrades leave your choice alone, and removing the package restores Arch's link. The hostname is never touched.
+- **The sysctl settings** in `/etc/sysctl.d/99-shadowos.conf` apply from the next boot. The file is yours to edit; pacman keeps your version on upgrades.
+- **Two units run at every boot, one runs after `nftables.service` and one after `tor.service`.** They do nothing until you use the feature they belong to.
+  - `shadowos-mode-restore.service` loads the Tor-only firewall again before the network comes up, if the machine was switched off in `privacy` or `ghost` mode. Without it a reboot would leave the machine saying "privacy" with nothing behind it.
+  - A drop-in for `nftables.service` loads that firewall again whenever the service has run, because a rule file that starts with `flush ruleset` removes it. In any other mode it does nothing, and your rule file is not touched.
+  - `shadow-help-me-boot.service` ends a `shadow-help-me` session that a restart interrupted.
+  - A drop-in for `tor.service` runs `shadowos-tor-first-stream` each time Tor has started, if you run Tor. Tor 0.4.9 crashes when the first connection it is handed is one it refuses on its transparent port (anything that connects to the port directly, such as a port scan of the machine). The script makes one SOCKS request that Tor accepts and closes it at once; nothing is sent anywhere. To switch it off, mask the drop-in: `sudo ln -s /dev/null /etc/systemd/system/tor.service.d/shadowos-first-stream.conf`.
+
+  To switch one off: `sudo systemctl mask <unit>`.
+- **Tor Browser and bridges change something only when you ask.** `shadow-torbrowser` installs the Tor Project's browser into `/opt/shadowos/tor-browser` and keeps its downloads and a refreshed copy of their signing key in `/var/lib/shadowos/torbrowser`; `shadow-torbrowser remove` deletes both. `shadow-bridges` writes a marked block into `/etc/tor/torrc`, and `shadow-bridges off` takes it out again. `shadow-mode privacy` adds a SOCKS port for the browser to `torrc` (`127.0.0.1:9152`) next to the settings it already added. The packages themselves put nothing there.
+
 ## The desktop on an existing system
 
 Pick **Hyprland (ShadowOS)** on the login screen. The stock Hyprland session stays as it was.
 
-- At every login the session puts ShadowOS's `hyprland.lua` and Waybar files in `~/.config`, and writes `hardware-adjustments.lua` and `mode.lua` next to `hyprland.lua`. Personal changes go in `~/.config/hypr/user.lua`, which it never touches.
-- The first time, any of those files that already exists with other contents is kept next to it as `<file>.pre-shadowos`.
-- Config files the account does not have yet (wallpaper, lock screen, notifications, terminal, launcher) are copied from `/etc/skel`. Files that exist are left alone.
+The session never replaces a config you wrote.
+
+- **An account with no Hyprland config** gets the ShadowOS one from `/etc/skel`, and with it the lock screen, wallpaper, bar, notifications, terminals and launcher, each only where the account has no config for that program. An untouched `hyprland.lua` that Hyprland generated by itself counts as no config.
+- **An account with its own `~/.config/hypr/hyprland.lua`** keeps all of it, and the session starts Hyprland with that. To switch to the ShadowOS desktop, move yours aside and log in again, or copy the files yourself: `cp -r /etc/skel/.config/hypr ~/.config/`.
+- With the ShadowOS config, the session writes `hardware-adjustments.lua` and `mode.lua` next to `hyprland.lua` at every login. Personal changes go in `~/.config/hypr/user.lua`, which is loaded last.
+- A package update changes `/etc/skel`, not the copy in a home directory. Compare the two when you want the newer defaults.
 - The shell setup is not applied to an existing account. To use it: `cp /etc/skel/.zshrc ~/` and `chsh -s /usr/bin/zsh`.
 
 Accounts created after the packages are installed get all of it from `/etc/skel`.
+
+On a system installed from the ISO the same session script deploys the config from `/etc/shadowos/desktop` at every login. The packages do not ship those copies, which is what keeps it from doing that here.
+
+## Hardening logins
+
+The ISO's SSH and lockout settings are not active on an installed system until you ask:
+
+```bash
+shadowos-harden                  # what is applied, and what would change
+sudo shadowos-harden apply       # both, or name one: ssh, faillock
+sudo shadowos-harden undo
+```
+
+- **ssh** writes `/etc/ssh/sshd_config.d/50-shadowos.conf` from `/usr/share/shadowos/hardening/sshd.conf`: keys only, no root login, fewer and shorter attempts, no forwarding of X11. It leaves password logins on unless the admin running it has an SSH key installed, leaves root logins alone unless you came in through `sudo`, and writes nothing if `sshd` does not accept the result. sshd uses the first value it reads, so a file of yours that sorts before `50-` still wins; the status output says where that happens. Keep the session you are in open until a second login has worked.
+- **faillock** sets the ISO's values in `/etc/security/faillock.conf`: lock an account for 10 minutes after 5 failures in 15 minutes. root is never locked. Arch's own default is stricter in one respect, 3 failures. `undo` puts the file back as it was before the first `apply`.
 
 ## What is left out
 
 Some of what the ISO does would break a system that was not installed from it:
 
-- **The installer.** Calamares, its configuration and the "Install ShadowOS" menu entry belong to the live medium.
-- **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns.
-- **The SSH settings.** The ISO's `sshd_config.d` files are written for the live session: one allows password logins, the other lets only a user called `shadow` in. As drop-ins they would override the admin's own `sshd_config`.
+- **The installer.** Calamares, its configuration, its polkit action and the "Install ShadowOS" menu entry belong to the live medium.
+- **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-ins** are written for the live session: one allows password logins, the other lets only a user called `shadow` in. `shadowos-harden` is how an installed system gets both.
 - **The process limit.** The ISO caps every user at 1024 processes, which a browser and an IDE together can exceed.
-- **`/etc/os-release` and `/etc/hostname`** are installed as `.pacnew` files when the system already has its own.
-
-To harden SSH by hand, first make sure key login works for your account. Then put these lines in `/etc/ssh/sshd_config.d/10-hardening.conf`:
-
-```
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PermitRootLogin no
-MaxAuthTries 3
-LoginGraceTime 30
-X11Forwarding no
-```
-
-Check the result with `sudo sshd -t`, reload with `sudo systemctl reload sshd`, and keep the session you are in open until a second login has worked.
+- **`/etc/hostname`.** The ISO's names the live system.
+- **`/usr/local/bin`.** It belongs to the admin of an installed system, so the scripts the ISO keeps there are installed in `/usr/bin`.
 
 ## Building
 
@@ -97,13 +118,16 @@ On Arch, as a normal user who can `sudo pacman`:
 packaging/arch/build-repo.sh /tmp/shadowos-repo
 ```
 
-That builds all ten packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
+That builds all eleven packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
 
 - has pacman resolve every package against `[shadowos]` plus the official repositories;
 - checks that no package ships a file another package owns;
+- checks that every ShadowOS script the packaged configuration, units and scripts name by path is a file one of the packages installs;
 - has Hyprland check the packaged `hyprland.lua` (`Hyprland --verify-config`) with each hardware profile and each mode colour. It installs `hyprland` for this if it is missing.
 
 `SIGN_KEY=<fingerprint>` signs the result and has pacman verify it against the key in `shadowos-keyring/`.
+
+One package downloads what it ships: `shadowos-tor-transports` takes the Tor Project's Tor Expert Bundle from `archive.torproject.org`. Its PKGBUILD pins the file's checksum and names the key that must have signed it; that key is in the package's `keys/pgp/`, and the build gives makepkg a keyring holding it and nothing else. To move to a newer bundle, raise `pkgver` and replace the checksum with the one in the Tor Project's signed `sha256sums-signed-build.txt` for that release.
 
 Run like that, every package comes out at release 1. To build what the workflow would publish, with the versions users would see, point the script at the published repository:
 

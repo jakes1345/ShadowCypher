@@ -1,0 +1,571 @@
+#!/usr/bin/env bash
+# shadow-torbrowser — Tor Browser from the Tor Project, checked against their
+# signing key, and started so that it fits the mode the machine is in.
+#
+#   shadow-torbrowser [URL...]    start it (offers to install it first)
+#   shadow-torbrowser status      what is installed, what is current, how it will connect
+#   shadow-torbrowser install     download, verify and install the current release
+#   shadow-torbrowser install --from <tor-browser-….tar.xz> [<….tar.xz.asc>]
+#                                 the same from files you already have
+#   shadow-torbrowser update      install the current release if it is newer
+#   shadow-torbrowser remove      delete the installed browser
+#
+# The browser is the Tor Project's own build, unchanged. It is installed in
+# /opt/shadowos/tor-browser, which only root can write to, and marked as a
+# packaged application: it then keeps each user's profile in ~/.tor-browser and
+# leaves updating to this command. In ghost mode the home directory is in
+# memory, so the profile is gone at logout while the browser itself stays.
+#
+# In privacy and ghost mode the firewall hands every connection to the
+# system's Tor. A Tor of the browser's own would then run inside that one,
+# which is slower and no safer. So there the browser is told to use the
+# system's Tor (TOR_PROVIDER=none: it only sets its proxy) on a SOCKS port kept
+# for it. In every other mode it starts its own Tor, as it does anywhere else.
+#
+# Nothing is installed unless its signature is by the Tor Browser Developers'
+# key, whose fingerprint is fixed below. The key ships with ShadowOS. The Tor
+# Project signs with a subkey it replaces every year or two; when a release is
+# signed with one this file does not know yet, the key is fetched again and
+# counts only if it is still that same key.
+
+set -uo pipefail
+
+INSTALL=/opt/shadowos/tor-browser
+STATE=/var/lib/shadowos/torbrowser
+SIGNING_KEY=/usr/share/shadowos/tor/torbrowser-signing-key.asc
+SIGNING_FPR=EF6E286DDA85EA2A4BA7DE684E2C6E8793298290
+RELEASES=https://aus1.torproject.org/torbrowser/update_3/release
+KEY_SERVER=https://keys.openpgp.org/vks/v1/by-fingerprint
+# Where a Tor listens for the browser. Its own Tor takes 9150, as it does
+# everywhere. The system's Tor has a port for it beside that one, so the two
+# never want the same port on a machine that runs both; streams that arrive on
+# it share no circuits with the rest of the system's traffic.
+OWN_SOCKS_PORT=9150
+SYSTEM_SOCKS_PORT=9152
+
+GREEN='\033[38;2;0;224;164m'
+RED='\033[38;2;230;57;70m'
+RESET='\033[0m'
+BOLD='\033[1m'
+
+say()  { printf '%b\n' "$*"; }
+fail() { printf '%b\n' "${RED}✗${RESET} $*" >&2; exit 1; }
+note() { command -v notify-send > /dev/null 2>&1 && notify-send -i security-high "Tor Browser" "$*" 2> /dev/null || true; }
+
+usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
+
+case $(uname -m) in
+    x86_64)  PLATFORM=linux-x86_64 ;;
+    aarch64) PLATFORM=linux-aarch64 ;;
+    *)       PLATFORM="" ;;
+esac
+
+# ── What is installed ────────────────────────────────────────────────────────
+# Each release is a directory of its own; "current" points at the one in use.
+start_script() { echo "$INSTALL/current/tor-browser/Browser/start-tor-browser"; }
+is_installed() { [[ -x $(start_script) ]]; }
+
+# version_in <tor-browser directory>: the version the browser itself reports.
+version_in() {
+    jq -er '.version | select(test("^[0-9]+(\\.[0-9a-z]+)+$"))' "$1/Browser/tbb_version.json" 2> /dev/null
+}
+installed_version() { version_in "$INSTALL/current/tor-browser"; }
+
+# missing_libraries: the shared libraries the browser needs and this system
+# does not have. It brings most of its own; the rest are the ones every
+# Firefox-family browser draws its windows with.
+missing_libraries() {
+    local dir=$INSTALL/current/tor-browser/Browser
+    LD_LIBRARY_PATH=$dir ldd "$dir/libxul.so" 2> /dev/null | awk '/not found/ { print $1 }' | sort -u | paste -sd' '
+}
+
+# newer <a> <b>: is version a newer than version b?
+newer() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]; }
+
+# ── The network ──────────────────────────────────────────────────────────────
+listening() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
+
+# through_system_tor: is this a machine whose firewall sends everything to the
+# system's Tor? The record of the mode says so. Asking the firewall instead
+# ("shadow-mode check") would also say yes on a machine that is simply offline.
+through_system_tor() {
+    local mode=""
+    [[ -r /var/lib/shadowos/current-mode ]] && mode=$(tr -d '[:space:]' < /var/lib/shadowos/current-mode)
+    [[ $mode == privacy || $mode == ghost ]]
+}
+
+# socks_port: where the Tor this browser uses listens, in the mode the machine
+# is in.
+socks_port() {
+    if through_system_tor; then echo "$SYSTEM_SOCKS_PORT"; else echo "$OWN_SOCKS_PORT"; fi
+}
+
+# fetch <url> <file> [quiet|brief]: over Tor where a Tor is listening for the
+# browser, so that looking for an update does not tell the network more than
+# the browser itself does. Only https, only the Tor Project's and the key
+# server's hosts. "quiet" shows no progress. "brief" is for a question nobody
+# asked just now (is there a newer release?): one short try, nothing said if it
+# fails, and through Tor or not at all, because a plain connection to the Tor
+# Project shows the network that this machine has to do with Tor.
+fetch() {
+    local url=$1 file=$2 how=${3:-} args=() port
+    port=$(socks_port)
+    case $url in
+        https://*.torproject.org/* | https://keys.openpgp.org/*) ;;
+        *) echo "not fetching from $url" >&2; return 1 ;;
+    esac
+    args=(--fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --continue-at - -o "$file")
+    if [[ $how == brief ]]; then
+        args+=(--silent --connect-timeout 30 --max-time 60)
+    else
+        args+=(--retry 3 --retry-delay 5 --connect-timeout 60 --speed-limit 1 --speed-time 180)
+        if [[ -n $how || ! -t 2 ]]; then args+=(--silent --show-error); else args+=(--progress-bar); fi
+    fi
+    if listening "$port"; then
+        # Through that Tor or not at all. Trying again without it would show
+        # the network what was hidden a moment ago.
+        curl "${args[@]}" --socks5-hostname "127.0.0.1:$port" "$url"
+        return
+    fi
+    # Under the Tor firewall a plain connection goes through Tor as well.
+    [[ $how == brief ]] && ! through_system_tor && return 1
+    curl "${args[@]}" "$url"
+}
+
+# latest_release [brief]: prints "<version> <tarball url> <signature url>".
+latest_release() {
+    local json
+    json=$(mktemp) || return 1
+    if ! fetch "$RELEASES/download-$PLATFORM.json" "$json" "${1:-quiet}"; then
+        rm -f "$json"
+        return 1
+    fi
+    jq -er '
+        select((.version | test("^[0-9]+(\\.[0-9a-z]+)+$"))
+           and (.binary  | test("^https://[a-z0-9.-]+\\.torproject\\.org/[A-Za-z0-9._/-]+\\.tar\\.xz$"))
+           and (.sig     | test("^https://[a-z0-9.-]+\\.torproject\\.org/[A-Za-z0-9._/-]+\\.tar\\.xz\\.asc$")))
+        | "\(.version) \(.binary) \(.sig)"' "$json"
+    local status=$?
+    rm -f "$json"
+    return $status
+}
+
+# ── The signature ────────────────────────────────────────────────────────────
+# signed_by_tor <file> <signature>:
+#   0  the signature is good and was made by a subkey of the Tor Browser
+#      Developers' key
+#   2  made by a key this machine does not have: possibly a signing subkey
+#      added since this file was written
+#   3  made by a subkey of that key whose time has run out, at least in the
+#      copy of the key this machine has
+#   1  anything else
+#
+# The keyring is made for the one check and thrown away, so nothing a user or
+# an earlier run left behind can vouch for anything. It holds that one key and
+# no other, and the signature file must hold one signature and no other:
+# otherwise "good" could be said of one signature and "by the Tor Project" of
+# another.
+signed_by_tor() {
+    local file=$1 sig=$2 home status key by_tor=0
+    home=$(mktemp -d) || return 1
+    chmod 700 "$home"
+    for key in "$SIGNING_KEY" "$STATE/signing-key.asc"; do
+        [[ -s $key ]] && is_the_tor_key "$key" \
+            && gpg --homedir "$home" --batch --quiet --no-autostart --import "$key" > /dev/null 2>&1
+    done
+    status=$(gpg --homedir "$home" --batch --no-autostart --no-auto-key-retrieve --status-fd 1 \
+        --verify "$sig" "$file" 2> /dev/null)
+    gpgconf --homedir "$home" --kill all > /dev/null 2>&1
+    rm -rf "$home"
+    (( $(grep -cE '^\[GNUPG:\] (GOODSIG|BADSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|ERRSIG) ' <<< "$status") == 1 )) || return 1
+    # VALIDSIG ends in the fingerprint of the primary key the subkey hangs on.
+    awk -v want="$SIGNING_FPR" '$2 == "VALIDSIG" && $NF == want { ok = 1 } END { exit !ok }' <<< "$status" && by_tor=1
+    # GOODSIG: the signature fits and the key is neither expired nor revoked.
+    if (( by_tor )) && grep -q '^\[GNUPG:\] GOODSIG ' <<< "$status"; then
+        return 0
+    fi
+    if (( by_tor )) && grep -q '^\[GNUPG:\] EXPKEYSIG ' <<< "$status"; then
+        return 3
+    fi
+    grep -q '^\[GNUPG:\] NO_PUBKEY ' <<< "$status" && return 2
+    return 1
+}
+
+# is_the_tor_key <key file>: does the file hold the Tor Browser Developers'
+# key and no other key beside it? What a key server sends is whatever the
+# server, or someone in between, chose to send.
+is_the_tor_key() {
+    local home keys
+    home=$(mktemp -d) || return 1
+    chmod 700 "$home"
+    gpg --homedir "$home" --batch --quiet --no-autostart --import "$1" > /dev/null 2>&1
+    keys=$(gpg --homedir "$home" --batch --no-autostart --with-colons --list-keys 2> /dev/null \
+        | awk -F: '$1 == "pub" { primary = 1; next } primary && $1 == "fpr" { print $10; primary = 0 }')
+    gpgconf --homedir "$home" --kill all > /dev/null 2>&1
+    rm -rf "$home"
+    [[ $keys == "$SIGNING_FPR" ]]
+}
+
+# refresh_signing_key: fetch the key again, for the subkeys added since this
+# file was written. It is kept only if it is that key and nothing else, and
+# even then it is only ever used through signed_by_tor.
+refresh_signing_key() {
+    local new
+    mkdir -p "$STATE" && new=$(mktemp "$STATE/signing-key.XXXXXX") || return 1
+    if fetch "$KEY_SERVER/$SIGNING_FPR" "$new" quiet && is_the_tor_key "$new"; then
+        chmod 644 "$new"
+        mv "$new" "$STATE/signing-key.asc"
+        return 0
+    fi
+    rm -f "$new"
+    return 1
+}
+
+# verify <file> <signature>: signed_by_tor, with one more try after fetching
+# the key again when the copy here may be what is out of date. The Tor Project
+# both adds signing subkeys and extends the ones it has.
+verify() {
+    local file=$1 sig=$2 result=0
+    signed_by_tor "$file" "$sig" || result=$?
+    if (( result == 2 || result == 3 )); then
+        say "  … the copy of the Tor Project's key on this machine may be out of date; fetching it again"
+        if refresh_signing_key; then
+            result=0
+            signed_by_tor "$file" "$sig" || result=$?
+        else
+            say "  ! could not fetch it"
+        fi
+    fi
+    return "$result"
+}
+
+# ── Installing ───────────────────────────────────────────────────────────────
+need_root() { [[ $EUID -eq 0 ]] || exec sudo -- "$0" "$@"; }
+
+# in_use <release directory>: is a browser running from it?
+in_use() {
+    local exe
+    for exe in /proc/[0-9]*/exe; do
+        [[ $(readlink "$exe" 2> /dev/null) == "$1"/* ]] && return 0
+    done
+    return 1
+}
+
+# install_release [<tarball> [<signature>]]: with no files, the current
+# release is downloaded. "only_newer" (set by update) makes it a no-op when
+# that release is what is installed.
+install_release() {
+    local tarball=${1:-} sig=${2:-} only_newer=${ONLY_NEWER:-} work version url sigurl have claimed="" new downloaded="" route
+    [[ -n $PLATFORM ]] || fail "Tor Browser is not built for $(uname -m)."
+    for tool in curl gpg jq tar xz; do
+        command -v "$tool" > /dev/null 2>&1 || fail "$tool is needed and not installed."
+    done
+    [[ -s $SIGNING_KEY ]] || fail "The Tor Project's signing key is missing: $SIGNING_KEY"
+
+    have=$(installed_version || true)
+    mkdir -p "$INSTALL" "$STATE" || fail "Cannot write to $INSTALL."
+    work=$(mktemp -d "$INSTALL/.incoming.XXXXXX") || fail "Cannot write to $INSTALL."
+    # shellcheck disable=SC2064
+    trap "rm -rf '$work'" EXIT
+
+    if [[ -n $tarball ]]; then
+        [[ -r $tarball ]] || fail "Cannot read $tarball"
+        sig=${sig:-$tarball.asc}
+        [[ -r $sig ]] || fail "The signature is needed too: $sig\n  It is the .asc file next to the download on torproject.org."
+    else
+        if through_system_tor; then
+            route="through Tor"
+        elif listening "$OWN_SOCKS_PORT"; then
+            route="through the running browser's Tor"
+        else
+            route="straight from torproject.org, which this network can see"
+        fi
+        say "${GREEN}▸${RESET} looking up the current Tor Browser release ($route)"
+        read -r claimed url sigurl < <(latest_release) || true
+        if [[ -z $claimed ]]; then
+            if through_system_tor; then
+                fail "Could not reach the Tor Project through Tor. Is Tor connected?  shadow-mode status"
+            fi
+            if listening "$OWN_SOCKS_PORT"; then
+                fail "Could not reach the Tor Project through the running browser's Tor. Is the browser connected?"
+            fi
+            fail "Could not reach the Tor Project. If this network blocks it, see: shadow-bridges"
+        fi
+        if [[ -n $only_newer && -n $have ]] && ! newer "$claimed" "$have"; then
+            say "${GREEN}✓${RESET} Tor Browser $have is the current release"
+            return 0
+        fi
+        say "${GREEN}▸${RESET} downloading Tor Browser $claimed"
+        # Kept between runs, so that a second run carries on where the first
+        # stopped. Over Tor this is a long download.
+        mkdir -p "$STATE/download"
+        tarball=$STATE/download/tor-browser-$PLATFORM-$claimed.tar.xz
+        sig=$work/tor-browser.tar.xz.asc
+        find "$STATE/download" -type f ! -name "${tarball##*/}" -delete
+        downloaded=1
+        fetch "$sigurl" "$sig" quiet || fail "The download of the signature failed."
+        fetch "$url" "$tarball" || fail "The download stopped. Run the command again to carry on where it did."
+    fi
+
+    say "${GREEN}▸${RESET} checking the signature"
+    local checked=0
+    verify "$tarball" "$sig" || checked=$?
+    if (( checked )); then
+        # A download that does not check out must not be carried on from.
+        [[ -z $downloaded ]] || rm -f "$tarball"
+        if (( checked == 3 )); then
+            fail "This was signed with a key of the Tor Project's that has run out since: it is an old release,\n  with security holes that later ones fixed. Nothing was installed."
+        fi
+        fail "This is not a Tor Browser signed by the Tor Project. Nothing was installed.\n  Expected a signature by key $SIGNING_FPR."
+    fi
+    say "  ✓ signed by the Tor Browser Developers ($SIGNING_FPR)"
+
+    say "${GREEN}▸${RESET} unpacking"
+    mkdir "$work/tree"
+    tar -xJf "$tarball" -C "$work/tree" --no-same-owner --no-same-permissions \
+        || fail "The archive could not be unpacked."
+    version=$(version_in "$work/tree/tor-browser") \
+        || fail "The archive does not look like Tor Browser for Linux."
+    [[ -x $work/tree/tor-browser/Browser/start-tor-browser ]] \
+        || fail "The archive does not look like Tor Browser for Linux."
+    # A signature says who made the file, not that it is the newest one. An
+    # old release, served in place of the current one, would pass it.
+    if [[ -n $claimed && $version != "$claimed" ]]; then
+        fail "The download is Tor Browser $version, not $claimed as announced. Nothing was installed."
+    fi
+    if [[ -n $have ]] && newer "$have" "$version"; then
+        fail "Tor Browser $have is installed and this is the older $version. Nothing was installed.\n  To go back on purpose: shadow-torbrowser remove, then install again."
+    fi
+
+    # Read-only for everyone but root, and marked as packaged: the browser
+    # then writes to ~/.tor-browser only and does not try to update itself.
+    : > "$work/tree/tor-browser/Browser/is-packaged-app"
+    chown -R root:root "$work/tree"
+    chmod -R u+rwX,go+rX,go-w "$work/tree"
+
+    new=$INSTALL/$version
+    if [[ -e $new ]]; then
+        if in_use "$new"; then
+            fail "Tor Browser $version is installed and running. Close it to install it again."
+        fi
+        rm -rf "$new"
+    fi
+    mv "$work/tree" "$new" || fail "Could not move the browser into place."
+    ln -sfn "$version" "$INSTALL/current.new" && mv -T "$INSTALL/current.new" "$INSTALL/current" \
+        || fail "Could not switch to the new release."
+    chmod 755 "$INSTALL" "$new"
+
+    # Older releases go, except one a browser is still running from. That one
+    # goes the next time.
+    local old
+    for old in "$INSTALL"/*/; do
+        old=${old%/}
+        # "current" is a link to the new one and matches the pattern too.
+        [[ -L $old || $old == "$new" || ! -d $old/tor-browser ]] && continue
+        in_use "$old" || rm -rf "$old"
+    done
+    rm -rf "$STATE/download"
+    say "${GREEN}✓${RESET} Tor Browser ${BOLD}$version${RESET} is installed${have:+ (was $have)}"
+    if [[ -n $have && $have != "$version" ]] && in_use "$INSTALL/$have"; then
+        say "  A browser is still running as $have. Close and start it again for $version."
+    fi
+}
+
+remove_browser() {
+    local dir
+    is_installed || [[ -d $INSTALL ]] || { say "Tor Browser is not installed."; return 0; }
+    for dir in "$INSTALL"/*/; do
+        in_use "${dir%/}" && fail "Tor Browser is running. Close it first."
+    done
+    rm -rf "$INSTALL" "$STATE"
+    say "${GREEN}✓${RESET} Tor Browser removed. Profiles in each user's ~/.tor-browser were left alone."
+}
+
+# ── Starting ─────────────────────────────────────────────────────────────────
+# What the last look found, for the next start. Per user and not secret.
+latest_known() { echo "${XDG_CACHE_HOME:-$HOME/.cache}/shadowos/torbrowser-latest"; }
+
+# look_for_update: once the browser's Tor answers, ask what the current
+# release is, through that Tor. Runs beside the browser.
+look_for_update() {
+    local have=$1 version _rest
+    for _ in $(seq 1 40); do
+        if listening "$(socks_port)" && read -r version _rest < <(latest_release brief) && [[ -n $version ]]; then
+            mkdir -p "$(dirname "$(latest_known)")"
+            echo "$version" > "$(latest_known)"
+            if newer "$version" "$have"; then
+                note "Tor Browser $version is out; this is $have. It will offer to update the next time it starts. Now: shadow-torbrowser update"
+            fi
+            return 0
+        fi
+        sleep 30
+    done
+}
+
+# in_terminal <arguments>: run this command again in a terminal window, for
+# the steps that ask a question or a password.
+in_terminal() {
+    if [[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} && -z ${SHADOW_TORBROWSER_TTY:-} ]] \
+        && command -v shadow-term > /dev/null 2>&1; then
+        SHADOW_TORBROWSER_TTY=1 exec shadow-term --title "Tor Browser" -e "$0" "$@"
+    fi
+    return 1
+}
+
+ask() {  # ask <question>: yes unless the answer starts with n
+    local answer
+    printf '%b [Y/n] ' "$1"
+    read -r answer || return 1
+    [[ ! $answer =~ ^[Nn] ]]
+}
+
+start_browser() {
+    local have known="" missing
+    [[ $EUID -ne 0 ]] || fail "Start the browser as yourself, not as root."
+
+    if ! is_installed; then
+        if [[ ! ( -t 0 && -t 1 ) ]]; then
+            in_terminal "$@"
+            note "Not installed yet. In a terminal: shadow-torbrowser install"
+            fail "Tor Browser is not installed. Run: shadow-torbrowser install"
+        fi
+        say "${BOLD}Tor Browser is not installed yet.${RESET}"
+        say "It is downloaded from the Tor Project (about 150 MB) and checked against their signing key."
+        if through_system_tor; then
+            say "The download goes through Tor, like everything in this mode, so it takes a while."
+        else
+            say "The download goes straight to torproject.org, which the network you are on can see."
+            say "In privacy mode it goes through Tor instead: shadow-mode privacy"
+        fi
+        ask "Install it now?" || exit 0
+        sudo -- "$0" install || exit 1
+        is_installed || exit 1
+    fi
+
+    have=$(installed_version) || fail "The installed browser is damaged. Run: shadow-torbrowser install"
+    missing=$(missing_libraries)
+    if [[ -n $missing ]]; then
+        note "It needs libraries that are not installed. In a terminal: shadow-torbrowser status"
+        fail "Tor Browser needs libraries this system does not have: $missing\n  They come with Firefox or LibreWolf, for one: sudo pacman -S firefox"
+    fi
+    [[ -r $(latest_known) ]] && known=$(tr -d '[:space:]' < "$(latest_known)")
+    if [[ $known =~ ^[0-9]+(\.[0-9a-z]+)+$ ]] && newer "$known" "$have"; then
+        if [[ -t 0 && -t 1 ]]; then
+            say "Tor Browser ${BOLD}$known${RESET} is out; this is $have. Browser updates fix security holes."
+            if ! through_system_tor; then
+                say "Now, the download goes straight to torproject.org, which the network you are on can see."
+                say "Through Tor instead: answer n, and once the browser is connected run  shadow-torbrowser update"
+            fi
+            if ask "Update before starting?"; then
+                sudo -- "$0" update || say "  ! The update did not go through; starting $have."
+                have=$(installed_version)
+            fi
+        else
+            # Asked in a terminal window; that run carries on to the start.
+            in_terminal "$@"
+        fi
+    fi
+
+    # Downloads where the user looks for them. The browser's home is
+    # ~/.tor-browser, so its "Downloads" would otherwise be hidden in there.
+    mkdir -p "$HOME/.tor-browser"
+    if [[ ! -e $HOME/.tor-browser/Downloads && ! -L $HOME/.tor-browser/Downloads ]]; then
+        mkdir -p "$HOME/Downloads" && ln -s "$HOME/Downloads" "$HOME/.tor-browser/Downloads"
+    fi
+
+    # Both in sessions of their own: started from a terminal window, they
+    # would otherwise end with it.
+    setsid -f "$0" --look-for-update "$have" > /dev/null 2>&1 < /dev/null
+
+    # How the browser reaches Tor is decided here and nowhere else: whatever
+    # the environment this was started from says about it is dropped.
+    local plain=(-u TOR_PROVIDER -u TOR_SKIP_LAUNCH -u TOR_TRANSPROXY -u TOR_SOCKS_IPC_PATH)
+    if through_system_tor; then
+        if ! listening "$SYSTEM_SOCKS_PORT"; then
+            note "The system's Tor is not listening for the browser. Switch the mode on again: shadow-mode privacy"
+            fail "The system's Tor is not listening on 127.0.0.1:$SYSTEM_SOCKS_PORT, and in this mode nothing else\n  gets out. Switch the mode on again (shadow-mode privacy) and look at: shadow-mode status"
+        fi
+        exec env "${plain[@]}" TOR_PROVIDER=none TOR_SOCKS_HOST=127.0.0.1 TOR_SOCKS_PORT="$SYSTEM_SOCKS_PORT" \
+            setsid -f "$(start_script)" --detach "$@"
+    fi
+    # Its own Tor, and its port named: the browser remembers the port it was
+    # given last. After a start in privacy mode that is the system's, and its
+    # own Tor would try to take that one.
+    exec env "${plain[@]}" TOR_SOCKS_HOST=127.0.0.1 TOR_SOCKS_PORT="$OWN_SOCKS_PORT" \
+        setsid -f "$(start_script)" --detach "$@"
+}
+
+show_status() {
+    local have latest="" _rest missing
+    if is_installed && have=$(installed_version); then
+        say "installed:  ${BOLD}$have${RESET}  ($INSTALL)"
+        missing=$(missing_libraries)
+        [[ -z $missing ]] || say "            ${RED}cannot start:${RESET} these libraries are not installed: $missing"
+    else
+        say "installed:  no   (shadow-torbrowser install)"
+    fi
+    if [[ -n $PLATFORM ]] && read -r latest _rest < <(latest_release brief) && [[ -n $latest ]]; then
+        if [[ -n ${have:-} ]] && newer "$latest" "$have"; then
+            say "current:    ${BOLD}$latest${RESET}  ${RED}update: shadow-torbrowser update${RESET}"
+        else
+            say "current:    $latest"
+        fi
+    elif ! through_system_tor && ! listening "$OWN_SOCKS_PORT"; then
+        # Only through Tor, and in this mode that is the browser's own.
+        [[ -r $(latest_known) ]] && latest=$(tr -d '[:space:]' < "$(latest_known)")
+        [[ $latest =~ ^[0-9]+(\.[0-9a-z]+)+$ ]] || latest=""
+        say "current:    not asked: that goes through Tor, and Tor Browser is not running or not connected yet${latest:+ (last seen: $latest)}"
+    else
+        say "current:    could not ask the Tor Project just now"
+    fi
+    if through_system_tor; then
+        if listening "$SYSTEM_SOCKS_PORT"; then
+            say "connects:   through the system's Tor (127.0.0.1:$SYSTEM_SOCKS_PORT), which this mode routes everything to"
+        else
+            say "connects:   ${RED}the system's Tor is not listening on 127.0.0.1:$SYSTEM_SOCKS_PORT${RESET}; see shadow-mode status"
+        fi
+    else
+        say "connects:   through a Tor of its own, with its own bridge settings (Settings → Connection)"
+    fi
+    say "profile:    ~/.tor-browser"
+}
+
+case "${1:-}" in
+    install)
+        need_root "$@"
+        shift
+        if [[ ${1:-} == --from ]]; then
+            [[ -n ${2:-} ]] || fail "Which file?  shadow-torbrowser install --from <tor-browser-….tar.xz>"
+            install_release "$2" "${3:-}"
+        elif [[ $# -eq 0 ]]; then
+            install_release
+        else
+            usage; exit 1
+        fi
+        ;;
+    update)
+        need_root "$@"
+        ONLY_NEWER=1 install_release
+        ;;
+    remove)
+        need_root "$@"
+        remove_browser
+        ;;
+    status)
+        show_status
+        ;;
+    --look-for-update)
+        # Started by start_browser, beside the browser.
+        [[ ${2:-} =~ ^[0-9]+(\.[0-9a-z]+)+$ ]] && look_for_update "$2"
+        ;;
+    -h | --help | help)
+        usage
+        ;;
+    -*)
+        usage
+        exit 1
+        ;;
+    *)
+        start_browser "$@"
+        ;;
+esac
