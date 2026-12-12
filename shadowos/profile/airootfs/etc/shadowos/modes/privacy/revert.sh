@@ -1,35 +1,39 @@
 #!/usr/bin/env bash
-# privacy revert — restore normal networking, stop Tor proxy, restore browsers
+# privacy revert — take the Tor firewall away and put back what the mode changed.
 set -e
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_torwall.sh
 
-# Remove privacy overlay tables and restore the base firewall.
-# Do NOT flush the entire ruleset — that leaves the machine with zero protection.
-nft delete table inet shadow_privacy 2>/dev/null || true
-nft delete table ip6 shadow_ipv6_block 2>/dev/null || true
-nft delete table inet anonsurf 2>/dev/null || true
-nft delete table ip6 anonsurf_v6 2>/dev/null || true
-nft -f /etc/nftables.conf
-echo "  ✓ nftables: privacy rules removed — base firewall restored"
+# Going from one Tor mode to the other, the firewall and Tor stay exactly as
+# they are. Taking them down and putting them up again would open the machine
+# for the moment in between.
+case "${SHADOWOS_NEXT_MODE:-}" in
+    privacy|ghost) keep_tor=1 ;;
+    *)             keep_tor=0 ;;
+esac
 
-# Stop privacy services
-systemctl stop tor 2>/dev/null || true
-systemctl stop usbguard 2>/dev/null || true
-systemctl stop i2pd 2>/dev/null || true
+if (( ! keep_tor )); then
+    torwall_down
+    echo "  ✓ Tor firewall removed"
+    stop_if_started_by_mode tor
 
-# dnscrypt-proxy: restart (it was running before privacy mode; keep it running)
-systemctl restart dnscrypt-proxy 2>/dev/null || true
+    # Browsers back to their own binaries.
+    for browser in librewolf firefox chromium; do
+        if [[ -L "/usr/local/bin/$browser" && "$(readlink "/usr/local/bin/$browser")" == /usr/bin/firejail ]]; then
+            rm -f "/usr/local/bin/$browser"
+        fi
+    done
 
-# Restore services that were stopped to prevent LAN beaconing
-for svc in avahi-daemon cups; do
-    systemctl start "$svc" 2>/dev/null || true
-done
+    # The services that were stopped so as not to announce this machine: only
+    # those the machine is set up to run.
+    for svc in avahi-daemon cups; do
+        systemctl is-enabled --quiet "$svc" 2>/dev/null && systemctl start "$svc" 2>/dev/null || true
+    done
 
-# Restore real browser binaries (remove firejail symlinks)
-for browser in librewolf firefox chromium; do
-    if [[ -L "/usr/local/bin/$browser" ]]; then
-        rm -f "/usr/local/bin/$browser"
-        echo "  ✓ $browser: firejail wrapper removed"
-    fi
-done
+    # A resolver that was running kept answers it got through Tor.
+    systemctl try-restart dnscrypt-proxy 2>/dev/null || true
 
-echo "  ✓ privacy: network restored to normal"
+    usb_guard_off
+fi
+
+echo "  ✓ privacy: reverted"
