@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Tor Browser
+GenericName=Web Browser
+Comment=The Tor Project's browser, checked against their signing key. In privacy and ghost mode it uses the system's Tor.
+Exec=/usr/local/bin/shadow-torbrowser %U
+Icon=/opt/shadowos/tor-browser/current/tor-browser/Browser/browser/chrome/icons/default/default128.png
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;Security;
+Keywords=tor;onion;anonymous;private;browser;web;
+StartupWMClass=Tor Browser
