@@ -1,0 +1,361 @@
+#!/usr/bin/env bash
+# The half of boot-test.sh that runs inside the booted ShadowOS: as root, from
+# the service boot-test.sh hands the machine. What it prints goes to the
+# second serial port, where boot-test.sh reads it. When it is done it switches
+# the machine off.
+#
+# It holds ShadowOS to what it says about itself, on the system as it runs:
+#
+#   - it starts, and nothing it was meant to start has failed;
+#   - the hardening it lists is in force on the kernel it booted;
+#   - shadow-vpn, as installed, connects a tunnel, and nothing leaves around it;
+#   - privacy mode, as installed, lets nothing leave except through Tor.
+#
+# "Outside" is the gateway of the machine's network, 10.0.2.2, which answers
+# pings. Nothing the test does needs the internet.
+set -uo pipefail
+# Nothing here may wait for a key: no pagers, and no colours for a log.
+export PAGER=cat SYSTEMD_PAGER=cat SYSTEMD_COLORS=0 NO_COLOR=1 TERM=dumb
+
+echo "ShadowOS boot test, inside the machine"
+echo "$(. /etc/os-release && echo "$PRETTY_NAME"), kernel $(uname -r), $(systemctl --version | head -n 1 | cut -d' ' -f1,2)"
+
+# How much longer than on real hardware to wait for things: an emulated
+# machine is slow, and boot-test.sh says how slow.
+patience=$(cat "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.boot-test.patience" 2> /dev/null || true)
+[[ $patience =~ ^[0-9]+$ ]] && (( patience > 0 )) || patience=1
+
+OUTSIDE=10.0.2.2
+work=/run/shadowos-boot-test
+mkdir -p "$work"
+chmod 700 "$work"
+
+failed=0 total=0
+ok()   { total=$((total + 1)); printf '  ok    %s\n' "$1"; }
+bad()  { total=$((total + 1)); failed=$((failed + 1)); printf '  FAIL  %s\n' "$1"; shift; (( $# )) && printf '          %s\n' "$@"; }
+# expect <what> <got> <want>
+expect() { if [[ $2 == "$3" ]]; then ok "$1"; else bad "$1" "got [$2], and should have got [$3]"; fi; }
+# went <what>: the last run succeeded; if not, what it said.
+run()  { said=$("$@" 2>&1); rc=$?; }
+went() { if (( rc == 0 )); then ok "$1"; else bad "$1" "it ended with $rc and said:" "$said"; fi; }
+# within <seconds> <command>: true as soon as the command is, for that long.
+within() {
+    local limit=$(( $1 * patience )) start=$SECONDS
+    shift
+    until "$@" > /dev/null 2>&1; do
+        (( SECONDS - start >= limit )) && return 1
+        sleep 1
+    done
+}
+# reaches <address> [user]: "yes" if a ping gets there and back, "no" if not.
+reaches() {
+    local address=$1 user=${2:-root}
+    if runuser -u "$user" -- ping -c 1 -W $(( 3 * patience )) "$address" > /dev/null 2>&1; then echo yes; else echo no; fi
+}
+# What AppArmor has refused so far to programs that belong to no login: the
+# system's own, and what this test runs. With auditd running the kernel hands
+# its audit messages to it, and without it they are in the kernel's own log.
+#
+# The desktop's programs are left out. They start while this test runs, and
+# AppArmor's own profile for fusermount3 refuses them two capabilities on
+# purpose (the profile says so, and that nothing is known to break). A refusal
+# is told apart by the login session in the record of the system call it came
+# with, which has the same number; one that came with no such record counts.
+denials() {
+    {
+        cat /var/log/audit/audit.log 2> /dev/null
+        journalctl -k -b --no-pager -o cat 2> /dev/null
+    } | awk '
+        match($0, /audit\([0-9.]+:[0-9]+\)/) {
+            event = substr($0, RSTART, RLENGTH)
+            if ($0 ~ /apparmor="DENIED"/) { line[++n] = $0; of[n] = event }
+            else if (match($0, / ses=[0-9]+/)) session[event] = substr($0, RSTART + 5, RLENGTH - 5)
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                if (!(of[i] in session) || session[of[i]] == 4294967295) print substr(line[i], 1, 240)
+        }'
+}
+
+# ── It starts ────────────────────────────────────────────────────────────────
+echo
+echo "ShadowOS starts:"
+settled() { [[ $(systemctl is-system-running 2> /dev/null) != @(starting|initializing) ]]; }
+if within 300 settled; then
+    ok "it finishes starting ($(cut -d. -f1 /proc/uptime) seconds after the kernel)"
+else
+    bad "it finishes starting" "still starting after $(cut -d. -f1 /proc/uptime) seconds, waiting for:" \
+        "$(systemctl list-jobs --no-legend --no-pager 2>&1 | head -n 12)"
+fi
+broken=$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }')
+if [[ -z $broken ]]; then
+    ok "nothing it started has failed"
+else
+    bad "nothing it started has failed" "failed: $(paste -sd' ' <<< "$broken")"
+    for unit in $broken; do
+        journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
+    done
+fi
+expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
+
+# ── Its hardening ────────────────────────────────────────────────────────────
+echo
+echo "The hardening it lists is in force:"
+# The boot entry lists the security modules in the order Arch documents, which
+# includes "integrity". Only a kernel built to measure files (IMA) has that
+# one, these are not, and asking for it changes nothing. The rest are counted
+# on.
+active=",$(cat /sys/kernel/security/lsm 2> /dev/null),"
+missing=""
+for module in landlock lockdown yama apparmor bpf; do
+    [[ $active == *",$module,"* ]] || missing+=" $module"
+done
+if [[ -z $missing ]]; then
+    ok "the kernel's security modules are active (landlock, lockdown, yama, apparmor, bpf)"
+else
+    bad "the kernel's security modules are active (landlock, lockdown, yama, apparmor, bpf)" "active: [$(cat /sys/kernel/security/lsm 2>&1)], missing:$missing"
+fi
+expect "AppArmor is on"                                    "$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null)" Y
+enforced=$(grep -c '(enforce)' /sys/kernel/security/apparmor/profiles 2> /dev/null || true)
+if (( enforced > 0 )); then ok "and enforces its profiles ($enforced of them)"; else bad "and enforces its profiles" "no profile is in enforce mode"; fi
+
+# A setting the kernel does not have is a failure too, with one exception: a
+# kernel built without kexec has no switch to turn kexec off with.
+no_kexec() { [[ -r /proc/config.gz ]] && ! zcat /proc/config.gz | grep -q '^CONFIG_KEXEC_CORE=y'; }
+wrong=()
+while IFS= read -r line; do
+    [[ $line =~ ^[[:space:]]*([a-z][a-z0-9_./-]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]] || continue
+    key=${BASH_REMATCH[1]} want=$(xargs <<< "${BASH_REMATCH[2]}")
+    if [[ ! -e /proc/sys/${key//.//} ]]; then
+        [[ $key == kernel.kexec_load_disabled ]] && no_kexec && continue
+        wrong+=("$key is not a setting this kernel has")
+        continue
+    fi
+    got=$(sysctl -n "$key" 2>&1 | xargs)
+    [[ $got == "$want" ]] || wrong+=("$key is [$got], and should be [$want]")
+    # The first number of kernel.printk is set once more after this file was
+    # applied: when the boot screen goes, Plymouth puts back what it found,
+    # and what it found is what the boot entry's kernel options say.
+    if [[ $key == kernel.printk && $got != "$want" && ${got#* } == "${want#* }" ]]; then
+        wrong+=("its first number comes back from the boot entry when the boot screen goes: this entry needs loglevel=${want%% *}," \
+                "and has [$(grep -oE '(^| )(quiet|loglevel=[0-9]+)' /proc/cmdline | xargs)]")
+    fi
+done < /etc/sysctl.d/99-shadowos.conf
+if (( ${#wrong[@]} == 0 )); then
+    ok "every kernel setting in /etc/sysctl.d/99-shadowos.conf is in effect"
+else
+    bad "every kernel setting in /etc/sysctl.d/99-shadowos.conf is in effect" "${wrong[@]}"
+fi
+
+expect "root cannot log in with a password"                "$(passwd -S root 2> /dev/null | awk '{ print $2 }')" L
+listening=$(ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' ')
+expect "nothing listens for connections from other machines" "$listening" ""
+# systemd switches these two on by itself on a first boot, which every start
+# of a live system is, unless the image says otherwise. systemd-resolved
+# answers name queries from the network (LLMNR, port 5355).
+expect "NetworkManager is the only network manager running" "$(systemctl is-active systemd-networkd.service 2>&1)" inactive
+expect "systemd-resolved is not running"                   "$(systemctl is-active systemd-resolved.service 2>&1)" inactive
+expect "nothing answers name queries from the network (LLMNR)" "$(ss -H -lun 'sport = :5355' 2> /dev/null | wc -l)" 0
+expect "the firewall refuses what comes in unasked"        "$(nft list chain inet shadowos input 2> /dev/null | grep -c 'policy drop')" 1
+
+expect "the audit daemon is running"                       "$(systemctl is-active auditd.service 2>&1)" active
+# Every rule ShadowOS lists is one the kernel now has. A rule the kernel
+# refuses stops the ones after it from loading.
+listed=$(grep -cE '^-[wa] ' /etc/audit/rules.d/shadowos.rules 2> /dev/null || true)
+loaded=$(auditctl -l 2> /dev/null | grep -cE '^-[wa] ' || true)
+if (( listed > 0 && loaded == listed )); then
+    ok "with every rule in /etc/audit/rules.d/shadowos.rules loaded ($loaded of them)"
+else
+    bad "with every rule in /etc/audit/rules.d/shadowos.rules loaded" "the file lists $listed, the kernel has $loaded" \
+        "$(journalctl -b -u audit-rules.service --no-pager -o cat -n 4 2>&1 | cut -c1-200)"
+fi
+
+# A card whose address was changed shows the one it was made with as permaddr.
+cards=0 own=""
+for card in /sys/class/net/*; do
+    [[ -d $card/device ]] || continue
+    cards=$((cards + 1))
+    ip -o link show dev "${card##*/}" | grep -q ' permaddr ' || own+=" ${card##*/}"
+done
+if (( cards > 0 )) && [[ -z $own ]]; then
+    ok "no network card shows the hardware address it was made with"
+else
+    bad "no network card shows the hardware address it was made with" "cards found: $cards; showing their own address:${own:- none}"
+fi
+
+resolvers=$(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf 2> /dev/null | paste -sd' ')
+if [[ -n $resolvers && -z $(tr ' ' '\n' <<< "$resolvers" | grep -vE '^(127\.[0-9.]+|::1)$') ]]; then
+    ok "names are looked up on this machine, not on the network's resolver"
+else
+    bad "names are looked up on this machine, not on the network's resolver" "/etc/resolv.conf asks [${resolvers:-nobody}]"
+fi
+expect "by dnscrypt-proxy, which is running"               "$(systemctl is-active dnscrypt-proxy.service 2>&1)" active
+# There is no network here to reach its resolvers through. It has to be
+# running all the same, so that names can be looked up the moment there is
+# one: started without a network, it must neither wait for one before it
+# listens nor give up.
+answering() { ss -H -lun 'sport = :53' 2> /dev/null | grep -q '127\.0\.0\.1:53 '; }
+if within 30 answering; then
+    ok "and listening on 127.0.0.1, network or no network"
+else
+    bad "and listening on 127.0.0.1, network or no network" "what it said last:" \
+        "$(journalctl -b -u dnscrypt-proxy.service --no-pager -o cat -n 5 2>&1 | cut -c1-200)"
+fi
+
+# ── The network ──────────────────────────────────────────────────────────────
+echo
+echo "The network:"
+# An address is all there is to wait for: the test's network hands out no
+# gateway, because it leads nowhere.
+connected() { ip -4 -o addr show scope global 2> /dev/null | grep -q ' inet '; }
+if within 60 connected; then
+    ok "a wired network comes up by itself, with an address from DHCP ($(ip -4 -o addr show scope global 2> /dev/null | awk '{ print $4; exit }'))"
+else
+    bad "a wired network comes up by itself, with an address from DHCP" "NetworkManager has:" \
+        "$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | paste -sd' ')" "$(ip -o addr show scope global 2>&1 | cut -c1-160)"
+fi
+# A card that something else switched on before NetworkManager found it is
+# "connected (externally)" to NetworkManager, which then leaves it as it is:
+# no DHCP, and none of the settings in /etc/NetworkManager.
+left=$(nmcli -t -f TYPE,STATE,DEVICE device 2> /dev/null | awk -F: '$1 == "ethernet" && $2 != "connected" { print $3 " is " $2 }' | paste -sd';')
+expect "brought up by NetworkManager, with its settings"   "${left:-every card}" "every card"
+
+# ── The desktop ──────────────────────────────────────────────────────────────
+echo
+echo "The desktop:"
+session() { loginctl list-sessions --no-legend 2> /dev/null | grep -qw shadow; }
+if within 120 session; then ok "the live user is logged in without being asked"; else bad "the live user is logged in without being asked" "sessions: [$(loginctl list-sessions --no-legend 2>&1 | paste -sd';')]"; fi
+compositor() { pgrep -u shadow -x Hyprland; }
+if within 120 compositor; then
+    ok "Hyprland is running"
+else
+    bad "Hyprland is running" "what the display manager said last:" \
+        "$(journalctl -b -u sddm --no-pager -o cat -n 6 2>&1 | cut -c1-200)"
+fi
+
+# ── shadow-vpn ───────────────────────────────────────────────────────────────
+# A WireGuard server of the test's own, in a network namespace of this
+# machine, at 10.99.0.1. Behind it, and nowhere else, is 198.51.100.7: what is
+# only reachable through the tunnel.
+echo
+echo "shadow-vpn, as installed:"
+SERVER=10.99.0.1 BEHIND=198.51.100.7
+says() { if grep -qE -- "$3" <<< "$2"; then ok "$1"; else bad "$1" "nothing matching [$3] in:" "$(head -n 6 <<< "$2")"; fi; }
+
+run shadow-vpn list
+says "it has its record of providers"                      "$said" 'Mullvad'
+
+ip netns add bt-server
+ip link add bt-host type veth peer name bt-peer netns bt-server
+ip addr add 10.99.0.2/24 dev bt-host
+ip link set bt-host up
+ip -n bt-server link set lo up
+ip -n bt-server addr add "$SERVER/24" dev bt-peer
+ip -n bt-server link set bt-peer up
+server_key=$(wg genkey) client_key=$(wg genkey)
+server_public=$(wg pubkey <<< "$server_key") client_public=$(wg pubkey <<< "$client_key")
+ip -n bt-server link add bt-wg type wireguard
+# The key goes in through a pipe: AppArmor lets wg open files in
+# /etc/wireguard and nowhere else.
+ip netns exec bt-server wg set bt-wg listen-port 51820 private-key /dev/stdin \
+    peer "$client_public" allowed-ips 10.98.0.2/32 <<< "$server_key"
+ip -n bt-server addr add 10.98.0.1/24 dev bt-wg
+ip -n bt-server link set bt-wg up
+ip -n bt-server addr add "$BEHIND/32" dev lo
+
+# The file a provider would hand out, with a line that runs a command as root.
+cat > "$work/provider.conf" << EOF
+[Interface]
+PrivateKey = $client_key
+Address = 10.98.0.2/32
+DNS = 10.98.0.1
+PostUp = touch $work/ran-as-root
+
+[Peer]
+PublicKey = $server_public
+Endpoint = $SERVER:51820
+AllowedIPs = 0.0.0.0/0
+EOF
+chmod 600 "$work/provider.conf"
+
+asked_for_names() { awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf 2> /dev/null | paste -sd' '; }
+resolvers_before=$(asked_for_names)
+denied_before=$(denials | wc -l)
+expect "before any tunnel, the outside is within reach"    "$(reaches $OUTSIDE)" yes
+expect "and what is behind the server is not"              "$(reaches $BEHIND)" no
+
+run shadow-vpn import "$work/provider.conf" boottest
+went "import installs a provider's file"
+expect "readable by root only"                             "$(stat -c '%a %U' /etc/wireguard/boottest.conf 2> /dev/null)" "600 root"
+run shadow-vpn up boottest
+went "up connects"
+says "and says the server answered"                        "$said" '^. Connected: '
+expect "what is behind the server is reached, through the tunnel" "$(reaches $BEHIND)" yes
+expect "the outside is not reached around the tunnel, by root" "$(reaches $OUTSIDE)" no
+expect "nor by the live user"                              "$(reaches $OUTSIDE shadow)" no
+expect "the command in the provider's file was not run"    "$([[ -e $work/ran-as-root ]] && echo run || echo not)" not
+if [[ $said == *"DNS setting was left out"* ]]; then
+    bad "the tunnel's DNS setting is applied" "$(grep -A1 'DNS setting was left out' <<< "$said")"
+else
+    expect "the tunnel's DNS setting is applied: its resolver is asked first" "$(asked_for_names)" "10.98.0.1 127.0.0.1"
+fi
+mapfile -t denied < <(denials | tail -n +$(( denied_before + 1 )))
+if (( ${#denied[@]} == 0 )); then
+    ok "AppArmor refused it nothing while it connected"
+else
+    bad "AppArmor refused it nothing while it connected" "${#denied[@]} refusals, the last of them:" "${denied[@]: -5}"
+fi
+
+run shadow-vpn down
+went "down disconnects"
+expect "the tunnel is gone"                                "$(ip link show dev boottest > /dev/null 2>&1 && echo there || echo gone)" gone
+expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
+expect "names are looked up where they were before"        "$(asked_for_names)" "$resolvers_before"
+
+run shadow-vpn lock on
+went "lock on closes the machine with no tunnel up"
+expect "the outside is not reached"                        "$(reaches $OUTSIDE)" no
+expect "the lock is set to come back after a restart"      "$(systemctl is-enabled shadowos-vpn-killswitch.service 2>&1)" enabled
+systemctl restart nftables.service
+expect "the machine's own firewall being loaded again leaves it closed" "$(reaches $OUTSIDE)" no
+run shadow-vpn up boottest
+went "a tunnel connects with the lock on"
+expect "and carries traffic"                               "$(reaches $BEHIND)" yes
+run shadow-vpn down
+expect "taking it down leaves the machine closed"          "$(reaches $OUTSIDE)" no
+run shadow-vpn lock off
+went "lock off opens it"
+expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
+
+# ── Privacy mode ─────────────────────────────────────────────────────────────
+# Tor has no network to reach here, so it never connects, and the mode says
+# so after waiting for it. What is checked is that nothing gets out meanwhile.
+echo
+echo "Privacy mode, as installed:"
+run shadow-mode privacy
+went "it switches on"
+says "with the Tor-only firewall"                          "$said" 'Firewall: only Tor may leave'
+expect "Tor is running"                                    "$(systemctl is-active tor.service 2>&1)" active
+expect "the outside is not reached, by root"               "$(reaches $OUTSIDE)" no
+expect "nor by the live user"                              "$(reaches $OUTSIDE shadow)" no
+run shadow-mode check
+went "shadow-mode check agrees that nothing can leave"
+run shadow-vpn up boottest
+expect "a VPN tunnel is refused in this mode"              "$rc $(ip link show dev boottest > /dev/null 2>&1 && echo up || echo none)" "1 none"
+systemctl restart nftables.service
+expect "the machine's own firewall being loaded again leaves it closed" "$(reaches $OUTSIDE)" no
+run shadow-mode normal
+went "normal mode switches back"
+expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
+expect "Tor is stopped again"                              "$(systemctl is-active tor.service 2>&1)" inactive
+
+shadow-vpn forget boottest > /dev/null 2>&1
+ip netns del bt-server 2> /dev/null
+
+echo
+if (( failed )); then
+    echo "$failed of $total checks failed."
+else
+    echo "All $total checks passed."
+fi
+systemctl poweroff

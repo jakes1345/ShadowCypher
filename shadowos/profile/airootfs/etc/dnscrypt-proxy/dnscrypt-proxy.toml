@@ -1,95 +1,95 @@
 ## ShadowOS dnscrypt-proxy configuration
-## Privacy-first encrypted DNS — no logs, no filters, no telemetry.
+##
+## Every name this machine looks up outside privacy and ghost mode goes to
+## dnscrypt-proxy on 127.0.0.1:53, which sends it on encrypted. /etc/resolv.conf
+## names 127.0.0.1 and nothing else.
+##
 ## Docs: https://github.com/DNSCrypt/dnscrypt-proxy/wiki/Configuration
+## dnscrypt-proxy stops at any setting it does not know or cannot read, so
+## check a change before a build: dnscrypt-proxy -config <this file> -check
 
 listen_addresses = ['127.0.0.1:53']
-
 max_clients = 250
+
+## The resolvers are the ones under [static] at the end of this file, and no
+## others. No list of resolvers is downloaded: a live system starts without a
+## network and without yesterday's copy of a list, and dnscrypt-proxy gives up
+## for good when it has a list to fetch and cannot. It also means nothing is
+## contacted at startup, and no name is ever looked up unencrypted to find a
+## resolver: each entry carries its own address.
+server_names = [
+    'quad9-dnscrypt-ip4-nofilter-pri',
+    'quad9-dnscrypt-ip4-nofilter-alt',
+    'quad9-doh-ip4-port443-nofilter-pri',
+    'quad9-doh-ip4-port443-nofilter-alt',
+]
+
 ipv4_servers = true
 ipv6_servers = false
 dnscrypt_servers = true
 doh_servers = true
 odoh_servers = false
 
-# Require: no logging, no filtering, DNSSEC
+## Only resolvers that validate DNSSEC, publish a no-logging policy and do not
+## filter. Each entry below says so about itself; these hold it to that.
 require_dnssec = true
 require_nolog = true
 require_nofilter = true
 
-# Trusted server list
-# Only resolvers that publish a no-logging policy and do not filter, to match
-# require_nolog and require_nofilter below. The old list named filtering and
-# account-based resolvers, which those two settings silently dropped.
-server_names = [
-    'quad9-dnscrypt-ip4-nofilter-pri',
-    'quad9-doh-ip4-port443-nofilter-pri',
-    'mullvad-doh',
-]
-
-disabled_server_names = []
-
-# Never fall back to insecure DNS even if all encrypted servers are unreachable
+## Never ask the resolver the network hands out, even if none of the
+## encrypted ones can be reached.
 ignore_system_dns = true
 
-# Minimum TTL for cached responses (seconds)
+## Listen at once. The default is to wait up to a minute for a network first,
+## and during that minute nothing on this machine can look up a name, not even
+## to be told that there is no network.
+netprobe_timeout = 0
+
+## Answers are kept for between ten minutes and a day.
+cache = true
+cache_size = 4096
 cache_min_ttl = 600
-# Maximum TTL (seconds)
 cache_max_ttl = 86400
 cache_neg_min_ttl = 60
 cache_neg_max_ttl = 600
-cache_size = 4096
 
-# Timeouts
 timeout = 5000
 keepalive = 30
-
-# Use HTTPS for DoH (recommended for privacy)
 http3 = false
-http_proxy = ''
 
-# Log settings — we want no persistent query logs
+## Nothing about what was looked up is written anywhere.
 log_level = 2
-log_file = ''
 use_syslog = false
 
-# Reload server list periodically
-sources = [
-    { name = "public-resolvers",
-      urls = ["https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md",
-              "https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md"],
-      cache_file = "/var/cache/dnscrypt-proxy/public-resolvers.md",
-      minisign_key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
-      refresh_delay = 72,
-      prefix = "" },
-]
-
 [query_log]
-    file = ''
+file = ''
 
 [nx_log]
-    file = ''
+file = ''
 
-[blacklist]
-    blacklist_file = ''
-    log_file = ''
+## The stamps are copied from the signed list dnscrypt-proxy would otherwise
+## download (github.com/DNSCrypt/dnscrypt-resolvers, v3/public-resolvers.md),
+## under the names that list gives them. A stamp holds the resolver's address,
+## its name and the key or certificate it has to show. If a resolver changes
+## one of those, its entry stops working and has to be copied again; the
+## others carry on meanwhile.
+##
+## All four are Quad9's service without blocking, at its two addresses, over
+## two protocols. Mullvad's public resolver was here as well, until Mullvad
+## announced that the service ends on 2 November 2026 and told its users to
+## move to Quad9 (mullvad.net/blog, 3 September 2026).
 
-[ip_blacklist]
-    blacklist_file = ''
-    log_file = ''
+## Over DNSCrypt: 9.9.9.10 and 149.112.112.10, port 8443.
+[static.'quad9-dnscrypt-ip4-nofilter-pri']
+stamp = 'sdns://AQcAAAAAAAAADTkuOS45LjEwOjg0NDMgZ8hHuMh1jNEgJFVDvnVnRt803x2EwAuMRwNo34Idhj4ZMi5kbnNjcnlwdC1jZXJ0LnF1YWQ5Lm5ldA'
 
-[schedules]
+[static.'quad9-dnscrypt-ip4-nofilter-alt']
+stamp = 'sdns://AQcAAAAAAAAAEzE0OS4xMTIuMTEyLjEwOjg0NDMgZ8hHuMh1jNEgJFVDvnVnRt803x2EwAuMRwNo34Idhj4ZMi5kbnNjcnlwdC1jZXJ0LnF1YWQ5Lm5ldA'
 
-[routes]
+## Over HTTPS (dns10.quad9.net), for networks that let nothing but port 443
+## through: the same two addresses.
+[static.'quad9-doh-ip4-port443-nofilter-pri']
+stamp = 'sdns://AgcAAAAAAAAACDkuOS45LjEwILAZIHRLu3bJqwU-AeB7fgUORz0g95976kNfr-Q8nSQvE2RuczEwLnF1YWQ5Lm5ldDo0NDMKL2Rucy1xdWVyeQ'
 
-[captive_portals]
-    map_file = ''
-
-[local_doh]
-    listen_addresses = []
-
-[anonymized_dns]
-    routes = []
-    skip_incompatible = false
-
-[dns64]
-    prefix = ''
+[static.'quad9-doh-ip4-port443-nofilter-alt']
+stamp = 'sdns://AgcAAAAAAAAADjE0OS4xMTIuMTEyLjEwILAZIHRLu3bJqwU-AeB7fgUORz0g95976kNfr-Q8nSQvE2RuczEwLnF1YWQ5Lm5ldDo0NDMKL2Rucy1xdWVyeQ'
