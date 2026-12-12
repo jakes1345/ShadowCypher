@@ -7,17 +7,22 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+// The page's buttons show which of them has the keyboard, and Enter presses
+// that one, as Space does.
 static QPushButton* button(const QString& text, bool primary) {
     auto* b = new QPushButton(text);
     b->setCursor(Qt::PointingHandCursor);
     b->setMinimumWidth(170);
+    b->setAutoDefault(true);
     b->setStyleSheet(primary
-        ? QString("QPushButton { background:%1; border:none; border-radius:8px;"
-                  " padding:12px 28px; color:#060C14; font-size:14px; font-weight:700; }"
-                  "QPushButton:hover { background:%2; }").arg(Theme::ACCENT, Theme::ACCENT2)
-        : QString("QPushButton { background:transparent; border:1px solid %1; border-radius:8px;"
-                  " padding:12px 28px; color:%1; font-size:14px; }"
-                  "QPushButton:hover { background:rgba(255,255,255,0.05); }").arg(Theme::TEXT_SEC));
+        ? QString("QPushButton { background:%1; border:2px solid %1; border-radius:8px;"
+                  " padding:10px 26px; color:#060C14; font-size:14px; font-weight:700; }"
+                  "QPushButton:hover { background:%2; border-color:%2; }"
+                  "QPushButton:focus { border-color:%3; }").arg(Theme::ACCENT, Theme::ACCENT2, Theme::TEXT_PRI)
+        : QString("QPushButton { background:transparent; border:2px solid %1; border-radius:8px;"
+                  " padding:10px 26px; color:%1; font-size:14px; }"
+                  "QPushButton:hover { background:rgba(255,255,255,0.05); }"
+                  "QPushButton:focus { border-color:%2; color:%2; }").arg(Theme::TEXT_SEC, Theme::TEXT_PRI));
     return b;
 }
 
@@ -61,8 +66,9 @@ FinishPage::FinishPage(bool success, bool encrypted, const QString& error, QWidg
     auto* quit = button("Close", !success);
     connect(quit, &QPushButton::clicked, qApp, &QApplication::quit);
     btnRow->addWidget(quit);
+    QPushButton* restart = nullptr;
     if (success) {
-        auto* restart = button("Restart now", true);
+        restart = button("Restart now", true);
         connect(restart, &QPushButton::clicked, [] {
             QProcess::startDetached("systemctl", {"reboot"});
         });
@@ -77,4 +83,8 @@ FinishPage::FinishPage(bool success, bool encrypted, const QString& error, QWidg
     lay->addSpacing(8);
     lay->addLayout(btnRow);
     lay->addStretch();
+
+    // The keyboard starts on the button to restart with, which is what comes
+    // next; Tab goes on to the other.
+    if (restart) setTabOrder(restart, quit);
 }
