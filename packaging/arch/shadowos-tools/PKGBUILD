@@ -2,7 +2,7 @@
 pkgname=shadowos-tools
 pkgver=1.0
 pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
-pkgdesc="ShadowOS scripts — shadow-mode, shadow-update, shadow-settings, shadow-term, leak test, diagnostics and the rest of the ISO's /usr/local/bin"
+pkgdesc="ShadowOS scripts — shadow-mode, shadow-update, shadow-settings, shadow-term, leak test, diagnostics and the rest of the ISO's scripts, in /usr/bin"
 arch=('any')
 url="https://shadowcypher.site"
 license=('MIT')
