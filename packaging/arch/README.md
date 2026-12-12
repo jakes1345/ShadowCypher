@@ -161,7 +161,14 @@ The release numbers live in the published repository, not in git. If the publish
 - On `main` it signs them and publishes to the [`arch-repo`](https://github.com/jakes1345/ShadowCypher/releases/tag/arch-repo) release with `publish-release.sh`: the new package versions go up first, then the database, and then the versions they replace are removed. Packages that did not change are not touched.
 - When no package changed, nothing is uploaded, the database included. The build keeps the published database and its signature in place of the ones it has just made, which would say the same thing in different bytes. It only does so when the published database lists exactly what the build lists and its signatures verify; otherwise the new one is published, which also repairs a published database that is incomplete or wrongly signed.
 
-pacman fetches the database and its signature as two files, and a release replaces them one after the other. Someone who syncs in the seconds between can get "invalid or corrupted database (PGP signature)"; running `pacman -Sy` again clears it. That window only opens while a run is publishing a changed database.
+pacman fetches the database and its signature as two files, and a release cannot replace two files at once. So `publish-release.sh` replaces a changed database in an order that never serves it with a signature that is not its own, which pacman would reject as "invalid or corrupted database (PGP signature)":
+
+1. The new database and signature go up under other names.
+2. The old signature is moved aside.
+3. The old database is moved aside and the new one is renamed into its place.
+4. Five seconds later the new signature is renamed into place.
+
+From step 2 to step 4 the database has no signature. pacman accepts that here, because the repository is set up with `DatabaseOptional`; packages are always checked. Between the two renames of step 3 there is no database: a sync in that moment fails with "failed retrieving file 'shadowos.db'", and running `pacman -Sy` again clears it.
 
 The repository is not kept in git: `main` is protected, and `shadowos-branding` is larger than GitHub's 100 MB file limit. `https://shadowcypher.site/arch/shadowos/x86_64/` is a redirect to the release assets (`www/_redirects`), and `install.sh` and `shadowos.gpg` are served from `www/arch/`.
 
