@@ -177,6 +177,7 @@ function json(body: unknown, init: ResponseInit = {}, cors: HeadersInit = {}): R
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "Strict-Transport-Security": "max-age=31536000",
       ...cors,
       ...(init.headers || {}),
     },
@@ -407,96 +408,10 @@ export default {
         return json(
           {
             service: "shadowcypher-api",
-            version: "0.2.0",
-            environment: env.ENVIRONMENT,
             docs: "https://github.com/jakes1345/ShadowCypher/blob/main/backend/api/README.md",
-            endpoints: {
-              auth: ["GET /v1/health", "GET /v1/me", "POST /v1/keys/rotate", "POST /v1/keys/revoke"],
-              guardian: [
-                "GET /v1/agents",
-                "POST /v1/agents/register",
-                "POST /v1/agents/heartbeat?agent_id=",
-                "POST /v1/scans",
-                "GET /v1/devices",
-                "GET /v1/scans/recent",
-                "POST /v1/incidents",
-                "GET /v1/incidents?open=1",
-                "POST /v1/incidents/ack?incident_id=",
-              ],
-              billing: [
-                "POST /v1/billing/checkout",
-                "POST /v1/billing/portal",
-                "POST /v1/billing/webhook",
-              ],
-              notifications: [
-                "GET /v1/notifications/preferences",
-                "POST /v1/notifications/preferences",
-                "POST /v1/notifications/test",
-              ],
-              assistant: [
-                "POST /v1/assistant/query",
-                "GET /v1/assistant/usage",
-                "POST /v1/assistant/byok",
-                "POST /v1/assistant/ollama",
-              ],
-              account: [
-                "POST /v1/me/delete",
-                "GET /v1/me/export",
-                "GET /v1/me/stats",
-                "GET /v1/me/audit",
-                "GET /v1/me/mfa",
-              ],
-              cli_auth: [
-                "POST /v1/auth/device",
-                "POST /v1/auth/device/poll",
-                "POST /v1/auth/device/authorize",
-              ],
-              referrals: [
-                "GET /v1/referrals/me",
-                "POST /v1/referrals/claim",
-              ],
-              webhooks: [
-                "POST /v1/webhooks",
-                "GET /v1/webhooks",
-                "POST /v1/webhooks/delete",
-                "POST /v1/webhooks/test",
-              ],
-              teams: [
-                "POST /v1/teams",
-                "GET /v1/teams",
-                "POST /v1/teams/invite",
-                "GET /v1/teams/invites",
-                "POST /v1/teams/accept",
-                "DELETE /v1/teams/leave",
-              ],
-              chat: [
-                "GET /v1/chat/rooms",
-                "POST /v1/chat/rooms",
-                "DELETE /v1/chat/rooms/:name",
-                "PATCH /v1/chat/rooms/:name",
-                "GET /v1/chat/messages?room=global&limit=50&before=<iso>",
-                "POST /v1/chat/send",
-                "POST /v1/chat/presence",
-                "GET /v1/chat/online?room=global",
-              ],
-              admin: [
-                "GET /v1/admin/overview (shadow only)",
-                "GET /v1/admin/users?page=1&per_page=25 (shadow only)",
-              ],
-              shadow: [
-                "GET /v1/shadow/weather?q=<city>",
-                "GET /v1/shadow/currency?from=USD&to=EUR&amount=1",
-                "GET /v1/shadow/cve?q=<keyword|CVE-ID>&limit=5",
-                "GET /v1/shadow/ip?addr=<ip>",
-                "GET /v1/shadow/breach?email=<email>",
-                "GET /v1/shadow/dns?q=<domain>&type=A",
-                "GET /v1/shadow/ota (public) — OTA version manifest",
-                "POST /v1/shadow/ota (admin key) — publish new release",
-              ],
-            },
           },
           {},
-          cors
+          cors,
         );
       }
       if (path === "/v1/health") {
