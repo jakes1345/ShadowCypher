@@ -12,6 +12,19 @@
         const status = document.getElementById('status-line');
         const inp = document.getElementById('user-code');
 
+        // The label and error text come from the API, and anyone can pick a
+        // device's label, so status lines are built from text nodes, never HTML.
+        function say(...parts) {
+            status.replaceChildren(...parts.map(p => {
+                if (typeof p === 'string') return p;
+                const el = document.createElement(p.href ? 'a' : 'span');
+                el.textContent = p.text;
+                el.style.color = p.color;
+                if (p.href) el.href = p.href;
+                return el;
+            }));
+        }
+
         // Auto-uppercase + auto-insert dash
         inp.addEventListener('input', () => {
             let v = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -34,7 +47,7 @@
 
             const apiKey = await getApiKey();
             if (!apiKey) {
-                status.innerHTML = '<a href="/app/?nav=account" style="color:var(--accent-primary);">Sign in first</a> to authorize.';
+                say({ text: 'Sign in first', href: '/app/?nav=account', color: 'var(--accent-primary)' }, ' to authorize.');
                 return;
             }
 
@@ -50,12 +63,12 @@
                 const data = await resp.json();
                 if (!resp.ok) throw new Error(data.error || 'failed');
                 if (action === 'deny') {
-                    status.innerHTML = '<span style="color:var(--warning);">Denied.</span> You can close this tab.';
+                    say({ text: 'Denied.', color: 'var(--warning)' }, ' You can close this tab.');
                 } else {
-                    status.innerHTML = `<span style="color:var(--success);">✓ Authorized:</span> ${data.client_label || 'device'}. You can close this tab — the device will continue automatically.`;
+                    say({ text: '✓ Authorized:', color: 'var(--success)' }, ` ${data.client_label || 'device'}. You can close this tab — the device will continue automatically.`);
                 }
             } catch (err) {
-                status.innerHTML = '<span style="color:var(--accent-secondary);">Error: ' + (err.message || 'unknown') + '</span>';
+                say({ text: 'Error: ' + (err.message || 'unknown'), color: 'var(--accent-secondary)' });
             }
         }
     
