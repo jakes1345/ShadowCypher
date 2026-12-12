@@ -122,6 +122,7 @@ export interface Env {
   ANTHROPIC_API_KEY: string;
   ANTHROPIC_MODEL: string;
   ANTHROPIC_GENERAL_MODEL?: string;   // general-mode Shadow AI model (default claude-opus-5-5)
+  ANTHROPIC_BYOK_MODEL?: string;      // security mode on a user's own key (default claude-sonnet-5-5)
   // BYOK encryption (P4F)
   BYOK_ENCRYPTION_SECRET: string;
   // Agent auto-update

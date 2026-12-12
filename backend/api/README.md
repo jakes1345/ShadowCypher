@@ -40,7 +40,7 @@ A few routes are public: health and version checks, the device-login kickoff and
 
 Some routes are rate-limited per user through KV (assistant queries, scans, incidents, uploads, mail sends, room creation and others). The limits are in `src/index.ts`.
 
-The assistant answers with Anthropic's API by default (`ANTHROPIC_MODEL` in `wrangler.toml`). Users can switch to their own Anthropic key (stored encrypted) or their own Ollama endpoint. On an Ollama endpoint the assistant asks which models are installed and uses `llama3.1:8b`, then `phi4-mini`, then whatever chat model is there; set `OLLAMA_DEFAULT_MODEL` to put another model first.
+The assistant answers with Anthropic's API by default (`ANTHROPIC_MODEL` in `wrangler.toml`). Users can switch to their own Anthropic key (stored encrypted) or their own Ollama endpoint. On a user's own key, security questions go to `claude-sonnet-5-5` (set `ANTHROPIC_BYOK_MODEL` to change it), a model Anthropic's Cyber Verification Program applies to. On an Ollama endpoint the assistant asks which models are installed and uses `llama3.1:8b`, then `phi4-mini`, then whatever chat model is there; set `OLLAMA_DEFAULT_MODEL` to put another model first.
 
 ## Local dev
 

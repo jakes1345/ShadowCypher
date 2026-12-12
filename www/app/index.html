@@ -2263,7 +2263,11 @@
                 const resp = await fetch(`${API_BASE}${path}`, { ...fetchOpts, headers, signal: controller.signal });
                 clearTimeout(timeoutId);
                 const data = await resp.json().catch(() => ({}));
-                if (!resp.ok) throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+                if (!resp.ok) {
+                    const e = new Error(data.error || data.message || `HTTP ${resp.status}`);
+                    if (typeof data.reason === 'string') e.reason = data.reason;
+                    throw e;
+                }
                 return data;
             } catch (err) {
                 clearTimeout(timeoutId);
@@ -3508,7 +3512,7 @@
                 } else if (err.message.includes('assistant_not_configured')) {
                     out.innerHTML = `<span style="color:var(--warning);">AI assistant isn't fully configured yet — site owner needs to set the Anthropic API key.</span>`;
                 } else {
-                    out.innerHTML = `<span style="color:var(--critical);">${escapeHtml(err.message)}</span>`;
+                    out.innerHTML = `<span style="color:var(--critical);">${escapeHtml(err.reason || err.message)}</span>`;
                 }
             } finally {
                 btn.disabled = false; btn.textContent = 'Ask';

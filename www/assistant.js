@@ -981,6 +981,8 @@ const ShadowAssistant = (() => {
       });
       if (!resp.ok) {
         if (resp.status === 402) return 'Monthly AI query limit reached. Upgrade to Operator for 5000 queries/month.';
+        const err = await resp.json().catch(() => ({}));
+        if (typeof err.reason === 'string') return err.reason;
         throw new Error(`API ${resp.status}`);
       }
       const data = await resp.json();
