@@ -41,6 +41,7 @@ echo ">> [2/3] Running mkarchiso inside container ..."
 docker run --rm --privileged --network=host \
   -v "$HERE":/build \
   -v "$REPO_ROOT/shadowcypher-qt":/src/shadowcypher-qt:ro \
+  -v "$REPO_ROOT/packaging/arch/shadowos-tor-transports":/src/shadowos-tor-transports:ro \
   -v "$HERE/pkg-cache":/var/cache/pacman/pkg \
   -w /build \
   "$IMAGE" -c '
@@ -100,6 +101,12 @@ docker run --rm --privileged --network=host \
     test -x /tmp/profile/airootfs/usr/bin/shadowcypher
     test -x /tmp/profile/airootfs/usr/libexec/shadowcypher/shadowcypher-privacy-helper
     echo ">> ShadowCypher desktop app installed into the image."
+
+    # The transport that shadow-bridges points Tor at, from the signed bundle
+    # of the Tor Project. Without it the image would offer bridges that cannot
+    # work.
+    TRANSPORTS_RECIPE=/src/shadowos-tor-transports bash /build/fetch-tor-transports.sh /tmp/profile/airootfs
+    test -x /tmp/profile/airootfs/usr/lib/shadowos/tor/lyrebird
     set +e
 
     # mkarchiso — must succeed or we have nothing
