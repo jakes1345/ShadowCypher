@@ -15,7 +15,7 @@ The full list is in `profile/packages.x86_64` (about 170 packages).
 | Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, Hyprpaper |
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
 | Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, fail2ban, rkhunter, Lynis, KeePassXC, VeraCrypt |
-| Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard, OpenVPN |
+| Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN |
 | ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, built from `shadowcypher-qt/` during the ISO build |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
 | Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (no models until `shadowos-ai-setup`) |
@@ -44,8 +44,8 @@ shadowos/
 │   │   ├── etc/skel/.config/             default dotfiles (hypr, waybar, wofi, mako, foot, ghostty, ...)
 │   │   ├── etc/shadowos/modes/           apply/revert scripts for each mode
 │   │   ├── etc/sysctl.d/99-shadowos.conf kernel hardening
-│   │   ├── etc/systemd/system/           MAC randomizer, first boot, VPN kill-switch units
-│   │   ├── usr/local/bin/                shadow-mode, shadow-update, shadow-help-me, shadow-torbrowser, shadow-bridges, shadowos-* scripts
+│   │   ├── etc/systemd/system/           MAC randomizer, first boot, VPN lock units
+│   │   ├── usr/local/bin/                shadow-mode, shadow-update, shadow-help-me, shadow-torbrowser, shadow-bridges, shadow-vpn, shadowos-* scripts
 │   │   ├── usr/share/backgrounds/        12 wallpapers in 1080p and 4K, 3 login variants
 │   │   ├── usr/share/plymouth/themes/    boot splash
 │   │   ├── usr/share/sddm/themes/        login screen
@@ -193,6 +193,51 @@ A bridge is a way into the Tor network that is not on the public list of relays,
 - **The transport** is lyrebird, the Tor Project's own build, taken from their signed Tor Expert Bundle when the image or the `shadowos-tor-transports` package is built. Arch has no package of it. Tor starts it as a child, as the `tor` user, which is how its connections pass the firewall.
 - **Tor Browser in `normal` mode** runs its own Tor and does not see these bridges. Set them in the browser there.
 - **What a bridge does not do.** The bridge's operator sees your address, as the operator of any first relay does. obfs4 hides what the traffic is, not that there is traffic, how much, or when. Someone who gets the address of a bridge can check that it is one.
+
+### VPN
+
+`shadow-vpn` does two things. It keeps a record of which VPN providers have kept their promises, with a source for every line, and will not set up one that has not. And it connects a WireGuard tunnel so that nothing leaves the machine around it.
+
+A VPN does not make you anonymous. It moves what your internet provider could see to the VPN company, and "we keep no logs" is that company's promise about itself. For anonymity use `privacy` or `ghost` mode, which send everything through Tor. A VPN is for the other modes.
+
+| Command | What it does |
+|---|---|
+| `shadow-vpn list` | Every provider on record, by verdict |
+| `shadow-vpn why <provider>` | What is on record about one, with dates and sources |
+| `shadow-vpn criteria` | How the verdicts are reached |
+| `shadow-vpn check <file>` | Whose configuration a file is, and the verdict on them |
+| `sudo shadow-vpn import <file> [name]` | Checks a WireGuard file, then installs it |
+| `sudo shadow-vpn up [name] [--lan]` | Connects, and locks the machine to the tunnel |
+| `sudo shadow-vpn down` | Disconnects and opens up again |
+| `shadow-vpn status` | What is installed, connected and locked |
+| `sudo shadow-vpn lock on` / `lock off` | Stays closed while no tunnel is up, restarts included |
+| `sudo shadow-vpn forget <name>` | Removes a tunnel that was installed |
+
+- **The record** is `/usr/share/shadowos/vpn/providers.json`: 50 providers, each with who owns it, a verdict, and the evidence for it, one dated claim and one source at a time. It carries the day it was last reviewed.
+  - `vetted`: who owns and runs it is public, an independent firm has examined it and anyone can read the report, its apps are open source, it gives you a plain WireGuard file, and where its promise met a real test (a search, a seizure, a court) nothing that identifies customers came out. Four at the last review: Mullvad, Proton VPN, IVPN and Windscribe.
+  - `caution`: nothing below is on record against the service itself, but there is something you should know first, and the entry says what: no public audit, a serious security incident, an owner whose other products are on the avoid list, or no way to use it on Linux without its own app.
+  - `avoid`: on record, with a source, for handing over or leaking logs it said it did not keep, for selling or sharing what its users did, for reading or altering their traffic or reselling their connections, for hiding who runs it, for enforcing state censorship where others refused, or for being malware or a service run for criminals. Most of this list is free VPN apps.
+  - A provider that is not listed has not been looked at. That is not a verdict in either direction. Where a company disputes a finding, or settled charges without admitting them, the entry says so.
+- **`import`** takes the WireGuard file a provider gives you. It tells whose it is from the name of the server the file connects to (or, as a hint only, from the tunnel's DNS address), refuses a provider marked `avoid`, leaves out any line that would run a command as root (`PreUp`, `PostUp`, `PreDown`, `PostDown`, `SaveConfig`), and installs the rest as `/etc/wireguard/<name>.conf`, readable by root only. A file whose owner cannot be told is installed on your word, and the command says so. `check` recognises OpenVPN files too; `import` installs WireGuard ones only.
+- **What `up` guarantees.** From then on the only things that leave the machine are what goes into the tunnel and the tunnel's own packets to its server's address and port, plus DHCP and IPv6 neighbour discovery so that the link stays up. Everything else is refused, and the program that tried is told at once:
+  - anything sent after the tunnel has dropped, been taken down by something else, or failed to come up while a lock was held;
+  - IPv6 when the tunnel carries only IPv4, and the other way round;
+  - name lookups sent anywhere but into the tunnel, the local network's resolver included;
+  - what this machine passes on for virtual machines and containers, unless it goes into the tunnel;
+  - a tunnel to a provider marked `avoid` that was put in `/etc/wireguard` by hand.
+- **`--lan`** also lets you reach the network you are plugged into (printers, a NAS) and virtual machines on this machine. Name lookups stay refused there.
+- **The server's name is looked up once**, before the lock closes, and its address is kept in `/var/lib/shadowos/vpn`. Reconnecting, and connecting after a restart with the lock on, need no lookup outside the tunnel.
+- **Name lookups.** If the file names a DNS server, `up` has `resolvconf` set it, and names are then looked up through the tunnel at the provider's resolver. If `resolvconf` is not installed, or will not replace an `/etc/resolv.conf` it did not write, the tunnel comes up without that setting and the command says so: names are looked up the way they were before, by dnscrypt-proxy on this machine in ShadowOS's own setup, and its traffic goes through the tunnel like everything else. If the resolver the machine is left with can be reached neither through the tunnel nor on the machine itself, `up` warns that names cannot be looked up.
+- **`lock on`** keeps the machine closed between tunnels too, and from boot: `shadowos-vpn-killswitch.service` loads the lock before the network comes up, and a drop-in for `nftables.service` loads it again whenever that service has run. With no tunnel installed, nothing at all can leave.
+- **With `privacy` and `ghost` mode.** Those modes take the tunnel down, and their Tor-only firewall takes the lock's place. If a tunnel was connected or the lock was on when the mode began, the machine comes out of the mode closed, and stays closed until `shadow-vpn up` or `shadow-vpn down`.
+- **It replaces the old kill switch**, which let name lookups go to any server and any UDP packet go to the usual VPN ports. `shadowos-vpn-killswitch enable` and `disable` still work, and now load and unload this lock.
+- **What it does not do.** The VPN company still sees your address and where your traffic goes; choosing a company with a good record is all the record can do about that. It does not chain providers: a multi-hop tunnel is a file the provider gives you (Mullvad and Proton VPN do). It does not connect at boot by itself. And the record is only as current as its review date: an audit shows one moment, and a company can change owners the week after.
+
+`tests/shadow-vpn-test.sh` measures the lock the way the Tor tests measure theirs. It checks the record's form, then sets up a machine, a router and three real WireGuard servers in two network namespaces (a vetted provider's, a nameless one, and one marked `avoid`), runs `shadow-vpn` on the machine as on a real one, tries to get out in each of the ways above, and counts what arrives on the other side, outside a tunnel or through which one. It needs root, `nft`, `wg-quick`, `jq` and `socat`, and WireGuard in the kernel (or a userspace one named in `WG_QUICK_USERSPACE_IMPLEMENTATION`).
+
+```bash
+sudo tests/shadow-vpn-test.sh
+```
 
 ## Live session login
 

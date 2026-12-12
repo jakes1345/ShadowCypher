@@ -40,6 +40,7 @@ file_permissions=(
   ["/usr/local/bin/shadow-update-count"]="0:0:0755"
   ["/usr/local/bin/shadow-torbrowser"]="0:0:0755"
   ["/usr/local/bin/shadow-bridges"]="0:0:0755"
+  ["/usr/local/bin/shadow-vpn"]="0:0:0755"
   # ShadowOS system scripts
   ["/usr/local/bin/shadowos-firstboot"]="0:0:0755"
   ["/usr/local/bin/shadowos-session-start"]="0:0:0755"

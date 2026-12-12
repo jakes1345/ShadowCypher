@@ -52,6 +52,7 @@ torwall_up() {
     user=$(tor_user)
     if uid=$(id -u "$user" 2> /dev/null) && (( uid != 0 )) \
         && nft -D tor_uid="$uid" -D onion_net="$(onion_range)" -f "$TORWALL_RULES"; then
+        vpn_stands_down
         return 0
     fi
     nft -f - << 'EOF'
@@ -71,12 +72,28 @@ table inet shadow_privacy {
     }
 }
 EOF
+    vpn_stands_down
     return 1
+}
+
+# The VPN lock (shadow-vpn) lets out a tunnel and nothing else; this firewall
+# lets out Tor and nothing else. Loaded together they would let out nothing.
+# So once this firewall is up, the tunnel is taken down and the lock with it,
+# and before this firewall goes the lock is loaded again: if it was on, or if
+# a tunnel was connected when the mode began. There is no moment with neither.
+vpn_stands_down() {
+    [[ -x /usr/local/bin/shadow-vpn ]] || return 0
+    /usr/local/bin/shadow-vpn tor-on || true
+}
+vpn_takes_over() {
+    [[ -x /usr/local/bin/shadow-vpn ]] || return 0
+    /usr/local/bin/shadow-vpn tor-off || true
 }
 
 # torwall_down: take the firewall away again. Only its own table goes; whatever
 # other rules the machine has were never touched and are still there.
 torwall_down() {
+    vpn_takes_over
     nft delete table inet shadow_privacy 2> /dev/null || true
     nft delete table ip6 shadow_ipv6_block 2> /dev/null || true
     nft delete table inet anonsurf 2> /dev/null || true

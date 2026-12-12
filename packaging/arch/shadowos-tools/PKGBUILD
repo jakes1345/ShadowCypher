@@ -13,7 +13,7 @@ depends=(
     'shadowos-tor-transports'   # shadow-bridges: lyrebird (obfs4) and the built-in bridge list
     'gnupg' 'tar' 'xz'  # shadow-torbrowser checks the Tor Project's signature, then unpacks
     'pacman-contrib'    # checkupdates: shadow-update, shadow-update-count
-    'jq'                # shadow-score, shadow-ai-overlay, shadow-torbrowser, shadow-bridges
+    'jq'                # shadow-score, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn
     'sudo'              # shadow-mode, shadow-update and others run their privileged steps through it
 )
 optdepends=(
@@ -24,6 +24,8 @@ optdepends=(
     'ollama: shadow-ai-overlay and shadowos-ai-setup'
     'openssh: shadow-help-me opens its SSH server as a Tor onion service'
     'torsocks: shadow-update --over-tor'
+    'wireguard-tools: shadow-vpn import, up and down'
+    'openresolv: shadow-vpn up, for a tunnel that sets its own DNS server'
     'flatpak: shadow-update and shadow-play'
     'mpv: shadow-stream'
     'yt-dlp: shadow-stream'
@@ -69,8 +71,8 @@ package() {
     # otherwise be left open exactly when nobody is looking:
     #  - shadowos-mode-restore puts privacy or ghost mode back at boot. Without
     #    it a machine says "privacy" after a reboot with no firewall behind it.
-    #  - The drop-in loads the Tor firewall again after nftables.service, whose
-    #    rule file may flush every table.
+    #  - The drop-ins load the Tor firewall and the VPN lock again after
+    #    nftables.service, whose rule file may flush every table.
     #  - shadow-help-me-boot ends a remote-help session a restart cut short;
     #    the timer that would have ended it does not survive one.
     #  - The drop-in for tor.service runs shadowos-tor-first-stream each time
@@ -85,6 +87,8 @@ package() {
     done
     install -Dm644 "$AIROOTFS/etc/systemd/system/nftables.service.d/shadowos-mode.conf" \
         "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-mode.conf"
+    install -Dm644 "$AIROOTFS/etc/systemd/system/nftables.service.d/shadowos-vpn.conf" \
+        "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-vpn.conf"
     install -Dm644 "$AIROOTFS/etc/systemd/system/tor.service.d/shadowos-first-stream.conf" \
         "$pkgdir/usr/lib/systemd/system/tor.service.d/shadowos-first-stream.conf"
 
@@ -107,6 +111,11 @@ package() {
     # is not signed by it.
     install -Dm644 "$AIROOTFS/usr/share/shadowos/tor/torbrowser-signing-key.asc" \
         "$pkgdir/usr/share/shadowos/tor/torbrowser-signing-key.asc"
+
+    # What is on record about each VPN provider. shadow-vpn reads its verdicts
+    # from here and sets up nobody it marks avoid.
+    install -Dm644 "$AIROOTFS/usr/share/shadowos/vpn/providers.json" \
+        "$pkgdir/usr/share/shadowos/vpn/providers.json"
 
     use_packaged_script_paths
 }

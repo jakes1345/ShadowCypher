@@ -1,0 +1,1189 @@
+{
+  "reviewed": "2026-12-10",
+  "criteria": [
+    {
+      "verdict": "vetted",
+      "means": "Who owns and runs it is public. Neither the service nor the company that runs it is on record for anything under avoid. An independent security firm has examined the service and anyone can read the report. Its apps are open source. It gives you a plain WireGuard file, so nothing of theirs has to run on your machine. Where its promise has met a real test (a police search, a seizure, a court case), nothing that identifies customers came out."
+    },
+    {
+      "verdict": "caution",
+      "means": "Nothing under avoid is on record against the service itself, but at least one of these holds: we found no independent audit of it, or the report is not public; it had a serious security incident; its owner's other products are on record under avoid; it gave up customers under earlier owners; it has ties its listing does not disclose; who owns it now is not clear; it is too new to have a record; or it cannot be used on Linux without its own app. The entry says which."
+    },
+    {
+      "verdict": "avoid",
+      "means": "On record, with a source, for at least one of these: it gave authorities, or exposed in a leak, logs it told customers it did not keep; the service or the company that runs it sold or shared what users did, read or altered their traffic, or resold their connections; its apps carry one built-in password for all their users, so that anyone on the network can read what they send; it hid who owns or runs it; it enforced state censorship where others refused; it was malware, or was run for criminals and seized with its records. ShadowOS does not install or connect a tunnel it can tell is theirs."
+    }
+  ],
+  "notes": [
+    "A provider that is not listed has not been looked at. That is not a verdict in either direction.",
+    "An audit shows one moment. A company can change owners, staff and practice the week after, so every entry carries dates, and the whole record carries the day it was reviewed.",
+    "The law matters less than what a company keeps. One that keeps nothing has nothing to hand over wherever it is. But some places order companies to keep records: India has required VPN providers with servers there to keep customer names and assigned addresses for five years since 2022, which is why the larger providers removed their servers from India. In Russia and China only services that enforce the state's blocklist may operate.",
+    "Many sites that rank VPNs are owned by VPN companies or paid a commission for each sale. Kape, which owns ExpressVPN, CyberGhost and Private Internet Access, also owns vpnMentor and Wizcase. Ziff Davis, which owns IPVanish, also owns PCMag, CNET and ZDNET.",
+    "Free VPN apps are the bulk of the avoid list. A service with servers to pay for and nothing to sell is selling something else.",
+    "A VPN company can see where your traffic goes, as your internet provider could before. For anonymity use privacy or ghost mode, which send everything through Tor.",
+    "Where a company disputes a finding, or settled charges without admitting them, the entry says so. A sentence that begins with we found no means only that: we looked, and did not find it."
+  ],
+  "providers": [
+    {
+      "id": "mullvad",
+      "name": "Mullvad VPN",
+      "owner": "Mullvad VPN AB, Sweden, owned through Amagicom AB by its founders Fredrik Strömberg and Daniel Berntsson",
+      "verdict": "vetted",
+      "summary": "No email, no name, servers without disks, and police who came with a warrant left with nothing.",
+      "evidence": [
+        {
+          "when": "2023-04",
+          "what": "Swedish police came to Mullvad's office in Gothenburg with a search warrant to seize computers with customer data, and left without any.",
+          "source": "https://mullvad.net/en/blog/2023/4/20/mullvad-vpn-was-subject-to-a-search-warrant-customer-data-not-compromised"
+        },
+        {
+          "when": "2023-09",
+          "what": "All of Mullvad's VPN servers run from memory, with no disks to seize or read later.",
+          "source": "https://mullvad.net/en/blog/2023/9/20/we-have-successfully-completed-our-migration-to-ram-only-vpn-infrastructure"
+        },
+        {
+          "when": "2024-06",
+          "what": "Cure53 audited two of Mullvad's VPN servers, the fourth audit of its VPN infrastructure, and the report is public. Mullvad said it would audit the infrastructure again in 2025.",
+          "source": "https://mullvad.net/en/blog/fourth-infrastructure-audit-completed-by-cure53"
+        },
+        {
+          "when": "2026-12",
+          "what": "The audits Mullvad has published since then cover its apps, its web app, its account and payment services and its WireGuard library. None of them is of the VPN servers.",
+          "source": "https://mullvad.net/en/blog/tag/audits"
+        },
+        {
+          "when": "2026-06",
+          "what": "An account is a random number. Mullvad asks for no email address and no name, and takes cash by post and Monero.",
+          "source": "https://mullvad.net/en/help/no-logging-data-policy"
+        },
+        {
+          "when": "2026-05",
+          "what": "Mullvad confirmed a flaw an outside researcher had published six days earlier: a website could often guess that visits through two different Mullvad servers came from the same customer, though not who the customer was.",
+          "source": "https://mullvad.net/en/blog/2026/5/20/exit-ip-fingerprinting-between-vpn-servers"
+        }
+      ],
+      "configs": "Account page, WireGuard configuration. Up to five devices. Leave the generator's kill switch option off: shadow-vpn up locks the machine itself, and import removes such lines anyway. Mullvad announced in 2024 that OpenVPN would be removed on 15 January 2026.",
+      "hosts": ["mullvad.net"],
+      "dns": ["10.64.0.1"]
+    },
+    {
+      "id": "proton",
+      "name": "Proton VPN",
+      "also": ["ProtonVPN"],
+      "owner": "Proton AG, Switzerland. The non-profit Proton Foundation is its main shareholder",
+      "verdict": "vetted",
+      "summary": "Audited for logging every year with the reports public, and controlled by a non-profit foundation.",
+      "evidence": [
+        {
+          "when": "2026",
+          "what": "Securitum examined Proton VPN's servers on site for logging for the fifth year running. All five reports are public.",
+          "source": "https://protonvpn.com/blog/no-logs-audit"
+        },
+        {
+          "when": "2026-07",
+          "what": "By Proton's own count it has received 458 legally binding orders for VPN customer data since 2017 and could answer none of them with identifying information.",
+          "source": "https://protonvpn.com/blog/transparency-report"
+        },
+        {
+          "when": "2024-06",
+          "what": "Proton's two founders and its first employee donated Proton shares to the non-profit Proton Foundation, which is now the main shareholder and has to agree to any change of control.",
+          "source": "https://proton.me/blog/proton-non-profit-foundation"
+        },
+        {
+          "when": "2021-09",
+          "what": "Under an order from the Swiss authorities, Proton's mail service logged the IP address that a French climate activist's account was used from, and the address reached the French police.",
+          "source": "https://techcrunch.com/2021/09/06/protonmail-logged-ip-address-of-french-activist-after-order-by-swiss-authorities/"
+        },
+        {
+          "when": "2021-09",
+          "what": "Proton said the order was legally binding, and that under Swiss law at the time its VPN could not be made to log its users.",
+          "source": "https://proton.me/blog/climate-activist-arrest"
+        },
+        {
+          "when": "2026",
+          "what": "The Linux app is open source under the GPL.",
+          "source": "https://github.com/ProtonVPN/proton-vpn-gtk-app"
+        }
+      ],
+      "configs": "Account, Downloads, WireGuard configuration. Proton's instructions cover free accounts too. Keep the file's name under 15 characters.",
+      "hosts": ["protonvpn.com", "protonvpn.net", "proton.me"],
+      "dns": ["10.2.0.1"]
+    },
+    {
+      "id": "ivpn",
+      "name": "IVPN",
+      "owner": "IVPN Limited, Gibraltar, wholly owned by its founder and chief executive",
+      "verdict": "vetted",
+      "summary": "Audited every year since 2019 and owned outright by its founder. We found no seizure or court case that has put it to the test.",
+      "evidence": [
+        {
+          "when": "2026-06",
+          "what": "Cure53 has audited IVPN every year since 2019. Only the first audit looked at logging; IVPN says it will not commission another, because such an audit shows a single moment.",
+          "source": "https://www.ivpn.net/blog/annual-security-audit-scheduled-2026/"
+        },
+        {
+          "when": "2026",
+          "what": "IVPN's transparency report shows no customer data given in answer to any legal request in any year from 2016 to 2026.",
+          "source": "https://www.ivpn.net/en/transparency-report/"
+        },
+        {
+          "when": "2026",
+          "what": "IVPN names its staff on its website, and says its founder and chief executive owns all of IVPN Limited.",
+          "source": "https://www.ivpn.net/en/team/"
+        },
+        {
+          "when": "2026-12",
+          "what": "IVPN publishes a warrant canary. The one dated 1 December 2026 says no warrant has ever been served on IVPN and nothing of its has been searched or seized.",
+          "source": "https://www.ivpn.net/resources/canary.txt"
+        },
+        {
+          "when": "2026-08",
+          "what": "A thief used a flaw in the software of IVPN's Bitcoin payment server to take 0.6168 BTC of IVPN's own money. IVPN says no customer data was reached and the VPN servers were not involved.",
+          "source": "https://www.ivpn.net/blog/security-incident-bitcoin-payment-server/"
+        }
+      ],
+      "configs": "The account area can generate a WireGuard file. Or make a key pair with wg genkey, add the public key under WireGuard Key Management in the client area, and write the file from the addresses it shows you.",
+      "hosts": ["ivpn.net"]
+    },
+    {
+      "id": "windscribe",
+      "name": "Windscribe",
+      "owner": "Windscribe Limited, Canada, owned by its three founders and its staff by its own account",
+      "verdict": "vetted",
+      "summary": "Got it wrong in 2021, said so, and rebuilt on servers without disks. The 2024 audit of that rebuild caught some servers logging users' addresses for hours, which was fixed by the retest. A seizure and a court case have identified no customer.",
+      "evidence": [
+        {
+          "when": "2021-07",
+          "what": "Windscribe disclosed that two of its servers seized in Ukraine had not been encrypted and held a private key that could have been used to impersonate a Windscribe server. It replaced its certificate authority.",
+          "source": "https://windscribe.com/blog/openvpn-security-improvements-and-changes-7b04ea49222/"
+        },
+        {
+          "when": "2021-07",
+          "what": "Windscribe says no user data was lost in that seizure, because the servers held no logs, and that it rebuilt its network on servers that run from memory.",
+          "source": "https://windscribe.com/features/no-identifying-logs"
+        },
+        {
+          "when": "2024-06",
+          "what": "Packetlabs tested the rebuilt server software in May 2024 and found settings that logged connecting users' addresses and session times for some hours. At its retest on 24 June 2024 all of them had been fixed. The report is public.",
+          "source": "https://drive.google.com/file/d/1EgNETLVm2oZdGJXZJmFSCDc7Ib72LIOw/view"
+        },
+        {
+          "when": "2025-04",
+          "what": "A court in Athens threw out a case in which a Windscribe co-founder was charged in person over what an unknown customer had done. Windscribe had no record of who the customer was.",
+          "source": "https://windscribe.com/blog/windscribe-greek-court-case/"
+        },
+        {
+          "when": "2026-02",
+          "what": "Windscribe says Dutch authorities took one of its servers from a rack without a warrant, and that it ran from memory and held no logs. The police had not confirmed this.",
+          "source": "https://cyberinsider.com/windscribe-alleges-warrantless-seizure-of-vpn-server-by-dutch-authorities/"
+        },
+        {
+          "when": "2026",
+          "what": "The desktop app, Linux included, is open source under the GPL.",
+          "source": "https://github.com/Windscribe/Desktop-App"
+        }
+      ],
+      "configs": "Config generator on the website, for paid accounts only.",
+      "hosts": ["windscribe.com", "whiskergalaxy.com"]
+    },
+    {
+      "id": "airvpn",
+      "name": "AirVPN",
+      "owner": "Air di Paolo Brini, Perugia, Italy. AirVPN says the people who started it in 2010 still run it",
+      "verdict": "caution",
+      "summary": "All its software is open source and it asks for no personal data, but it has published no independent audit, and one reviewer says it was years late in announcing a security incident.",
+      "evidence": [
+        {
+          "when": "2026",
+          "what": "AirVPN asks for no personal information and no working email address, takes Monero, and releases all its software under the GPL.",
+          "source": "https://airvpn.org/"
+        },
+        {
+          "when": "2025-03",
+          "what": "RTINGS' review found that AirVPN has published no independent audit of its security or of its no-logs policy.",
+          "source": "https://www.rtings.com/vpn/reviews/airvpn/airvpn"
+        },
+        {
+          "when": "2025-03",
+          "what": "The same review says AirVPN took years to announce a past security incident and later deleted the announcement. We could not find AirVPN's own account of it.",
+          "source": "https://www.rtings.com/vpn/reviews/airvpn/airvpn"
+        },
+        {
+          "when": "2024-02",
+          "what": "AirVPN stopped serving people who live in Italy rather than carry out the blocking Italy's Piracy Shield law demands.",
+          "source": "https://airvpn.org/forums/topic/57256-termination-of-service-in-italy/"
+        }
+      ],
+      "configs": "Config Generator in the client area, for WireGuard and OpenVPN.",
+      "hosts": ["airvpn.org", "airdns.org"]
+    },
+    {
+      "id": "pia",
+      "name": "Private Internet Access",
+      "also": ["PIA"],
+      "owner": "Kape Technologies, owned by Teddy Sagi's Unikmind Holdings, since 2019",
+      "verdict": "caution",
+      "summary": "Twice had nothing to give US investigators. Owned since 2019 by Kape, whose software was used to inject ads into browsers before it bought VPN companies.",
+      "evidence": [
+        {
+          "when": "2016-03",
+          "what": "An FBI complaint in a bomb-threat case records that a subpoena to Private Internet Access produced nothing useful.",
+          "source": "https://torrentfreak.com/vpn-providers-no-logging-claims-tested-in-fbi-case-160312/"
+        },
+        {
+          "when": "2018-06",
+          "what": "At a criminal trial in California its lawyer testified that it had no records that could help identify the defendant.",
+          "source": "https://torrentfreak.com/private-internet-access-no-logging-claims-proven-true-again-in-court-180606/"
+        },
+        {
+          "when": "2025-12",
+          "what": "Deloitte completed its third examination of the no-logs setup. It is an assurance report under an accounting standard, not a penetration test. Anyone can download it after accepting Deloitte's terms.",
+          "source": "https://www.privateinternetaccess.com/blog/security-audit-2025/"
+        },
+        {
+          "when": "2019",
+          "what": "Kape Technologies bought it. Kape was called Crossrider until 2018, and Crossrider's software was widely used to inject ads into browsers.",
+          "source": "https://en.wikipedia.org/wiki/Kape_Technologies"
+        }
+      ],
+      "configs": "PIA publishes scripts that write a WireGuard file. They need a login token that lasts 24 hours.",
+      "hosts": ["privateinternetaccess.com", "privacy.network"]
+    },
+    {
+      "id": "expressvpn",
+      "name": "ExpressVPN",
+      "owner": "Kape Technologies, owned by Teddy Sagi's Unikmind Holdings, since 2021",
+      "verdict": "caution",
+      "summary": "We found no logging failure, but an executive it hired was fined for earlier hacking work for the UAE, it is owned by Kape, and it gives no WireGuard file.",
+      "evidence": [
+        {
+          "when": "2021-09",
+          "what": "ExpressVPN's chief information officer, Daniel Gericke, paid a $335,000 fine for hacking work he had earlier done for the government of the United Arab Emirates.",
+          "source": "https://en.wikipedia.org/wiki/ExpressVPN"
+        },
+        {
+          "when": "2021-09",
+          "what": "ExpressVPN said it had known his background when it hired him in 2019, though not the details of any classified work or of the investigation, and that it had considered the concerns raised and did not share them.",
+          "source": "https://www.expressvpn.com/news-pr/daniel-gericke-expressvpn"
+        },
+        {
+          "when": "2017-12",
+          "what": "ExpressVPN says Turkish investigators seized one of its servers while investigating the assassination of Russia's ambassador, and found no customer data on it.",
+          "source": "https://torrentfreak.com/vpn-server-seized-to-investigate-russian-ambassadors-assassination-1171219/"
+        },
+        {
+          "when": "2025-07",
+          "what": "ExpressVPN disclosed that debug code left in its Windows app had sent Remote Desktop traffic outside the tunnel, showing the user's real address. It was fixed five days after a researcher reported it.",
+          "source": "https://www.expressvpn.com/blog/expressvpn-rdp-leak-fixed/"
+        },
+        {
+          "when": "2021",
+          "what": "Kape Technologies bought it. Kape was called Crossrider until 2018, and Crossrider's software was widely used to inject ads into browsers.",
+          "source": "https://en.wikipedia.org/wiki/Kape_Technologies"
+        }
+      ],
+      "configs": "None for WireGuard: ExpressVPN documents manual setup on Linux for OpenVPN only, so import cannot install it.",
+      "hosts": ["expressvpn.com", "expressnetw.com"]
+    },
+    {
+      "id": "cyberghost",
+      "name": "CyberGhost",
+      "owner": "Kape Technologies, owned by Teddy Sagi's Unikmind Holdings, since 2017",
+      "verdict": "caution",
+      "summary": "Owned by Kape, and its Linux app once let an attacker on the network run commands as root.",
+      "evidence": [
+        {
+          "when": "2023-04",
+          "what": "A researcher showed that CyberGhost's Linux app skipped a certificate check and built shell commands from what the server sent back, so an attacker on the network could run commands as root. CyberGhost fixed it.",
+          "source": "https://mmmds.pl/cyberghostvpn-mitm-rce-lpe/"
+        },
+        {
+          "when": "2017",
+          "what": "Kape Technologies, then still called Crossrider, bought it. Crossrider's software was widely used to inject ads into browsers.",
+          "source": "https://en.wikipedia.org/wiki/Kape_Technologies"
+        }
+      ],
+      "hosts": ["cyberghostvpn.com", "cg-dialup.net"]
+    },
+    {
+      "id": "nordvpn",
+      "name": "NordVPN",
+      "owner": "Nord Security. NordVPN is operated by nordvpn S.A., Panama",
+      "verdict": "caution",
+      "summary": "A server was broken into in 2018 and customers were told a year and a half later. Its logging audits are for customers' eyes only.",
+      "evidence": [
+        {
+          "when": "2019-10",
+          "what": "NordVPN confirmed that an attacker had got into one of its servers in Finland in March 2018 and that an expired private key had been exposed. It had known for some months, and said so only after rumours of the breach were circulating online.",
+          "source": "https://techcrunch.com/2019/10/21/nordvpn-confirms-it-was-hacked/"
+        },
+        {
+          "when": "2019-05",
+          "what": "The UK's advertising regulator banned a NordVPN television advert for exaggerating the danger of public Wi-Fi.",
+          "source": "https://www.asa.org.uk/rulings/tefincom-sa-a19-547668.html"
+        },
+        {
+          "when": "2025-12",
+          "what": "Deloitte examined its no-logs setup at the end of 2025, the sixth such examination NordVPN has commissioned. NordVPN shows the report to logged-in customers only.",
+          "source": "https://nordvpn.com/blog/nordvpn-no-logs-assurance-engagement-2025/"
+        }
+      ],
+      "hosts": ["nordvpn.com"],
+      "dns": ["103.86.96.100", "103.86.99.100"]
+    },
+    {
+      "id": "surfshark",
+      "name": "Surfshark",
+      "owner": "Surfshark B.V., Netherlands, in the same group as Nord Security since 2022",
+      "verdict": "caution",
+      "summary": "We found no logging failure. Its audit is an accounting firm's assurance report, which can be read after accepting the auditor's terms or signing in, and in 2026 an outsider got into a test server.",
+      "evidence": [
+        {
+          "when": "2026-11",
+          "what": "KPMG examined Surfshark's no-logs controls as they stood on 30 October 2026. To read the report you must accept KPMG's terms or sign in to a Surfshark account.",
+          "source": "https://surfshark.com/audits/kpmg-report-2026"
+        },
+        {
+          "when": "2026-09",
+          "what": "Surfshark said an outsider had reached an internal test server that was left open to the internet, exposing configurations, build credentials and parts of its code. It said no customer data and no VPN server was affected.",
+          "source": "https://www.bleepingcomputer.com/news/security/surfshark-vpn-says-hackers-breached-internal-testing-proxy-servers/"
+        },
+        {
+          "when": "2022-04",
+          "what": "Researchers reported that Surfshark's Windows app installed a trusted root certificate of its own on users' machines. Surfshark said it was for one connection method, which it was dropping.",
+          "source": "https://techradar.com/news/new-research-reveals-surfshark-turbovpn-vyprvpn-are-installing-risky-root-certificates"
+        }
+      ],
+      "hosts": ["surfshark.com"],
+      "dns": ["162.252.172.57", "149.154.159.92"]
+    },
+    {
+      "id": "ipvanish",
+      "name": "IPVanish",
+      "owner": "Ziff Davis, USA, since 2019",
+      "verdict": "caution",
+      "summary": "In 2016, while advertising zero logs, it gave US investigators a customer's name, connection times and the IP address of his home connection. Two owners later it is audited, and the record stays.",
+      "evidence": [
+        {
+          "when": "2016-06",
+          "what": "A Homeland Security affidavit records that IPVanish's owner at the time, Highwinds, gave investigators a customer's name, email address, connection times and the address of his home connection. IPVanish advertised a zero-logs policy.",
+          "source": "https://torrentfreak.com/ipvanish-no-logging-vpn-led-homeland-security-to-comcast-user-180505/"
+        },
+        {
+          "when": "2019",
+          "what": "Ziff Davis, then called J2 Global, bought IPVanish from StackPath, which had got it in 2017 when it bought IPVanish's owner Highwinds.",
+          "source": "https://en.wikipedia.org/wiki/IPVanish"
+        },
+        {
+          "when": "2026-09",
+          "what": "Schellman examined IPVanish's systems and found no records of customers' browsing, DNS queries or individual connections in those it looked at. The report is in the customer portal.",
+          "source": "https://cyberinsider.com/ipvanish-independent-no-logs-audit-2026/"
+        }
+      ],
+      "hosts": ["ipvanish.com"]
+    },
+    {
+      "id": "hma",
+      "name": "HMA",
+      "also": ["HideMyAss", "Hide My Ass"],
+      "owner": "Privax Ltd, UK, part of Avast and so of Gen Digital",
+      "verdict": "caution",
+      "summary": "Recorded its customers' connections and gave one customer's details to investigators in 2011. It belongs to Avast, which settled US charges of selling its antivirus users' browsing histories.",
+      "evidence": [
+        {
+          "when": "2011-09",
+          "what": "Under a court order HMA handed over information on a customer who was then arrested as a suspected member of LulzSec. HMA said at the time that it recorded when customers connected and disconnected and the IP addresses involved.",
+          "source": "https://www.theregister.com/security/2011/09/26/hidemyass-defends-role-in-lulzsec-hack-arrest/1415744"
+        },
+        {
+          "when": "2024-06",
+          "what": "The US Federal Trade Commission made HMA's parent Avast pay $16.5 million to settle charges that it had sold browsing data collected by its antivirus and browser extensions. Avast neither admitted nor denied the charges, and the order does not name the VPN.",
+          "source": "https://www.ftc.gov/news-events/news/press-releases/2024/06/ftc-finalizes-order-avast-banning-it-selling-or-licensing-web-browsing-data-advertising-requiring-it"
+        }
+      ],
+      "hosts": ["hidemyass.com", "hma.rocks"]
+    },
+    {
+      "id": "ovpn",
+      "name": "OVPN",
+      "owner": "OVPN Inc. since 2025, by its own privacy notice. Bought in 2023 by Pango, which became part of Point Wild, the owner of Hotspot Shield, in 2024",
+      "verdict": "caution",
+      "summary": "A Swedish court found in 2020 that film companies had not shown it kept any logs. It has changed hands twice since, and who is behind its present owner is not clear.",
+      "evidence": [
+        {
+          "when": "2020",
+          "what": "A Swedish court turned down film companies who demanded information on an OVPN customer: they could not show that OVPN had any logs.",
+          "source": "https://www.ovpn.com/en/blog/ovpn-wins-court-order"
+        },
+        {
+          "when": "2023-05",
+          "what": "OVPN announced that it had been bought by Pango.",
+          "source": "https://www.ovpn.com/en/blog/next-chapter-for-ovpn"
+        },
+        {
+          "when": "2024-12",
+          "what": "Pango Group and Total Security merged to form Point Wild, which lists Hotspot Shield among its brands.",
+          "source": "https://www.pointwild.com/news/pango-group-merges-with-total-security-combined-company-rebranded-point-wild/"
+        },
+        {
+          "when": "2026-06",
+          "what": "OVPN's privacy notice says OVPN was acquired in 2025 by a company called OVPN Inc. We could not establish who owns that company.",
+          "source": "https://www.ovpn.com/en/privacy-notice"
+        },
+        {
+          "when": "2026",
+          "what": "OVPN says it owns all the hardware it runs on and that its servers have no hard drives.",
+          "source": "https://www.ovpn.com/en"
+        }
+      ],
+      "hosts": ["ovpn.com"],
+      "dns": ["46.227.67.134", "192.165.9.158"]
+    },
+    {
+      "id": "betternet",
+      "name": "Betternet",
+      "owner": "Point Wild since December 2024, which also owns Hotspot Shield",
+      "verdict": "caution",
+      "summary": "A free app that carried more tracking libraries than any other in a 2016 study, and that shares an owner with Hotspot Shield.",
+      "evidence": [
+        {
+          "when": "2016-11",
+          "what": "A study of 283 Android VPN apps found 14 tracking libraries in Betternet's app, the most of any app in the study.",
+          "source": "https://research.csiro.au/isp/wp-content/uploads/sites/106/2016/08/paper-1.pdf"
+        },
+        {
+          "when": "2024-12",
+          "what": "Pango Group and Total Security merged to form Point Wild, which lists Betternet and Hotspot Shield among its brands.",
+          "source": "https://www.pointwild.com/news/pango-group-merges-with-total-security-combined-company-rebranded-point-wild/"
+        }
+      ],
+      "hosts": ["betternet.co"]
+    },
+    {
+      "id": "azirevpn",
+      "name": "AzireVPN",
+      "also": ["Malwarebytes Privacy VPN"],
+      "owner": "Malwarebytes, USA, since 2024",
+      "verdict": "caution",
+      "summary": "Its first audit, in 2026, saw no sign of logging but found two critical flaws, one still open when the report came out.",
+      "evidence": [
+        {
+          "when": "2026-04",
+          "what": "X41 D-Sec audited the servers AzireVPN shares with Malwarebytes Privacy VPN and saw no evidence of logging of what users do. It found two critical flaws in the software; one was still open when the report was published.",
+          "source": "https://www.malwarebytes.com/?p=391716"
+        },
+        {
+          "when": "2024-11",
+          "what": "Malwarebytes bought AzireVPN.",
+          "source": "https://www.malwarebytes.com/blog/personal/2024/11/malwarebytes-acquires-azirevpn-to-fuel-additional-vpn-features-and-functionalities"
+        }
+      ],
+      "hosts": ["azirevpn.com", "azirevpn.net"]
+    },
+    {
+      "id": "obscura",
+      "name": "Obscura VPN",
+      "owner": "Sovereign Engineering Inc., trading as Obscura. The service launched in February 2025",
+      "verdict": "caution",
+      "summary": "Built so that Obscura sees who you are and Mullvad sees where you go, and neither sees both. New, and its servers have not been audited.",
+      "evidence": [
+        {
+          "when": "2025-02",
+          "what": "Mullvad confirmed that it runs the exit servers for Obscura. Obscura's own servers pass on traffic they cannot read, and Mullvad does not learn who the customer is.",
+          "source": "https://mullvad.net/en/blog/mullvad-partnered-with-obscura-vpn"
+        },
+        {
+          "when": "2025-12",
+          "what": "Cure53 audited Obscura's app and protocol. It was not an audit of logging on the servers.",
+          "source": "https://obscura.com/blog/"
+        },
+        {
+          "when": "2026-12",
+          "what": "An account is a random number with no email address, and Obscura takes Monero and Bitcoin over Lightning.",
+          "source": "https://obscura.com/pricing/"
+        }
+      ],
+      "configs": "WireGuard compatibility mode on the website writes a plain file. Each file holds one of the account's five connection slots until you delete it from the account.",
+      "hosts": ["obscura.com"]
+    },
+    {
+      "id": "torguard",
+      "name": "TorGuard",
+      "owner": "VPNetworks, LLC, which trades as TorGuard",
+      "verdict": "caution",
+      "summary": "One of its servers was broken into in 2017, and under a court settlement it blocks BitTorrent on its US servers. We found no independent audit.",
+      "evidence": [
+        {
+          "when": "2022-03",
+          "what": "To settle a lawsuit by film companies TorGuard agreed to block BitTorrent traffic on its servers in the United States. It said it was not made to log anything.",
+          "source": "https://torrentfreak.com/torguard-settles-piracy-lawsuit-and-agrees-to-block-torrent-traffic-on-u-s-servers-220314/"
+        },
+        {
+          "when": "2019-10",
+          "what": "TorGuard confirmed that one of its servers had been broken into in 2017, and said no VPN traffic was reached.",
+          "source": "https://techcrunch.com/2019/10/21/nordvpn-confirms-it-was-hacked/"
+        }
+      ],
+      "hosts": ["torguard.net"]
+    },
+    {
+      "id": "vyprvpn",
+      "name": "VyprVPN",
+      "owner": "Certida, USA, which took it over from Golden Frog in 2023",
+      "verdict": "caution",
+      "summary": "The logging audit it publishes is from 2018, under the previous owner. We found no later one.",
+      "evidence": [
+        {
+          "when": "2018-11",
+          "what": "Leviathan Security audited VyprVPN for logging, and the report is public.",
+          "source": "https://www.vyprvpn.com/audit.pdf"
+        },
+        {
+          "when": "2023",
+          "what": "Certida, a US business, became VyprVPN's parent company.",
+          "source": "https://support.vyprvpn.com/hc/en-us/articles/15903991797645-Certida-FAQ"
+        }
+      ],
+      "hosts": ["vyprvpn.com"]
+    },
+    {
+      "id": "mozilla",
+      "name": "Mozilla VPN",
+      "owner": "Mozilla, USA. The servers are Mullvad's",
+      "verdict": "caution",
+      "summary": "Mullvad's network with a Mozilla account on top. Mozilla's pages describe only its own apps, the Linux one included, and mention no WireGuard file, so shadow-vpn cannot set it up.",
+      "evidence": [
+        {
+          "when": "2023-12",
+          "what": "Cure53 audited Mozilla's VPN apps, the Linux one included.",
+          "source": "https://blog.mozilla.org/security/2023/12/06/mozilla-vpn-security-audit-2023/"
+        },
+        {
+          "when": "2026",
+          "what": "Mullvad says Mozilla has used Mullvad's network of VPN servers for Mozilla VPN since July 2019.",
+          "source": "https://mullvad.net/en/help/partnerships-and-resellers"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "tunnelbear",
+      "name": "TunnelBear",
+      "owner": "McAfee, since 2018",
+      "verdict": "caution",
+      "summary": "We found no failure on record. It has a security audit every year, with the reports public up to the 2023 one. The audits look at security, not at whether it logs.",
+      "evidence": [
+        {
+          "when": "2018-03",
+          "what": "McAfee bought TunnelBear.",
+          "source": "https://techcrunch.com/2018/03/08/mcafee-acquires-vpn-company-tunnelbear/"
+        },
+        {
+          "when": "2023",
+          "what": "Cure53's report on its 2023 audit of TunnelBear is public. It was Cure53's eleventh review of TunnelBear.",
+          "source": "https://cure53.de/pentest-report_tunnelbear_2023.pdf"
+        },
+        {
+          "when": "2025-11",
+          "what": "TunnelBear said it had completed its audits for 2024 and 2025. It published a summary of the 2024 one and no report for either.",
+          "source": "https://www.tunnelbear.com/blog/tunnelbear-completes-8th-annual-independent-security-audit/"
+        }
+      ],
+      "hosts": ["tunnelbear.com"]
+    },
+    {
+      "id": "cloudflare-warp",
+      "name": "Cloudflare WARP",
+      "also": ["1.1.1.1 with WARP"],
+      "owner": "Cloudflare, USA",
+      "verdict": "caution",
+      "summary": "Not a no-logs VPN and does not claim to be one: Cloudflare says it collects some DNS and traffic data.",
+      "evidence": [
+        {
+          "when": "2026",
+          "what": "Cloudflare's own privacy page for WARP says it collects limited DNS query and traffic data, without the content, along with a registration ID and how much data was sent.",
+          "source": "https://developers.cloudflare.com/warp-client/privacy/"
+        }
+      ],
+      "hosts": ["cloudflareclient.com"]
+    },
+    {
+      "id": "brave-vpn",
+      "name": "Brave VPN",
+      "owner": "Brave Software, USA. The service is run by Guardian",
+      "verdict": "caution",
+      "summary": "Does not run on Linux.",
+      "evidence": [
+        {
+          "when": "2026-12",
+          "what": "Brave's page for the VPN says it is powered by Guardian and that support for Linux is still to come.",
+          "source": "https://brave.com/firewall-vpn/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "duckduckgo-vpn",
+      "name": "DuckDuckGo VPN",
+      "owner": "Duck Duck Go, USA",
+      "verdict": "caution",
+      "summary": "Audited for logging in 2026 with the report public, but there is no Linux app and no WireGuard file.",
+      "evidence": [
+        {
+          "when": "2026-03",
+          "what": "Securitum audited DuckDuckGo's VPN for logging, and the report is public.",
+          "source": "https://duckduckgo.com/duckduckgo-help-pages/privacy-pro/vpn/security-reports/2025-2026-vpn-no-log-policy-audit"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "nymvpn",
+      "name": "NymVPN",
+      "owner": "Nym Technologies SA, Switzerland, owned by Harry Halpin and Alexis Roussel",
+      "verdict": "caution",
+      "summary": "Its pages describe only its own app and mention no WireGuard file, so shadow-vpn cannot set it up.",
+      "evidence": [
+        {
+          "when": "2026",
+          "what": "Nym's trust page names the company and its two owners.",
+          "source": "https://nym.com/trust-center"
+        },
+        {
+          "when": "2024-07",
+          "what": "Cure53 audited Nym's apps, VPN and cryptography, and the report is public.",
+          "source": "https://nym.com/trust-center/Cure53-security-audit-2024"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "riseup",
+      "name": "RiseupVPN",
+      "owner": "The Riseup collective, USA, paid for by donations",
+      "verdict": "caution",
+      "summary": "No account at all and run by a collective that lives on donations, but it publishes no independent audit, and it uses OpenVPN through its own app.",
+      "evidence": [
+        {
+          "when": "2026",
+          "what": "Riseup's VPN needs no account, is paid for by donations, and Riseup says it does not log addresses. Its page mentions no independent audit.",
+          "source": "https://riseup.net/en/vpn"
+        }
+      ],
+      "hosts": ["riseup.net"]
+    },
+    {
+      "id": "opera-vpn",
+      "name": "Opera VPN",
+      "owner": "Opera, Norway. The Chinese company Kunlun Tech holds most of the shares",
+      "verdict": "caution",
+      "summary": "The free one in the browser is a proxy for the browser's own traffic, not a VPN for the machine.",
+      "evidence": [
+        {
+          "when": "2016-04",
+          "what": "A researcher showed that the free VPN in the Opera browser was a preconfigured proxy that covers only the browser's own traffic. Opera's settings page itself called it a secure proxy.",
+          "source": "https://gist.github.com/spaze/558b7c4cd81afa7c857381254ae7bd10"
+        },
+        {
+          "when": "2016-11",
+          "what": "A Chinese consortium led by Kunlun Tech and Qihoo 360 bought Opera's browser business. Kunlun now holds the majority of Opera's shares.",
+          "source": "https://en.wikipedia.org/wiki/Opera_(company)"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "x-vpn",
+      "name": "X-VPN",
+      "also": ["Fast Potato VPN"],
+      "owner": "Free Connected Limited, Hong Kong. Its filings name a company in mainland China as the owner",
+      "verdict": "caution",
+      "summary": "Owned from mainland China, which its listing did not say, and shares code and a built-in key with an app presented as unrelated.",
+      "evidence": [
+        {
+          "when": "2025-04",
+          "what": "The Tech Transparency Project found from Hong Kong company filings that X-VPN's developer is owned by a company in mainland China, which its App Store listing did not show.",
+          "source": "https://www.techtransparencyproject.org/articles/apple-offers-apps-with-ties-to-chinese-military"
+        },
+        {
+          "when": "2025",
+          "what": "Researchers found that X-VPN and Fast Potato VPN, which are presented as separate products, share the same protocol, the same hidden library and the same built-in key.",
+          "source": "https://petsymposium.org/foci/2025/foci-2025-0008.pdf"
+        }
+      ],
+      "hosts": ["xvpn.io"]
+    },
+    {
+      "id": "purevpn",
+      "name": "PureVPN",
+      "owner": "GZ Systems Ltd, British Virgin Islands",
+      "verdict": "avoid",
+      "summary": "Advertised no logs, then told the FBI which home and office a customer had connected from. It has since had its no-logs policy audited.",
+      "evidence": [
+        {
+          "when": "2017-10",
+          "what": "An FBI affidavit in a cyberstalking case records that PureVPN was able to tell that its service had been used by the same customer from two addresses, his home and his workplace. Its marketing at the time promised no logs.",
+          "source": "https://torrentfreak.com/purevpn-logs-helped-fbi-net-alleged-cyberstalker-171009/"
+        },
+        {
+          "when": "2025-09",
+          "what": "PureVPN confirmed that its Linux apps let IPv6 traffic out around the tunnel after a network change, and wiped the user's own firewall rules when connecting.",
+          "source": "https://www.purevpn.com/blog/security-advisory-linux-client-ipv6-leak-firewall-rule-reset/"
+        },
+        {
+          "when": "2020-10",
+          "what": "PureVPN has since had its no-logs policy audited twice, first by Altius IT and then, in October 2020, by KPMG.",
+          "source": "https://www.purevpn.com/blog/kpmg-validates-purevpn-no-log-claims/"
+        }
+      ],
+      "hosts": ["purevpn.com", "purevpn.net", "pointtoserver.com", "ptoserver.com"]
+    },
+    {
+      "id": "avast",
+      "name": "Avast SecureLine VPN and AVG Secure VPN",
+      "also": ["Avast SecureLine", "AVG Secure VPN", "AVG VPN"],
+      "owner": "Avast, part of Gen Digital",
+      "verdict": "avoid",
+      "summary": "Run by Avast, which apologised in 2020 for selling its users' data through a subsidiary and paid $16.5 million to settle US charges over it. Neither the apology nor the charges named the VPN products.",
+      "evidence": [
+        {
+          "when": "2020-01",
+          "what": "Avast's chief executive apologised for what he called Avast's sale of user data through its subsidiary Jumpshot, which was fed with data from Avast's antivirus products, and shut Jumpshot down.",
+          "source": "https://blog.avast.com/a-message-from-ceo-ondrej-vlcek"
+        },
+        {
+          "when": "2024-06",
+          "what": "The US Federal Trade Commission made Avast pay $16.5 million and banned it from selling browsing data for advertising, to settle charges that it had sold, through Jumpshot, browsing data collected by its antivirus and browser extensions. Avast neither admitted nor denied the charges. The order does not name the VPN products.",
+          "source": "https://www.ftc.gov/news-events/news/press-releases/2024/06/ftc-finalizes-order-avast-banning-it-selling-or-licensing-web-browsing-data-advertising-requiring-it"
+        }
+      ],
+      "hosts": ["avast.com", "avg.com"]
+    },
+    {
+      "id": "hotspot-shield",
+      "name": "Hotspot Shield",
+      "also": ["AnchorFree"],
+      "owner": "Point Wild since December 2024. Made by AnchorFree, and later a brand of Pango Group",
+      "verdict": "avoid",
+      "summary": "Its free app put tracking code into the pages users loaded and rerouted their shopping through its advertising partners.",
+      "evidence": [
+        {
+          "when": "2016-11",
+          "what": "A study of 283 Android VPN apps found that AnchorFree's free Hotspot Shield app injected JavaScript for advertising and tracking into web pages, and redirected requests for shopping sites through partner networks.",
+          "source": "https://research.csiro.au/isp/wp-content/uploads/sites/106/2016/08/paper-1.pdf"
+        },
+        {
+          "when": "2017-08",
+          "what": "The Center for Democracy & Technology asked the Federal Trade Commission to investigate Hotspot Shield for undisclosed data sharing and traffic redirection. This was a complaint; no order followed that we know of.",
+          "source": "https://cdt.org/insights/cdts-complaint-to-the-ftc-on-hotspot-shield-vpn/"
+        },
+        {
+          "when": "2018-01",
+          "what": "A flaw in the app let an attacker with no login learn whether the VPN was on, which server it was using and what the user's real address was (CVE-2018-6460).",
+          "source": "https://nvd.nist.gov/vuln/detail/CVE-2018-6460"
+        },
+        {
+          "when": "2024-09",
+          "what": "Aura split off Pango Group, with Hotspot Shield and Betternet among its brands, as a company of its own.",
+          "source": "https://www.aura.com/press/release/aura-splits-into-two-world-class-online-safety-companies"
+        },
+        {
+          "when": "2024-12",
+          "what": "Pango Group and Total Security merged to form Point Wild, which lists Hotspot Shield among its brands.",
+          "source": "https://www.pointwild.com/news/pango-group-merges-with-total-security-combined-company-rebranded-point-wild/"
+        }
+      ],
+      "hosts": ["hotspotshield.com", "anchorfree.com", "anchorfree.us"]
+    },
+    {
+      "id": "kaspersky-vpn",
+      "name": "Kaspersky VPN Secure Connection",
+      "also": ["Kaspersky Secure Connection"],
+      "owner": "Kaspersky, Russia",
+      "verdict": "avoid",
+      "summary": "The only one of ten VPN services to start blocking the sites on Russia's blacklist when the regulator demanded it. The other nine ignored or refused the demand.",
+      "evidence": [
+        {
+          "when": "2019-07",
+          "what": "Russia's regulator demanded that ten VPN services block the sites on its register of banned sites. Only Kaspersky agreed, and the rest ignored or refused the demand. A digital rights group reported that Kaspersky's VPN had begun blocking the listed sites.",
+          "source": "https://torrentfreak.com/kaspersky-vpn-now-blocks-pirate-sites-in-russia-190703/"
+        },
+        {
+          "when": "2019-07",
+          "what": "Kaspersky said it complies with the laws of every country it operates in, Russia included, and that the requirement applies only to use of the VPN inside Russia.",
+          "source": "https://www.rferl.org/a/kaspersky-complies-with-kremlin-blacklist-as-other-vpn-services-remain-defiant/30033423.html"
+        },
+        {
+          "when": "2024-06",
+          "what": "The US Commerce Department barred Kaspersky from selling its software in the United States, on national security grounds.",
+          "source": "https://www.bis.gov/kaspersky"
+        }
+      ],
+      "hosts": ["kaspersky.com"]
+    },
+    {
+      "id": "hola",
+      "name": "Hola",
+      "also": ["Hola VPN"],
+      "owner": "Hola, Israel",
+      "verdict": "avoid",
+      "summary": "Its free users' internet connections are resold to the paying customers of a proxy network that Hola started (Luminati, now Bright Data).",
+      "evidence": [
+        {
+          "when": "2015-05",
+          "what": "An attack on the site 8chan came through the connections of Hola's free users, which Hola sold through its service Luminati. Hola's founder confirmed the attacker had been a Luminati customer.",
+          "source": "https://www.theregister.co.uk/2015/05/29/hola_vpn_used_8chan_takedown_botnet_or_not/"
+        },
+        {
+          "when": "2015-05",
+          "what": "Researchers published flaws in Hola's software that let websites track its users and, in some versions, run code on their machines.",
+          "source": "https://www.csoonline.com/article/2928346/users-of-free-vpn-hola-vulnerable-to-hacking-researchers-warn.html"
+        },
+        {
+          "when": "2026",
+          "what": "Wikipedia's article on Hola says that users of the free service agree to become peers in the Bright Data proxy network and paying users do not, and that Hola sold a majority of Luminati, since renamed Bright Data, in 2017.",
+          "source": "https://en.wikipedia.org/wiki/Hola_(VPN)"
+        }
+      ],
+      "hosts": ["hola.org"]
+    },
+    {
+      "id": "urban-vpn",
+      "name": "Urban VPN",
+      "also": ["1ClickVPN", "Urban VPN Proxy"],
+      "owner": "Urban Cyber Security, an affiliate of the data broker BiScience",
+      "verdict": "avoid",
+      "summary": "Belongs to a data broker. Researchers found it collecting users' browsing histories for the broker to sell, and later their conversations with AI chatbots.",
+      "evidence": [
+        {
+          "when": "2025-01",
+          "what": "A security researcher documented that Urban VPN and 1ClickVPN send users' browsing histories, tied to a lasting device ID, to BiScience, a data broker that owns Urban VPN's maker and sells the data.",
+          "source": "https://palant.info/2025/01/13/biscience-collecting-browsing-history-under-false-pretenses/"
+        },
+        {
+          "when": "2025-12",
+          "what": "Researchers reported that four browser extensions from Urban VPN's maker, among them Urban VPN Proxy and 1ClickVPN Proxy and with more than 8 million users between them, captured the text of users' conversations with ChatGPT, Claude, Gemini and other AI chatbots and sent it to Urban VPN's servers, whether or not the VPN was switched on.",
+          "source": "https://www.theregister.com/2025/12/16/chrome_edge_privacy_extensions_quietly/"
+        }
+      ],
+      "hosts": ["urban-vpn.com"]
+    },
+    {
+      "id": "turbo-vpn",
+      "name": "Turbo VPN",
+      "also": ["VPN Proxy Master", "Snap VPN", "Thunder VPN", "Signal Secure VPN", "VPN Monster", "Robot VPN", "SuperNet VPN"],
+      "owner": "Innovative Connecting, Lemon Clove and Autumn Breeze, Singapore. Qihoo 360, a Chinese company under US sanctions, reported buying Lemon Clove, Autumn Breeze and Innovative Connecting's parent in 2019, and reported a sale in 2020",
+      "verdict": "avoid",
+      "summary": "A family of free apps from three Singapore companies that a sanctioned Chinese firm reported buying in 2019. Researchers found that eight of them share one operation and a built-in password that lets an eavesdropper read users' traffic.",
+      "evidence": [
+        {
+          "when": "2025-04",
+          "what": "The Tech Transparency Project found, from Qihoo 360's own annual report and company records, that in 2019 Qihoo 360 bought the companies behind Turbo VPN, VPN Proxy Master, Thunder VPN, Snap VPN and Signal Secure VPN. Qihoo 360 has been on the US Entity List since 2020. Its 2020 report says it sold a Project L, which the Project takes to be these companies, adding that company filings suggest a continuing connection.",
+          "source": "https://www.techtransparencyproject.org/articles/apple-offers-apps-with-ties-to-chinese-military"
+        },
+        {
+          "when": "2025-06",
+          "what": "Autumn Breeze, listed as the developer of Snap VPN, told the Tech Transparency Project that it operates independently and has no affiliation with Qihoo 360.",
+          "source": "https://www.techtransparencyproject.org/articles/spot-check-apple-and-google-still-have-a-chinese-vpn-problem"
+        },
+        {
+          "when": "2025",
+          "what": "Researchers found that Turbo VPN, VPN Proxy Master, Snap VPN and five sister apps, listed under three developers, share infrastructure and carry a built-in password, the same for every user of an app, so that anyone watching the network can decrypt what users send over the apps' Shadowsocks connections. The apps also looked up the postcode that the user's internet address maps to and uploaded it, although their privacy policies said they did not collect users' addresses.",
+          "source": "https://petsymposium.org/foci/2025/foci-2025-0008.pdf"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "xy-vpn",
+      "name": "XY VPN",
+      "also": ["Global VPN", "Melon VPN", "Super Z VPN", "VPN Inf", "3X VPN", "VPN ProMaster"],
+      "owner": "Matrix Mobile, Wildlook Tech and other developers presented as separate",
+      "verdict": "avoid",
+      "summary": "A family of free apps under different developers' names that share servers and built-in passwords, so an eavesdropper can read users' traffic.",
+      "evidence": [
+        {
+          "when": "2025",
+          "what": "Researchers found that XY VPN, Global VPN, Melon VPN, Super Z VPN, VPN Inf, 3X VPN and VPN ProMaster, listed under several developers, share code and the same servers, and use passwords built into the apps, which lets anyone watching the network decrypt users' traffic.",
+          "source": "https://petsymposium.org/foci/2025/foci-2025-0008.pdf"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "sensor-tower",
+      "name": "Luna VPN",
+      "also": ["Free and Unlimited VPN", "Sensor Tower"],
+      "owner": "Sensor Tower, an analytics company, which did not say so",
+      "verdict": "avoid",
+      "summary": "Secretly owned by an analytics company, and asked users to install a certificate that opened all their traffic to it.",
+      "evidence": [
+        {
+          "when": "2020-03",
+          "what": "BuzzFeed News found that the analytics company Sensor Tower had secretly owned at least 20 VPN and ad-blocking apps, Luna VPN and Free and Unlimited VPN among them, which asked users to install a root certificate. Sensor Tower confirmed that it owned them.",
+          "source": "https://www.buzzfeednews.com/article/craigsilverman/vpn-and-ad-blocking-apps-sensor-tower"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "actmobile",
+      "name": "Dash VPN",
+      "also": ["Dash Net", "DashVPN", "ActMobile"],
+      "owner": "ActMobile Networks",
+      "verdict": "avoid",
+      "summary": "Opened its users' encrypted connections with a certificate of its own without telling them why.",
+      "evidence": [
+        {
+          "when": "2016-11",
+          "what": "A study of 283 Android VPN apps found that DashVPN and DashNet, both from ActMobile, intercepted users' encrypted (TLS) connections with ActMobile's own certificate and did not tell users why. ActMobile acknowledged it to the researchers and said it had switched the default off.",
+          "source": "https://research.csiro.au/isp/wp-content/uploads/sites/106/2016/08/paper-1.pdf"
+        },
+        {
+          "when": "2021-10",
+          "what": "Have I Been Pwned lists 1.6 million email addresses from a database that a researcher found open on the internet and attributed to ActMobile. ActMobile denied the data was theirs, and the listing is marked unverified.",
+          "source": "https://haveibeenpwned.com/Breach/ActMobile"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "ufo-vpn",
+      "name": "UFO VPN",
+      "owner": "A Hong Kong company, with six apps under other names on the same servers",
+      "verdict": "avoid",
+      "summary": "Said it kept no logs. Researchers found its open database held records of users' connections and what they said were passwords in plain text.",
+      "evidence": [
+        {
+          "when": "2020-07",
+          "what": "Researchers found an open database shared by UFO VPN and six sister apps from Hong Kong (FAST VPN, Free VPN, Super VPN, Flash VPN, Secure VPN and Rabbit VPN): more than a billion records, with passwords in plain text, addresses and connection logs. The apps advertised that they kept no logs. UFO VPN said the values were session tokens, not passwords, and the researchers stood by their finding.",
+          "source": "https://www.theregister.com/2020/07/17/ufo_vpn_database/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "supervpn",
+      "name": "SuperVPN",
+      "owner": "Unclear. Two apps with this name are listed under separate developers; the researcher pointed to Qingdao Leyou Hudong Network Technology as the owner of the database",
+      "verdict": "avoid",
+      "summary": "An open database tied to SuperVPN apps held 360 million records, users' own IP addresses among them.",
+      "evidence": [
+        {
+          "when": "2023-05",
+          "what": "A researcher found an open database of 360 million records tied to SuperVPN apps: email addresses, users' original IP addresses, locations and records of the servers they used. Two apps named SuperVPN, under separate developers, are in the app stores.",
+          "source": "https://www.hackread.com/free-vpn-service-supervpn-leaks-user-records/"
+        },
+        {
+          "when": "2023-05",
+          "what": "The researcher wrote that all indications pointed to Qingdao Leyou Hudong Network Technology as the owner of the database, and that neither developer answered him.",
+          "source": "https://www.vpnmentor.com/news/report-super-vpn-breach/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "beanvpn",
+      "name": "BeanVPN",
+      "owner": "Not named in the report we cite",
+      "verdict": "avoid",
+      "summary": "Researchers reported an open database with more than 25 million connection records its privacy policy said it did not collect.",
+      "evidence": [
+        {
+          "when": "2022-06",
+          "what": "Researchers at Cybernews reported an open database with more than 25 million BeanVPN records: device IDs, addresses and connection times. BeanVPN's privacy policy said it collected neither addresses nor connection times. BeanVPN had not answered when this was reported.",
+          "source": "https://www.infosecurity-magazine.com/news/beanvpn-leaks-user-records/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "splitvpn",
+      "name": "SplitVPN",
+      "also": ["NotVPN"],
+      "owner": "A Russian service, formerly called NotVPN",
+      "verdict": "avoid",
+      "summary": "Said it never stored connection logs. A stolen database was reported to hold 58 million of them.",
+      "evidence": [
+        {
+          "when": "2026-07",
+          "what": "A database attributed to SplitVPN was put up on a crime forum. Researchers at Mysterium, who examined a copy, reported about 58 million connection-log entries, each recording when a device connected to which server. The service's marketing had said it never stored connection logs.",
+          "source": "https://securityaffairs.com/196197/security/vpn-breach-exposes-58-million-connection-logs-despite-no-logs-claims.html"
+        },
+        {
+          "when": "2026-07",
+          "what": "Have I Been Pwned lists 865,300 email addresses from the breach, along with IP addresses and partial payment card data.",
+          "source": "https://haveibeenpwned.com/Breach/SplitVPN"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "911-s5",
+      "name": "MaskVPN",
+      "also": ["DewVPN", "PaladinVPN", "ProxyGate", "ShieldVPN", "ShineVPN"],
+      "owner": "The operators of the 911 S5 botnet, under US sanctions since 2024",
+      "verdict": "avoid",
+      "summary": "Free VPNs that were the delivery vehicle of a botnet: they sold their users' machines to criminals as proxies.",
+      "evidence": [
+        {
+          "when": "2024-05",
+          "what": "The US Treasury sanctioned three people and three companies behind the 911 S5 botnet, which sold access to compromised computers as proxies. About 19 million addresses were compromised. It names MaskVPN and DewVPN as VPNs of the operation.",
+          "source": "https://home.treasury.gov/news/press-releases/jy2375"
+        },
+        {
+          "when": "2024-05",
+          "what": "The FBI said the botnet's backdoor was built into free VPN apps that came packaged with pirated games and software, and named them: MaskVPN, DewVPN, PaladinVPN, ProxyGate, ShieldVPN and ShineVPN.",
+          "source": "https://www.ic3.gov/PSA/2024/PSA240529"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "ipidea",
+      "name": "Galleon VPN",
+      "also": ["Radish VPN", "Door VPN"],
+      "owner": "The operators of the IPIDEA proxy network",
+      "verdict": "avoid",
+      "summary": "VPN apps run by the operators of a proxy network. Two of them quietly turned users' devices into its exits.",
+      "evidence": [
+        {
+          "when": "2026-01",
+          "what": "Google reported that Galleon VPN, Radish VPN and Door VPN belonged to the operators of IPIDEA, one of the largest residential proxy networks, and that Galleon VPN and Radish VPN enrolled the user's device as a proxy exit without clearly saying so. Google took legal action against the network.",
+          "source": "https://cloud.google.com/blog/topics/threat-intelligence/disrupting-largest-residential-proxy-network"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "proxylib",
+      "name": "Oko VPN",
+      "also": ["Lite VPN", "Byte Blade VPN", "Fast Fly VPN", "Fast Fox VPN", "Fast Line VPN", "Quick Flow VPN", "Swift Shield VPN", "Turbo Track VPN", "Turbo Tunnel VPN", "Yellow Flash VPN", "VPN Ultra", "Run VPN"],
+      "owner": "Various developer accounts on Google Play",
+      "verdict": "avoid",
+      "summary": "Free Android VPNs that turned the phone into a proxy for strangers' traffic without clear notice.",
+      "evidence": [
+        {
+          "when": "2024-03",
+          "what": "Security researchers found 28 apps on Google Play, 17 of them free VPNs starting with Oko VPN, that enrolled the phone as a node of a residential proxy network without clear notice. Google removed them.",
+          "source": "https://www.bleepingcomputer.com/news/security/free-vpn-apps-on-google-play-turned-android-phones-into-proxies/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "big-mama",
+      "name": "Big Mama VPN",
+      "owner": "Not named in the report we cite",
+      "verdict": "avoid",
+      "summary": "Sells access to its free users' home internet connections.",
+      "evidence": [
+        {
+          "when": "2024-12",
+          "what": "Big Mama VPN, a free Android app, was reported to sell access to its free users' home connections as a proxy network. Its FAQ and terms do say that paying customers' traffic is routed through free users' devices.",
+          "source": "https://www.tomsguide.com/computing/vpns/this-vpn-sells-access-to-peoples-home-internet-networks"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "onavo",
+      "name": "Onavo Protect",
+      "also": ["Facebook Onavo"],
+      "owner": "Facebook (Meta). Withdrawn in 2019",
+      "verdict": "avoid",
+      "summary": "Facebook's free VPN, used to watch which apps and sites its users spent time on. Gone since 2019.",
+      "evidence": [
+        {
+          "when": "2019-02",
+          "what": "Facebook withdrew Onavo Protect after reports that it used the VPN to study what its users did in other apps. Apple had already made Facebook remove it from the App Store.",
+          "source": "https://techcrunch.com/2019/02/21/facebook-removes-onavo/"
+        },
+        {
+          "when": "2023-07",
+          "what": "Australia's Federal Court ordered Facebook's owner to pay A$20 million for failing to disclose how Onavo would be used to collect data.",
+          "source": "https://en.wikipedia.org/wiki/Onavo"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "doublevpn",
+      "name": "DoubleVPN",
+      "owner": "Seized by police in 2021",
+      "verdict": "avoid",
+      "summary": "Advertised to ransomware gangs, then seized by police together with its customers' records.",
+      "evidence": [
+        {
+          "when": "2021-06",
+          "what": "Police from nine countries, led by the Netherlands, seized DoubleVPN's servers and domains. It had been advertised on crime forums to ransomware operators.",
+          "source": "https://www.eurojust.europa.eu/news/coordinated-action-cuts-access-vpn-service-used-ransomware-groups"
+        },
+        {
+          "when": "2021-06",
+          "what": "The notice police put on DoubleVPN's website said they had seized the personal information, logs and statistics that DoubleVPN kept about all of its customers.",
+          "source": "https://www.bleepingcomputer.com/news/security/doublevpn-servers-logs-and-account-info-seized-by-law-enforcement/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "vpnlab",
+      "name": "VPNLab.net",
+      "also": ["VPNLab"],
+      "owner": "Seized by police in 2022",
+      "verdict": "avoid",
+      "summary": "Used by ransomware gangs, then taken down by police, who kept its customer data.",
+      "evidence": [
+        {
+          "when": "2022-01",
+          "what": "Police in ten countries, working with Europol, took down the 15 servers of VPNLab.net.",
+          "source": "https://europol.europa.eu/media-press/newsroom/news/unhappy-new-year-for-cybercriminals-vpnlabnet-goes-offline"
+        },
+        {
+          "when": "2022-01",
+          "what": "VPNLab.net had been used by ransomware operators, and the customer data on the seized servers was to be examined by police.",
+          "source": "https://www.bleepingcomputer.com/news/security/europol-shuts-down-vpn-service-used-by-ransomware-groups/"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "safe-inet",
+      "name": "Safe-Inet",
+      "also": ["Insorg"],
+      "owner": "Seized by police in 2020",
+      "verdict": "avoid",
+      "summary": "Sold to ransomware and card-skimming gangs for a decade, then seized.",
+      "evidence": [
+        {
+          "when": "2020-12",
+          "what": "Police led by Germany's Reutlingen force, with Europol and agencies from around the world, took down Safe-Inet and seized its infrastructure in Germany, the Netherlands, Switzerland, France and the United States.",
+          "source": "https://www.europol.europa.eu/newsroom/news/cybercriminals%E2%80%99-favourite-vpn-taken-down-in-global-action"
+        },
+        {
+          "when": "2020-12",
+          "what": "Safe-Inet had sold VPN and hosting services to criminals for more than a decade. Its three domains were shut down.",
+          "source": "https://thehackernews.com/2020/12/cybercriminals-favorite-bulletproof-vpn.html"
+        }
+      ],
+      "hosts": []
+    },
+    {
+      "id": "first-vpn",
+      "name": "First VPN",
+      "also": ["1vpns"],
+      "owner": "Seized by police in 2026",
+      "verdict": "avoid",
+      "summary": "Advertised on crime forums. Police shut it down in 2026 and told its users they had been identified.",
+      "evidence": [
+        {
+          "when": "2026-05",
+          "what": "A French and Dutch investigation co-ordinated by Eurojust took down more than 33 servers and three domains of First VPN, which had been advertised on criminal forums. Its users were told they had been identified.",
+          "source": "https://www.eurojust.europa.eu/news/eurojust-coordinated-investigation-shuts-down-criminal-vpn-network"
+        }
+      ],
+      "hosts": []
+    }
+  ]
+}
