@@ -262,3 +262,28 @@ describe("errorLabel", () => {
     expect(errorLabel(undefined)).toBe("error");
   });
 });
+
+import { byokSecurityModel } from "../assistant";
+
+describe("own-key security model", () => {
+  it("defaults to Sonnet 5.5 and can be overridden", () => {
+    expect(byokSecurityModel({})).toBe("claude-sonnet-5-5");
+    expect(byokSecurityModel({ ANTHROPIC_BYOK_MODEL: "claude-opus-5-5" })).toBe("claude-opus-5-5");
+  });
+});
+
+describe("providerError on a rejected own key", () => {
+  const unauthorized = 'anthropic_401:{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}';
+  it("tells the user to replace their key, without a 401", () => {
+    const r = providerError(unauthorized, { ownKey: true });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("byok_key_rejected");
+    expect(r.body.reason).toContain("invalid x-api-key");
+    expect(r.body.reason).toContain("save it in AI settings");
+  });
+  it("keeps the generic error for the platform key", () => {
+    const r = providerError(unauthorized);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("provider_rejected");
+  });
+});
