@@ -42,6 +42,8 @@ td code{font-size:0.78rem;}
 footer{text-align:center;padding:40px;border-top:1px solid var(--glass-border);color:var(--text-secondary);font-size:0.75rem;}
 footer a{color:var(--accent-primary);text-decoration:none;margin:0 12px;}
 </style>
+    <script src="/js/on.js"></script>
+    <script src="/js/self-host-handlers.js"></script>
 </head>
 <body>
 <nav>
@@ -60,7 +62,7 @@ footer a{color:var(--accent-primary);text-decoration:none;margin:0 12px;}
 
   <h2>// DESKTOP APP <span class="tag easy">LINUX</span></h2>
   <p>The desktop app is C++ with Qt6. Build it from source; you need CMake, Ninja, and the Qt6 base and WebSockets development packages.</p>
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>git clone https://github.com/jakes1345/ShadowCypher.git
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button>git clone https://github.com/jakes1345/ShadowCypher.git
 cd ShadowCypher
 cmake -S shadowcypher-qt -B build -G Ninja
 cmake --build build
@@ -72,7 +74,7 @@ cmake --build build
 
   <h2>// GUARDIAN AGENT</h2>
   <p>A small Python program for machines where you don't run the desktop app. It scans the local network and reports devices and incidents to your dashboard. It still works, but it gets no new features.</p>
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>curl -sSL https://shadowcypher.site/agent/install.sh | bash
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button>curl -sSL https://shadowcypher.site/agent/install.sh | bash
 shadow-agent init
 shadow-agent run</pre>
   <p>Its settings are in <code>~/.shadowcypher/config.json</code>. Set <code>api_base</code> there to point it at your own backend.</p>
@@ -80,7 +82,7 @@ shadow-agent run</pre>
   <h2>// LOCAL AI (OLLAMA) <span class="tag med">OPTIONAL</span></h2>
   <p>Run the assistant on your own hardware so no question leaves your machine. Install <a href="https://ollama.com">Ollama</a>, then pull a model. A GPU or Apple Silicon makes it much faster.</p>
 
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># The suggested assistant model (4.9 GB)</span>
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button><span class="comment"># The suggested assistant model (4.9 GB)</span>
 ollama pull llama3.1:8b
 
 <span class="comment"># Short on memory? This one is half the size and about twice as fast</span>
@@ -98,14 +100,14 @@ ollama pull phi4-mini</pre>
   </table>
   <p>When you point your shadowcypher.site account at your own Ollama server, the assistant uses <code>llama3.1:8b</code> if it is installed, then <code>phi4-mini</code>, then whatever chat model is there. The desktop app uses the model set as <code>ollama/model</code> in its config, or the first one installed. To score another model yourself, run <code>npm run eval</code> in <code>backend/api</code>.</p>
   <p>Foundation-Sec is Cisco's security-tuned model. Its answers are mostly right but long, and the assistant is asked for one to three sentences, so it scores lower here. If you want it anyway, do not rely on a plain <code>ollama pull</code>: the published file carries no chat template, so the model never receives its instructions. Create it from our model file instead:</p>
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>curl -fsSLO https://shadowcypher.site/ollama/foundation-sec.modelfile
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button>curl -fsSLO https://shadowcypher.site/ollama/foundation-sec.modelfile
 ollama create foundation-sec -f foundation-sec.modelfile</pre>
   <p>Llama 3.1 and Foundation-Sec are Built with Llama, under the Llama 3.1 Community License. Phi-4-mini is under the MIT licence.</p>
 
   <h2>// SELF-HOST THE BACKEND (OPTIONAL)</h2>
   <p>The backend API is a Cloudflare Worker with a Supabase database. You can deploy your own copy.</p>
 
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button>cd backend/api
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button>cd backend/api
 npm install
 
 <span class="comment"># Required secrets</span>
@@ -121,7 +123,7 @@ npx wrangler deploy</pre>
   <div class="warn">You need your own Supabase project, with the SQL files in <code>backend/api/migrations</code> applied in order, a Neon database for the mirror, and Resend for email. Billing needs Stripe keys and the hosted assistant needs an Anthropic key; both are optional. You also need to replace the storage and domain settings in <code>wrangler.toml</code> with your own.</div>
 
   <h2>// UPDATES</h2>
-  <pre><button class="copy-btn" onclick="copyPre(this)">copy</button><span class="comment"># Desktop app</span>
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button><span class="comment"># Desktop app</span>
 git pull &amp;&amp; cmake --build build
 
 <span class="comment"># Guardian agent</span>
@@ -143,15 +145,6 @@ shadow-agent update</pre>
   </div>
 </footer>
 
-<script>
-function copyPre(btn) {
-  const pre = btn.parentElement;
-  const text = pre.innerText.replace('copy\n','').replace(/copy$/,'').trim();
-  navigator.clipboard.writeText(text).then(() => {
-    btn.textContent = 'copied';
-    setTimeout(() => btn.textContent = 'copy', 2000);
-  });
-}
-</script>
+<script src="/js/self-host.js"></script>
 </body>
 </html>
