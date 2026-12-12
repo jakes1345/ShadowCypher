@@ -63,6 +63,28 @@ jobs:
               bash /src/shadowos/tests/tor-first-stream-test.sh
             '
 
+      # shadow-vpn promises that with its lock on nothing leaves the machine
+      # except through the tunnel: not when the tunnel drops, not over IPv6,
+      # not to a resolver outside it, and not to a provider marked avoid. This
+      # measures it against three real WireGuard servers. WireGuard comes from
+      # the runner's kernel, which the container shares; without it the test
+      # fails, it does not skip. The runner's AppArmor holds wg to files in
+      # /etc/wireguard, inside the container too, as the profile ShadowOS has
+      # does. If the test fails, what AppArmor refused is printed after it.
+      - name: Test the VPN lock
+        run: |
+          sudo modprobe wireguard
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed nftables socat iproute2 iputils util-linux jq wireguard-tools openresolv tor
+              bash /src/shadowos/tests/shadow-vpn-test.sh
+            ' || {
+              sudo dmesg | grep "apparmor=\"DENIED\"" | tail -n 20
+              exit 1
+            }
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \
