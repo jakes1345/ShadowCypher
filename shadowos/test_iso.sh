@@ -84,7 +84,6 @@ section "3. JSON CONFIG VALIDATION"
 json_files=(
   "$AIRFS/etc/skel/.config/waybar/config.jsonc"
   "$AIRFS/etc/fastfetch/shadowos.jsonc"
-  "$AIRFS/etc/shadowos/install/archinstall.json"
 )
 for f in "${json_files[@]}"; do
   [[ -f "$f" ]] || continue
@@ -432,22 +431,27 @@ for css in "$AIRFS"/etc/skel/.config/waybar/style.css "$AIRFS"/etc/skel/.config/
   [[ "$open" == "$close" ]] && pass "$(basename "$css"): braces ($open/$close)" || fail "$(basename "$css"): unmatched braces"
 done
 
-# ── 19. Calamares config — required fields ────────────────────────────────
-section "19. CALAMARES CONFIG"
-cs="$AIRFS/etc/calamares/settings.conf"
-if [[ -f "$cs" ]]; then
-  for key in modules-search instances sequence branding; do
-    if grep -qE "^${key}:" "$cs"; then
-      pass "settings.conf has $key:"
-    else
-      warn "settings.conf missing $key:"
-    fi
-  done
-fi
-bd="$AIRFS/etc/calamares/branding/shadowos/branding.desc"
-if [[ -f "$bd" ]]; then
-  grep -qE 'componentName:.*shadowos' "$bd" && pass "branding.desc identifies as shadowos" || warn "branding.desc componentName unclear"
-fi
+# ── 19. Installer — its parts are all there ───────────────────────────────
+section "19. INSTALLER"
+for f in \
+  usr/local/bin/shadowos-install \
+  usr/local/bin/shadowos-install-to-disk \
+  usr/share/applications/install-shadowos.desktop \
+  usr/share/polkit-1/actions/org.shadowcypher.installer.policy \
+  etc/polkit-1/rules.d/48-shadowos-live.rules \
+  etc/sddm.conf.d/live-autologin.conf
+do
+  [[ -f "$AIRFS/$f" ]] && pass "$f" || fail "missing: $f"
+done
+# Each of these exists on the live medium only; the installer has to know.
+for f in \
+  /etc/sddm.conf.d/live-autologin.conf \
+  /etc/polkit-1/rules.d/48-shadowos-live.rules \
+  /usr/share/applications/install-shadowos.desktop
+do
+  grep -qxF "    $f" "$AIRFS/usr/local/bin/shadowos-install-to-disk" \
+    && pass "the installer leaves out $f" || fail "the installer would copy $f to the disk"
+done
 
 # ── 20. os-release identification ──────────────────────────────────────────
 section "20. OS IDENTITY"

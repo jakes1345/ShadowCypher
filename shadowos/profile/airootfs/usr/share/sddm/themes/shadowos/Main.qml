@@ -11,7 +11,8 @@ Rectangle {
     property string fg: "#e6edf3"
     property string muted: "#8b949e"
     property string panel: "#0d1117"
-    property bool liveDemo: userModel && userModel.lastUser === "shadow"
+    // Set when a login is refused, cleared by the next key.
+    property bool refused: false
 
     Image {
         anchors.fill: parent
@@ -91,27 +92,6 @@ Rectangle {
         onTriggered: clock.text = Qt.formatDateTime(new Date(), "HH:mm · ddd MMM d")
     }
 
-    // Live ISO demo banner
-    Rectangle {
-        visible: root.liveDemo
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: topBar.bottom
-        anchors.topMargin: 16
-        width: liveText.width + 32
-        height: 34
-        radius: 17
-        color: "#332196f3"
-        border.color: "#552196f3"
-        border.width: 1
-        Text {
-            id: liveText
-            anchors.centerIn: parent
-            text: "Live demo  ·  user shadow  ·  password shadow  ·  install for your own account"
-            color: "#79c0ff"
-            font.pixelSize: 11
-        }
-    }
-
     // Login card
     Rectangle {
         id: loginCard
@@ -120,8 +100,8 @@ Rectangle {
         anchors.centerIn: parent
         radius: 16
         color: "#ee0d1117"
-        border.color: pwd.activeFocus ? root.accent : "#22ffffff"
-        border.width: pwd.activeFocus ? 2 : 1
+        border.color: root.refused ? "#ff6b6b" : (pwd.activeFocus || who.activeFocus ? root.accent : "#22ffffff")
+        border.width: pwd.activeFocus || who.activeFocus ? 2 : 1
 
         Column {
             id: loginCol
@@ -146,12 +126,46 @@ Rectangle {
 
             Item { width: 1; height: 4 }
 
-            Text {
-                text: userModel && userModel.lastUser ? userModel.lastUser : "shadow"
-                color: root.accent
-                font.pixelSize: 15
-                font.bold: true
-                anchors.horizontalCenter: parent.horizontalCenter
+            // The account: the one that logged in last, or the first one there is
+            // on a system nobody has logged in to yet. It can be typed over, so
+            // any account can log in.
+            Rectangle {
+                id: whoBox
+                width: parent.width
+                height: 48
+                radius: 10
+                color: "#161b22"
+                border.color: who.activeFocus ? root.accent : "#33ffffff"
+                border.width: 1
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Account name"
+                    color: root.muted
+                    font.pixelSize: 14
+                    visible: who.text.length === 0
+                }
+
+                TextInput {
+                    id: who
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    verticalAlignment: TextInput.AlignVCenter
+                    clip: true
+                    color: root.accent
+                    selectionColor: root.accent
+                    selectedTextColor: root.panel
+                    font.pixelSize: 15
+                    font.bold: true
+                    inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                    KeyNavigation.tab: pwd
+                    KeyNavigation.backtab: pwd
+                    onTextEdited: root.refused = false
+                    onAccepted: pwd.forceActiveFocus()
+                }
             }
 
             Rectangle {
@@ -170,7 +184,7 @@ Rectangle {
                     text: "Password"
                     color: root.muted
                     font.pixelSize: 14
-                    visible: pwd.text.length === 0 && !pwd.activeFocus
+                    visible: pwd.text.length === 0
                 }
 
                 TextInput {
@@ -180,10 +194,13 @@ Rectangle {
                     anchors.rightMargin: 14
                     verticalAlignment: TextInput.AlignVCenter
                     echoMode: TextInput.Password
+                    clip: true
                     color: root.fg
                     selectionColor: root.accent
                     font.pixelSize: 14
-                    focus: true
+                    KeyNavigation.tab: who
+                    KeyNavigation.backtab: who
+                    onTextEdited: root.refused = false
                     onAccepted: {
                         // Find shadowos session index, fall back to 0
                         var idx = 0
@@ -194,19 +211,18 @@ Rectangle {
                             }
                         }
                         sddm.login(
-                            userModel && userModel.lastUser ? userModel.lastUser : "shadow",
+                            who.text,
                             text,
                             idx
                         )
                     }
-                    Component.onCompleted: forceActiveFocus()
                 }
             }
 
             Text {
-                text: "Enter to unlock  ·  Hyprland session"
-                color: root.muted
-                opacity: 0.7
+                text: root.refused ? "That name and password were not accepted" : "Enter to log in  ·  Hyprland session"
+                color: root.refused ? "#ff6b6b" : root.muted
+                opacity: root.refused ? 1.0 : 0.7
                 font.pixelSize: 10
                 anchors.horizontalCenter: parent.horizontalCenter
             }
@@ -223,12 +239,27 @@ Rectangle {
         font.letterSpacing: 1
     }
 
+    // The accounts there are to log in to, for the name to start with.
+    Repeater {
+        id: accounts
+        model: userModel
+        Item { property string name: model.name }
+    }
+
+    Component.onCompleted: {
+        var name = userModel && userModel.lastUser ? userModel.lastUser : ""
+        if (name === "" && accounts.count > 0) name = accounts.itemAt(0).name
+        who.text = name
+        if (name === "") who.forceActiveFocus()
+        else pwd.forceActiveFocus()
+    }
+
     Connections {
         target: sddm
         function onLoginFailed() {
             pwd.text = ""
+            root.refused = true
             pwd.forceActiveFocus()
-            loginCard.border.color = "#ff6b6b"
         }
     }
 }

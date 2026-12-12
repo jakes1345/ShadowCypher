@@ -1,16 +1,62 @@
-#!/bin/bash
-# shadowos-install — launch the Calamares GUI installer (live session only)
-set -e
+#!/usr/bin/env bash
+# shadowos-install — start the ShadowOS installer. Live medium only.
+#
+# Started from the desktop, it hands over to root through polkit, which on the
+# live medium asks for no password (/etc/polkit-1/rules.d/48-shadowos-live.rules).
+# pkexec gives the program it starts a clean environment, so the address of the
+# desktop session travels as arguments and is checked again on the root side.
+#
+# Without a desktop, or over SSH, use the program behind the window directly:
+#     sudo shadowos-install-to-disk --help
+set -euo pipefail
 
-if ! command -v calamares >/dev/null 2>&1; then
-    notify-send -u critical "ShadowOS Installer" "calamares not found — boot from the live ISO to install." 2>/dev/null || true
-    echo "Error: calamares is not installed. Boot from the ShadowOS live ISO to use the installer." >&2
+INSTALLER=/usr/local/bin/shadowos-installer
+
+fail() {
+    notify-send -u critical "Install ShadowOS" "$1" 2> /dev/null || true
+    echo "shadowos-install: $1" >&2
     exit 1
+}
+
+[[ -e /etc/shadowos/live-iso ]] || fail "This runs from the ShadowOS live medium only."
+[[ -x "$INSTALLER" ]] || fail "The installer is missing from this medium."
+
+if (( EUID != 0 )); then
+    [[ -n "${WAYLAND_DISPLAY:-}" ]] \
+        || fail "No desktop session here. Use: sudo shadowos-install-to-disk --help"
+    exec pkexec /usr/local/bin/shadowos-install \
+        --wayland "$WAYLAND_DISPLAY" --hyprland "${HYPRLAND_INSTANCE_SIGNATURE:-}"
 fi
 
-# Calamares must run as root
-if [[ $EUID -ne 0 ]]; then
-    exec pkexec /usr/local/bin/shadowos-install "$@"
-fi
+# Root from here on.
+wayland=""
+hyprland=""
+while (( $# )); do
+    case "$1" in
+        --wayland)  wayland=${2:-};  shift 2 ;;
+        --hyprland) hyprland=${2:-}; shift 2 ;;
+        *) fail "unknown option: $1" ;;
+    esac
+done
 
-exec calamares -style fusion "$@"
+uid=${PKEXEC_UID:-${SUDO_UID:-}}
+[[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 ]] \
+    || fail "Start the installer from the desktop session, or use shadowos-install-to-disk."
+runtime=/run/user/$uid
+
+if [[ -z "$wayland" ]]; then
+    for socket in "$runtime"/wayland-[0-9]*; do
+        [[ -S "$socket" ]] && { wayland=${socket##*/}; break; }
+    done
+fi
+[[ "$wayland" =~ ^wayland-[0-9]+$ && -S "$runtime/$wayland" ]] \
+    || fail "The desktop session's display was not found."
+# Lets the installer switch the session's keyboard layout. Without it the
+# installer still works; the layout then changes with the installed system.
+[[ "$hyprland" =~ ^[A-Za-z0-9_]+$ && -d "$runtime/hypr/$hyprland" ]] || hyprland=""
+
+export XDG_RUNTIME_DIR=$runtime WAYLAND_DISPLAY=$wayland QT_QPA_PLATFORM=wayland
+if [[ -n "$hyprland" ]]; then
+    export HYPRLAND_INSTANCE_SIGNATURE=$hyprland
+fi
+exec "$INSTALLER"

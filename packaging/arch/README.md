@@ -106,7 +106,7 @@ sudo shadowos-harden undo
 
 Some of what the ISO does would break a system that was not installed from it:
 
-- **The installer.** Calamares, its configuration, its polkit action and the "Install ShadowOS" menu entry belong to the live medium.
+- **The installer.** `shadowos-install`, `shadowos-install-to-disk`, the polkit action and the "Install ShadowOS" menu entry belong to the live medium.
 - **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-ins** are written for the live session: one allows password logins, the other lets only a user called `shadow` in. `shadowos-harden` is how an installed system gets both.
 - **The process limit.** The ISO caps every user at 1024 processes, which a browser and an IDE together can exceed.
 - **`/etc/hostname`.** The ISO's names the live system.

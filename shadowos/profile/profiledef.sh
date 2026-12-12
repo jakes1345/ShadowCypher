@@ -45,6 +45,7 @@ file_permissions=(
   ["/usr/local/bin/shadowos-firstboot"]="0:0:0755"
   ["/usr/local/bin/shadowos-session-start"]="0:0:0755"
   ["/usr/local/bin/shadowos-install"]="0:0:0755"
+  ["/usr/local/bin/shadowos-install-to-disk"]="0:0:0755"
   ["/usr/local/bin/shadowos-welcome"]="0:0:0755"
   ["/usr/local/bin/shadowos-tour"]="0:0:0755"
   ["/usr/local/bin/shadowos-secureboot"]="0:0:0755"

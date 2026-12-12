@@ -1,6 +1,6 @@
 #pragma once
-#include <QWidget>
 #include <QLabel>
+#include <QWidget>
 #include "../InstallState.h"
 
 class SummaryPage : public QWidget {
@@ -12,10 +12,11 @@ public:
 private:
     InstallState* m_state;
     QLabel*       m_disk;
-    QLabel*       m_luks;
+    QLabel*       m_encrypt;
     QLabel*       m_user;
     QLabel*       m_host;
-    QLabel*       m_profile;
+    QLabel*       m_keyboard;
     QLabel*       m_locale;
     QLabel*       m_tz;
+    QLabel*       m_warning;
 };

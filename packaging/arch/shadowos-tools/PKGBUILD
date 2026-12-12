@@ -46,7 +46,8 @@ sha256sums=()
 # Everything else there is packaged, so a script added to the ISO reaches
 # installed systems without anyone remembering to list it here.
 _live_only=(
-    shadowos-install            # starts Calamares, which only the ISO has
+    shadowos-install            # starts the installer, which only the ISO has
+    shadowos-install-to-disk    # the installer itself: copies the live image to a disk
     shadowos-live-login-fix.sh  # autologin for the live user
 )
 

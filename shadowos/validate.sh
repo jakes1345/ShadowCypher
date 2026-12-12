@@ -97,7 +97,9 @@ required=(
     polkit-kde-agent
     qt6-base qt6-wayland qt6-websockets tor iptables polkit
     git curl wget jq
-    calamares
+    # What shadowos-install-to-disk runs
+    arch-install-scripts squashfs-tools util-linux parted dosfstools e2fsprogs
+    cryptsetup grub efibootmgr mkinitcpio
 )
 for pkg in "${required[@]}"; do
     if ! grep -qx "$pkg" "$PKGS" 2>/dev/null; then

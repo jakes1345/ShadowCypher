@@ -26,3 +26,6 @@ pkg-cache/
 profile/airootfs/usr/lib/shadowos/tor/
 profile/airootfs/usr/share/shadowos/tor/pt_config.json
 profile/airootfs/usr/share/licenses/shadowos-tor-transports/
+
+# Built and put into the tree by build.sh, from installer/
+profile/airootfs/usr/local/bin/shadowos-installer
