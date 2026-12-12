@@ -4,7 +4,7 @@
   Strict-Transport-Security: max-age=31536000
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.shadowcypher.site wss://api.shadowcypher.site https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none';
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://api.shadowcypher.site wss://api.shadowcypher.site https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none';
 
 # The marketing homepage has no inline scripts. Browsers enforce both policies,
 # so this one only needs to narrow script-src.
@@ -19,4 +19,4 @@
 # addresses it hides from scrapers. A page that loads a script from a new
 # folder must add the folder here (site_policy.test.ts fails until it does).
 https://shadowcypher.site/*
-  Content-Security-Policy: script-src 'unsafe-inline' 'wasm-unsafe-eval' https://shadowcypher.site/js/ https://shadowcypher.site/vendor/ https://shadowcypher.site/sw.js https://shadowcypher.site/cdn-cgi/scripts/
+  Content-Security-Policy: script-src 'wasm-unsafe-eval' https://shadowcypher.site/js/ https://shadowcypher.site/vendor/ https://shadowcypher.site/sw.js https://shadowcypher.site/cdn-cgi/scripts/
