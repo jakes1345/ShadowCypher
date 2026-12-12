@@ -93,9 +93,5 @@ package() {
     find "$pkgdir/etc/shadowos/modes" -type f -exec chmod 644 {} +
     find "$pkgdir/etc/shadowos/modes" -name '*.sh' -exec chmod 755 {} +
 
-    # Install config defaults
-    cp -r "$AIROOTFS/etc/shadowos/install" "$pkgdir/etc/shadowos/install"
-    chmod -R u=rwX,go=rX "$pkgdir/etc/shadowos/install"
-
     use_packaged_script_paths
 }
