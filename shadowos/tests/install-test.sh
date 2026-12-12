@@ -8,10 +8,10 @@
 # a disk starts too, and is what the installer says it is. Two machines run,
 # one after the other:
 #
-#   1. The ISO on a USB stick, a blank NVMe disk, and a disk too small to
-#      install to. On the live system the installer's window is opened the way
-#      the desktop opens it, and the installation is run the way the window
-#      runs it. What is checked is in install-test-medium.sh.
+#   1. The ISO on a USB stick, a blank disk, and a disk too small to install
+#      to. On the live system the installer's window is opened the way the
+#      desktop opens it, and the installation is run the way the window runs
+#      it. What is checked is in install-test-medium.sh.
 #   2. The disk alone, with the same firmware. Boot loader, kernel and first
 #      start run as they will for the person who installed it, and the system
 #      is checked from the inside. What is checked is in
@@ -27,6 +27,9 @@
 #
 #   INSTALL_TEST_FIRMWARE=uefi|bios   default: UEFI where OVMF is installed
 #   INSTALL_TEST_ENCRYPT=yes|no       default: yes
+#
+# The blank disk is an NVMe drive in the UEFI machine and a SATA disk in the
+# BIOS one, so each way of naming partitions gets a run.
 #
 # Needs qemu-system-x86_64, and 12 GB free where temporary files go (TMPDIR).
 # With KVM a run takes some ten minutes. Without it both machines are
@@ -104,7 +107,21 @@ elif [[ $want == uefi ]]; then
 else
     booted=bios
 fi
-echo "Firmware: ${booted^^}. Disk encryption: $encrypt."
+# The machine's own disk: an NVMe drive with UEFI, a SATA disk with a BIOS,
+# which is what a computer with a BIOS has. The two name their partitions
+# differently (nvme0n1p2, sda2). QEMU's BIOS could not start an NVMe drive
+# here in any case: in a machine with this much memory it gives the drive's
+# controller an address above 4 GB, where the BIOS itself cannot reach, and
+# then finds no disk to start from.
+# own_disk <its place in the boot order>: the device for QEMU.
+if [[ $booted == uefi ]]; then
+    connection=nvme
+    own_disk() { echo "nvme,drive=disk,serial=shadowos-install-test,bootindex=$1"; }
+else
+    connection=sata
+    own_disk() { echo "ide-hd,drive=disk,bus=ide.0,serial=shadowos-install-test,bootindex=$1"; }
+fi
+echo "Firmware: ${booted^^}. Disk: ${connection^^}. Disk encryption: $encrypt."
 
 # The disk to install to, and one the installer has to turn down. Both are
 # sparse files: they take the room of what is written to them.
@@ -129,6 +146,7 @@ credential() {
 cat > "$work/settings" << EOF
 patience=$patience
 firmware=$booted
+connection=$connection
 encrypt=$encrypt
 username=river
 password='paper-Lantern 7'
@@ -273,17 +291,16 @@ failed() {
 
 # ── 1. The installation ──────────────────────────────────────────────────────
 # The ISO is a USB stick here, which is what most people start it from, and
-# the one disk in the machine the installer must never offer. The machine's
-# own disk is an NVMe drive, whose partitions are named differently from a
-# SATA disk's. snapshot=on: what the machine writes to the stick goes to a
-# temporary file, and the ISO stays as it is.
+# the one disk in the machine the installer must never offer. snapshot=on:
+# what the machine writes to the stick goes to a temporary file, and the ISO
+# stays as it is.
 hand "$on_medium"
 machine medium "ShadowOS install test, on the installation medium" 30 240 \
     -device qemu-xhci \
     -drive "if=none,id=stick,format=raw,snapshot=on,file=$iso" \
     -device usb-storage,drive=stick,removable=on,bootindex=0 \
     -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
-    -device nvme,drive=disk,serial=shadowos-install-test,bootindex=1 \
+    -device "$(own_disk 1)" \
     -drive "if=virtio,format=raw,file=$work/small.img" \
     || failed
 
@@ -292,8 +309,8 @@ hand "$on_disk"
 [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
 machine installed "ShadowOS install test, on the installed system" 15 90 \
     -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
-    -device nvme,drive=disk,serial=shadowos-install-test,bootindex=0 \
+    -device "$(own_disk 0)" \
     || failed
 
 echo
-echo "ShadowOS installed and started from its disk: $booted firmware, encryption $encrypt."
+echo "ShadowOS installed and started from its disk: $booted firmware, $connection disk, encryption $encrypt."

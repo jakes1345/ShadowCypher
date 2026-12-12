@@ -13,7 +13,8 @@
 #     disk closed, with nothing of the live session's secrets on it.
 #
 # The machine has three disks: the USB stick the live system runs from, a
-# blank NVMe drive, and a virtio disk too small to install to.
+# blank disk (NVMe or SATA: install-test.sh says which), and a virtio disk too
+# small to install to.
 set -uo pipefail
 # Nothing here may wait for a key: no pagers, and no colours for a log.
 export PAGER=cat SYSTEMD_PAGER=cat SYSTEMD_COLORS=0 NO_COLOR=1 TERM=dumb LC_ALL=C
@@ -80,12 +81,12 @@ disk_of() { lsblk -nrspo NAME,TYPE "$1" 2> /dev/null | awk '$2 == "disk" { print
 # only <connection>: the one disk in this machine attached that way.
 only() { lsblk -dnrpo NAME,TYPE,TRAN | awk -v t="$1" '$2 == "disk" && $3 == t { print $1 }'; }
 stick=$(disk_of "$(findmnt -no SOURCE /run/archiso/bootmnt 2> /dev/null)")
-target=$(only nvme) small=$(only virtio)
+target=$(only "$connection") small=$(only virtio)
 expect "it runs from the USB stick"                        "$(lsblk -dnro TRAN "${stick:-/dev/null}" 2> /dev/null)" usb
 if [[ -b $target && -b $small && $target != *$'\n'* && $small != *$'\n'* ]]; then
     ok "the machine's own disk is $target, and the small one is $small"
 else
-    bad "the machine has one NVMe drive and one small virtio disk" "$(lsblk -dnpo NAME,TYPE,TRAN,SIZE 2>&1)"
+    bad "the machine has one ${connection^^} disk and one small virtio disk" "$(lsblk -dnpo NAME,TYPE,TRAN,SIZE 2>&1)"
     finish
 fi
 
