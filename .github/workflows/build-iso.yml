@@ -85,6 +85,24 @@ jobs:
               exit 1
             }
 
+      # Outside privacy and ghost mode every name is looked up by
+      # dnscrypt-proxy. This runs the dnscrypt-proxy the ISO will ship on the
+      # file the ISO will ship: that it reads it, that it starts with no
+      # network, and that every resolver in the file answers. The last part
+      # asks the real resolvers, and fails the day one of them is gone or
+      # shows another key than the file has for it.
+      # It also has openresolv, on the settings the ISO will ship, take in a VPN
+      # tunnel's resolver and give it up again.
+      - name: Test the DNS resolver
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed dnscrypt-proxy openresolv iproute2 bind
+              bash /src/shadowos/tests/dns-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \
@@ -109,6 +127,37 @@ jobs:
               # Export ISO to shared output directory
               cp out/*.iso /iso-out/
             '
+
+      # The tests above each check one part, in a container. This starts the
+      # ISO that was just built, the way a machine starts it, and checks the
+      # running system from the inside: that it boots at all, from UEFI and
+      # from BIOS, that nothing it starts fails, that the hardening it lists
+      # is in force, and that shadow-vpn and privacy mode hold where they are
+      # installed. An ISO that fails here is not uploaded or released.
+      #
+      # With KVM a boot and its checks take a few minutes. Without it the
+      # machine is emulated and one boot takes half an hour, so the BIOS boot
+      # is left to runners that have KVM.
+      - name: Boot the ISO and test it
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 ovmf
+          iso=$(ls /tmp/iso-out/*.iso)
+          sudo BOOT_TEST_FIRMWARE=uefi bash shadowos/tests/boot-test.sh "$iso" /tmp/boot-test/uefi
+          if [[ -e /dev/kvm ]]; then
+            sudo BOOT_TEST_FIRMWARE=bios bash shadowos/tests/boot-test.sh "$iso" /tmp/boot-test/bios
+          else
+            echo "::warning title=BIOS boot not tested::This runner has no KVM, so the ISO was only booted from UEFI."
+          fi
+
+      - name: Upload the boot test's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test-logs
+          path: /tmp/boot-test
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Generate checksums
         run: |

@@ -28,7 +28,9 @@ LibreWolf is the browser. Ollama is installed but holds no models until you run 
 
 - Every package repository must be signed, and the build stops on an unsigned package. Two packages come from BlackArch (Calamares and secure-delete); the installed system does not have that repository enabled.
 - NetworkManager does not run its connectivity check, so joining a network contacts nothing on its own. It does not send the hostname to DHCP servers and uses temporary IPv6 addresses.
-- DNS goes through dnscrypt-proxy to resolvers that publish a no-logging policy and do not filter (Quad9 unfiltered and Mullvad).
+- DNS goes through dnscrypt-proxy on `127.0.0.1` to Quad9's resolver without blocking, which validates DNSSEC and publishes a no-logging policy, over DNSCrypt and over HTTPS. `/etc/resolv.conf` names `127.0.0.1` only, and NetworkManager leaves it alone, so the resolver a network hands out is never asked. dnscrypt-proxy carries Quad9's addresses and keys in its own file: it downloads no list of resolvers, looks nothing up unencrypted to find one, and starts without a network. LibreWolf's own DNS over HTTPS is off, so the browser looks names up the same way. A VPN tunnel that names a resolver of its own has that one asked first, through the tunnel, for as long as it is up, with `127.0.0.1` behind it. (Mullvad's public resolver was the second one until Mullvad announced its end for 2 November 2026 and pointed its users to Quad9.)
+- The live system's time zone is UTC, which says nothing about where you are, and nothing asks for one before the desktop.
+- What runs is what the build switched on. systemd's own list of services to start on a first boot, which every start of a live system counts as, is turned off: it would add a second network manager and systemd-resolved, which answers name queries from the local network.
 - MAC addresses are randomized at boot.
 - Bluetooth is off until you turn it on. SSH is off.
 
@@ -60,6 +62,7 @@ shadowos/
 ├── fetch-tor-transports.sh              downloads and verifies the Tor Project's lyrebird for the bridges
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
+├── tests/                                what CI measures: the Tor firewall, the VPN lock, the DNS resolver, and a boot of the built ISO
 ├── qemu-test.sh                          boots the newest ISO in QEMU
 └── flash-usb.sh                          writes the ISO to a USB stick
 ```
@@ -90,6 +93,14 @@ bash qemu-test.sh
 ```
 
 This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF), and creates a 32 GB `test-disk.qcow2` the first time so you can try an install.
+
+```bash
+sudo tests/boot-test.sh out/shadowos-*.iso
+```
+
+This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
+
+CI runs it on every ISO it builds, from UEFI and from BIOS, and an ISO that fails is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again.
 
 ## Write to USB
 
