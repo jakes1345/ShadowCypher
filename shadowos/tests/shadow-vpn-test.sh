@@ -123,6 +123,9 @@ ip netns add "$BOX" && ip netns add "$NET" || exit 2
 ip link add vbox netns "$BOX" type veth peer name vnet netns "$NET"
 box ip link set lo up
 net ip link set lo up
+# ShadowOS checks the way back of every packet (rp_filter = 1 in its sysctl
+# settings), so box does: a VPN server's answers have to get past that.
+box bash -c 'for scope in all default; do echo 1 > /proc/sys/net/ipv4/conf/$scope/rp_filter; done'
 box ip addr add 10.77.0.2/24 dev vbox
 # No router solicitations and no duplicate-address probes from box: they go
 # out by themselves and would be counted against whichever check is running.
@@ -162,14 +165,20 @@ wg_server() {
     else
         net ip link add "$name" type wireguard || return 1
     fi
-    net wg set "$name" listen-port "$port" private-key "$key" peer "$peer" allowed-ips "$allowed" || return 1
+    # The key goes to wg through a pipe. Where AppArmor confines wg (ShadowOS
+    # does, and so does the Ubuntu this runs on in CI, containers included),
+    # it may open files in /etc/wireguard and no others, and this test keeps
+    # out of there.
+    cat "$key" | net wg set "$name" listen-port "$port" private-key /dev/stdin peer "$peer" allowed-ips "$allowed" || return 1
     for address; do net ip addr add "$address" dev "$name" nodad 2> /dev/null || net ip addr add "$address" dev "$name"; done
     net ip link set "$name" up
 }
 umask 077
 for who in client a b x; do
-    wg genkey > "$work/$who.key"
-    wg pubkey < "$work/$who.key" > "$work/$who.pub"
+    made=$(wg genkey) || exit 2
+    printf '%s\n' "$made" > "$work/$who.key"
+    made=$(printf '%s\n' "$made" | wg pubkey) || exit 2
+    printf '%s\n' "$made" > "$work/$who.pub"
 done
 umask 022
 client_key=$(< "$work/client.key") client_pub=$(< "$work/client.pub")
@@ -299,13 +308,12 @@ printf '127.0.0.1 localhost\n%s se1.good.example\n%s nl1.bad.example\n' "$SERVER
 printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "/etc/netns/$BOX/nsswitch.conf"
 printf 'nameserver %s\noptions timeout:1 attempts:1\n' "$ROUTER" > "/etc/netns/$BOX/resolv.conf"
 
-# A stand-in for resolvconf. wg-quick hands it a tunnel's DNS setting, and the
-# real one would rewrite the resolv.conf of the machine running this test.
+# A stand-in for resolvconf. shadow-vpn hands it a tunnel's DNS setting, and
+# the real one would rewrite the resolv.conf of the machine running this test.
 # This one writes down what it was told, and refuses while the file
 # resolvconf-refuses is there, as openresolv does with an /etc/resolv.conf it
-# did not write. wg-quick looks for programs next to itself first, so it is
-# copied to where the stand-in is.
-mkdir "$work/bin"
+# did not write.
+mkdir "$work/bin" "$work/hand"
 cat > "$work/bin/resolvconf" << EOF
 #!/bin/sh
 echo "\$*" >> "$work/resolvconf.log"
@@ -316,7 +324,23 @@ fi
 exit 0
 EOF
 chmod 755 "$work/bin/resolvconf"
-cp "$(command -v wg-quick)" "$work/bin/wg-quick"
+# shadow-vpn is not to call wg-quick: where AppArmor confines it, wg-quick
+# reads tunnel files in /etc/wireguard and no others. The one shadow-vpn would
+# find writes down that it was called, and fails.
+cat > "$work/bin/wg-quick" << EOF
+#!/bin/sh
+echo "\$*" >> "$work/wg-quick.log"
+exit 1
+EOF
+chmod 755 "$work/bin/wg-quick"
+# The real wg-quick, for the checks in which somebody brings a tunnel up or
+# down by hand. A copy, so that it is the one program here that reads this
+# test's files where the real one would be held to /etc/wireguard; and it
+# looks for programs next to itself first, so the stand-in for resolvconf is
+# put there too.
+cp "$(command -v wg-quick)" "$work/hand/wg-quick"
+ln -s "$work/bin/resolvconf" "$work/hand/resolvconf"
+by_hand() { box "$work/hand/wg-quick" "$@" > /dev/null 2>&1; }
 # And every program of this machine but resolvconf, for the check of what
 # shadow-vpn does where it is not installed.
 mkdir "$work/without"
@@ -324,6 +348,7 @@ for dir in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do
     [[ -d $dir && ! -L $dir ]] && cp -rsn "$dir/." "$work/without/" 2> /dev/null
 done
 rm -f "$work/without/resolvconf"
+ln -sf "$work/bin/wg-quick" "$work/without/wg-quick"
 
 # The record these checks go by.
 cat > "$work/record.json" << 'EOF'
@@ -541,6 +566,8 @@ run up good
 says   "it connects, and the server answers"               "$said" 'Connected: .*good.*Good VPN, vetted'
 went   "it succeeds"
 expect "what the file wanted run as root was not run"      "$(have -e "$work/ran-as-root")" ""
+expect "the key is written nowhere but in the installed file" "$(grep -rlF -- "$client_key" "$work/run" "$work/state" 2> /dev/null | wc -l)" 0
+expect "its packets are sized to fit the way to the server" "$(box ip -o link show dev good | sed -n 's/.* mtu \([0-9]*\) .*/\1/p')" 1420
 expect "the tunnel's own packets went to its server"       "$(tunnel_packets a)" yes
 check "connecting sent nothing else outside the tunnel"    "" "" "" "A:udp/9"
 check "a program reaches the internet, through the tunnel" "$(tcp $USER_UID $SITE 80)" internet "" "A:tcp/80"
@@ -576,8 +603,9 @@ forget
 check "and the internet is reached through it again"       "$(tcp $USER_UID $SITE 80)" internet "" "A:tcp/80"
 
 echo
-echo "Taken down by wg-quick itself, behind shadow-vpn's back:"
-box env PATH="$work/bin:$PATH" wg-quick down "$work/run/good.conf" > /dev/null 2>&1
+echo "Taken down by wg-quick, behind shadow-vpn's back:"
+by_hand down "$work/wireguard/good.conf"
+expect "the tunnel is gone"                                "$(link_up good)" ""
 forget
 check "nothing leaves then either"                         "$(refusal $USER_UID $SITE 80)" refused
 run up good
@@ -672,13 +700,13 @@ says   "a provider marked avoid is not connected, however its file got there" "$
 expect "up fails for it"                                   "$rc" 1
 run status
 says   "status says so"                                    "$said" 'bad +Bad VPN +avoid +will not be connected'
-box env PATH="$work/bin:$PATH" wg-quick up "$work/wireguard/bad.conf" > /dev/null 2>&1
+by_hand up "$work/wireguard/bad.conf"
 expect "brought up by hand with wg-quick, its tunnel exists" "$(link_up bad)" yes
 box bash -c "exec 3<> /dev/udp/$SITE/9 && echo x >&3" 2> /dev/null
 sleep 1
 expect "but its packets to its server do not leave"        "$(tunnel_packets x)" ""
 check "and nothing gets out through it"                    "$(tcp $USER_UID $SITE 80)" ""
-box env PATH="$work/bin:$PATH" wg-quick down "$work/wireguard/bad.conf" > /dev/null 2>&1
+by_hand down "$work/wireguard/bad.conf"
 rm -f "$work/wireguard/bad.conf"
 vpn lock restore > /dev/null
 
@@ -793,6 +821,10 @@ run down
 run forget good
 expect "a disconnected one is, with what was known of its server" \
     "$rc $(have -e "$work/wireguard/good.conf")$(have -e "$work/state/good")" "0 "
+
+echo
+echo "In all of the above:"
+expect "shadow-vpn never called wg-quick"                  "$(cat "$work/wg-quick.log" 2> /dev/null)" ""
 
 echo
 if (( failed )); then

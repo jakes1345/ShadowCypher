@@ -425,7 +425,7 @@ lock_is_held()  { [[ -e $RUN/held ]]; }
 connected() { [[ -r $RUN/up ]] && awk '{ print $1; exit }' "$RUN/up"; }
 # lan_flag: whether the connected tunnel was brought up with --lan.
 lan_flag() { [[ -r $RUN/up ]] && awk '{ print ($2 == 1) ? 1 : 0; exit }' "$RUN/up" || echo 0; }
-# route_table: the routing table wg-quick gave the connected tunnel, if any.
+# route_table: the routing table the connected tunnel was given, if any.
 route_table() { [[ -r $RUN/up ]] && awk '$3 ~ /^[0-9]+$/ { print $3; exit }' "$RUN/up"; }
 # dns_flag: 1 if the connected tunnel's DNS setting was handed to resolvconf.
 dns_flag() { [[ -r $RUN/up ]] && awk '{ print ($4 == 1) ? 1 : 0; exit }' "$RUN/up" || echo 0; }
@@ -613,38 +613,304 @@ find_servers() {
     mv "$new" "$PINS/$name"
 }
 
-# write_runtime <name>: the file wg-quick is given, in $RUN. It is the
-# installed one with each server's name replaced by the address just found,
-# so that wg-quick has nothing to look up once the lock is on.
+# ── Bringing a tunnel up, and taking one down ────────────────────────────────
+# shadow-vpn does what wg-quick(8) does, itself, and does not call it.
 #
-# A DNS line is something wg-quick hands to resolvconf, and it gives up on the
-# whole tunnel if that fails. Where resolvconf is not installed the line is
-# left out from the start (dns_set=0, dns_left_out=1).
-write_runtime() {
+# ShadowOS runs AppArmor, and its profiles for wg-quick and wg let them open
+# tunnel files in /etc/wireguard and nowhere else. wg-quick could not be given
+# a file in which each server's name is already replaced by its address, which
+# is what connecting behind a lock takes. So no such file is written: the
+# settings go to wg through a pipe, which those profiles allow, and the key
+# stays in the one file that was installed. It also means that nothing in a
+# tunnel's file is ever run as a command, whoever put the file there.
+
+MARKS=shadow_vpn_marks
+
+# interface_values <file> <key>: what a key of the [Interface] section is set
+# to, one value per line. A list is several values.
+interface_values() {
+    awk -v want="$2" '
+        { sub(/\r$/, ""); sub(/#.*$/, "") }
+        /^[[:space:]]*\[/ { section = tolower($0); gsub(/[[:space:]]/, "", section); next }
+        section == "[interface]" && tolower($0) ~ ("^[[:space:]]*" want "[[:space:]]*=") {
+            sub(/^[^=]*=[[:space:]]*/, ""); gsub(/,/, " ")
+            n = split($0, part, /[[:space:]]+/)
+            for (i = 1; i <= n; i++) if (part[i] != "") print part[i]
+        }' "$1"
+}
+
+# wg_settings <name>: the tunnel's file as wg(8) takes it. The lines that are
+# for wg-quick are left out (addresses, DNS, routing, commands to run), and
+# each server's name is replaced by the address it was found at, so that
+# nothing has to be looked up once the lock is on.
+wg_settings() {
     local name=$1 host addr port script=""
-    install -d -m 700 "$RUN" || return 1
     while read -r host addr port; do
         [[ $host == "$addr" ]] && continue
         [[ $addr == *:* ]] && addr="[$addr]"
         script+="s|^([[:space:]]*Endpoint[[:space:]]*=[[:space:]]*)${host//./\\.}:$port|\\1$addr:$port|I;"
     done < "$PINS/$name"
-    dns_set=0
-    if [[ -n $(tunnel_dns "$WGDIR/$name.conf") ]]; then
-        if command -v resolvconf > /dev/null 2>&1; then
-            dns_set=1
-        else
-            script+="$NO_DNS"
-            dns_left_out=1
-        fi
-    fi
-    (umask 077; sed -E "$script" "$WGDIR/$name.conf" > "$RUN/$name.conf")
+    sed -E "$script" "$WGDIR/$name.conf" | awk '
+        { sub(/\r$/, "") }
+        {
+            key = $0; sub(/#.*$/, "", key); sub(/=.*$/, "", key)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); key = tolower(key)
+            if (key ~ /^\[/) section = key
+            if (section == "[interface]" && key ~ /^(address|mtu|dns|table|preup|postup|predown|postdown|saveconfig)$/) next
+            print
+        }'
 }
-NO_DNS='/^[[:space:]]*DNS[[:space:]]*=/Id;'
 
-# sweep <name> <table> <dns>: what wg-quick set up around a tunnel and would
-# have taken away itself, had the tunnel still been there to take down: its
-# routing rules, its own firewall table and, if it set one, its DNS setting.
-# Left behind, the rules make the next wg-quick up fail.
+# add_device <name>: the WireGuard interface. The kernel's, or on a machine
+# whose kernel has none, a userspace one if there is one, named the way
+# wg-quick has it named.
+add_device() {
+    local name=$1 userspace=${WG_QUICK_USERSPACE_IMPLEMENTATION:-wireguard-go}
+    ip link add "$name" type wireguard 2> /dev/null && return 0
+    if [[ ! -e /sys/module/wireguard ]] && command -v "$userspace" > /dev/null 2>&1; then
+        "$userspace" "$name" > /dev/null 2>&1 && return 0
+    fi
+    # Once more, for the kernel's own words on why not.
+    ip link add "$name" type wireguard
+}
+
+# mtu_in <a line from ip route>: the packet size it gives, or its interface's.
+mtu_in() {
+    if [[ $1 =~ mtu\ ([0-9]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    elif [[ $1 =~ dev\ ([^ ]+) && $(ip link show dev "${BASH_REMATCH[1]}" 2> /dev/null) =~ mtu\ ([0-9]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    fi
+}
+# set_mtu_up <name> [mtu]: switch the interface on, with the packet size the
+# file gives. Without one: the largest the way to a server takes, or failing
+# that the way out of this machine, less the 80 bytes WireGuard adds.
+set_mtu_up() {
+    local name=$1 mtu=${2:-} best=0 found endpoint
+    if [[ -z $mtu ]]; then
+        while read -r _ endpoint; do
+            [[ $endpoint =~ ^\[?([a-z0-9:.]+)\]?:[0-9]+$ ]] || continue
+            found=$(mtu_in "$(ip route get "${BASH_REMATCH[1]}" 2> /dev/null)")
+            [[ -n $found ]] && (( found > best )) && best=$found
+        done < <(wg show "$name" endpoints 2> /dev/null)
+        if (( best == 0 )); then
+            found=$(mtu_in "$(ip route show default 2> /dev/null | head -n 1)")
+            [[ -n $found ]] && best=$found
+        fi
+        (( best > 0 )) || best=1500
+        mtu=$((best - 80))
+    fi
+    ip link set mtu "$mtu" up dev "$name"
+}
+
+# resolvconf_name <name>: what resolvconf knows the tunnel's setting by.
+# Debian's resolvconf ranks settings by the name's prefix; openresolv, which
+# ShadowOS has, takes the plain name.
+resolvconf_name() {
+    local name=$1 entry
+    if [[ -f /etc/resolvconf/interface-order ]]; then
+        while read -r entry; do
+            [[ $entry =~ ^([A-Za-z0-9-]+)\*$ ]] && { echo "${BASH_REMATCH[1]}.$name"; return; }
+        done < /etc/resolvconf/interface-order
+    fi
+    echo "$name"
+}
+# set_dns <name>: hand the DNS setting of the tunnel's file to resolvconf. A
+# tunnel is not given up for this: without it, names are looked up the way
+# they were, and the lock sees to it that that goes through the tunnel or
+# nowhere. Sets dns_set, and dns_left_out with dns_refusal when it is not.
+set_dns() {
+    local name=$1 value servers=() search=()
+    dns_set=0 dns_refusal=""
+    while read -r value; do
+        [[ $value =~ ^[A-Za-z0-9.:-]+$ ]] || continue
+        if is_address "${value,,}"; then servers+=("$value"); else search+=("$value"); fi
+    done < <(interface_values "$WGDIR/$name.conf" dns)
+    (( ${#servers[@]} )) || return 0
+    if ! command -v resolvconf > /dev/null 2>&1; then
+        dns_left_out=1
+        return 0
+    fi
+    if dns_refusal=$({
+            printf 'nameserver %s\n' "${servers[@]}"
+            if (( ${#search[@]} )); then printf 'search %s\n' "${search[*]}"; fi
+        } | resolvconf -a "$(resolvconf_name "$name")" -m 0 -x 2>&1 > /dev/null); then
+        dns_set=1 dns_refusal=""
+    else
+        dns_left_out=2
+        dns_refusal=$(head -n 1 <<< "$dns_refusal" | tr -cd '[:print:]' | cut -c1-120)
+    fi
+}
+
+# free_table: a routing table with nothing in it, from 51820 up.
+free_table() {
+    local table=51820
+    while [[ -n $(ip -4 route show table "$table" 2> /dev/null) || -n $(ip -6 route show table "$table" 2> /dev/null) ]]; do
+        table=$((table + 1))
+    done
+    echo "$table"
+}
+
+# mark_tunnel <name>: the mark the tunnel's own packets to its server carry,
+# which is also the number of the routing table that everything else is
+# routed by: the one the file gives (FwMark), or a table nothing uses yet.
+# Sets tunnel_table.
+mark_tunnel() {
+    local name=$1 mark
+    mark=$(wg show "$name" fwmark 2> /dev/null)
+    if [[ $mark =~ ^0x[0-9a-f]+$ ]]; then
+        tunnel_table=$((mark))
+    else
+        tunnel_table=$(free_table)
+        wg set "$name" fwmark "$tunnel_table"
+    fi
+}
+
+# carry_everything <name> <range>: send a whole address family into the
+# tunnel. The tunnel's own packets carry the mark and are routed as they were
+# before; everything unmarked is routed by a table that holds nothing but the
+# tunnel. What the main table knows a narrower way to (the local network)
+# still goes that way first, and the lock decides whether it may.
+carry_everything() {
+    local name=$1 range=$2 family=-4
+    [[ $range == *:* ]] && family=-6
+    # A machine that checks the way back of every packet (rp_filter, which
+    # ShadowOS has on) is to go by the mark when it does.
+    if [[ $family == -4 ]]; then
+        echo 1 > /proc/sys/net/ipv4/conf/all/src_valid_mark || return 1
+    fi
+    ip "$family" rule add not fwmark "$tunnel_table" table "$tunnel_table" || return 1
+    ip "$family" rule add table main suppress_prefixlength 0 || return 1
+    ip "$family" route add "$range" dev "$name" table "$tunnel_table"
+}
+
+# add_route <name> <range> <table>: one range the tunnel carries. The table is
+# the file's Table setting: nothing or auto for the usual, off for no routes
+# at all, or the number of a table to put them in.
+add_route() {
+    local name=$1 range=$2 table=$3 family=-4
+    [[ $range == *:* ]] && family=-6
+    case $table in
+        off) ;;
+        "" | auto)
+            if [[ $range == */0 ]]; then
+                carry_everything "$name" "$range"
+            elif [[ -z $(ip "$family" route show dev "$name" match "$range" 2> /dev/null) ]]; then
+                ip "$family" route add "$range" dev "$name"
+            fi
+            ;;
+        *) ip "$family" route add "$range" dev "$name" table "$table" ;;
+    esac
+}
+
+# load_marks <name>: what goes with carry_everything's rules. A packet for one
+# of the tunnel's own addresses is dropped unless it came out of the tunnel.
+# And the server's answers are given the mark the tunnel's packets went out
+# with, so that they are let back in the way those went.
+load_marks() {
+    local name=$1 line own=""
+    while read -r line; do
+        if [[ $line =~ inet6\ ([0-9a-f:.]+)/ ]]; then
+            own+="        iifname != \"$name\" ip6 daddr ${BASH_REMATCH[1]} fib saddr type != local drop"$'\n'
+        elif [[ $line =~ inet\ ([0-9.]+)/ ]]; then
+            own+="        iifname != \"$name\" ip daddr ${BASH_REMATCH[1]} fib saddr type != local drop"$'\n'
+        fi
+    done < <(ip -o addr show dev "$name" 2> /dev/null)
+    nft -f - << EOF
+table inet $MARKS
+delete table inet $MARKS
+table inet $MARKS {
+    chain preraw {
+        type filter hook prerouting priority raw; policy accept;
+$own
+    }
+    chain premangle {
+        type filter hook prerouting priority mangle; policy accept;
+        meta l4proto udp meta mark set ct mark
+    }
+    chain postmangle {
+        type filter hook postrouting priority mangle; policy accept;
+        meta l4proto udp meta mark $tunnel_table ct mark set meta mark
+    }
+}
+EOF
+}
+
+# set_up <name>: every step of bringing a tunnel up, stopping at the first
+# that fails. bring_up is the one to call.
+set_up() {
+    local name=$1 file=$WGDIR/$1.conf table mtu value range addresses=() ranges=()
+    table=$(interface_values "$file" table | tail -n 1)
+    table=${table,,}
+    if [[ -n $table && $table != auto && $table != off && ! $table =~ ^[0-9]{1,9}$ ]]; then
+        echo "The file says Table = ${table//[^a-z0-9_.-]/?}. shadow-vpn sets up auto, off or a table's number." >&2
+        return 1
+    fi
+    mtu=$(interface_values "$file" mtu | tail -n 1)
+    if [[ -n $mtu && ! $mtu =~ ^[0-9]{3,5}$ ]]; then
+        echo "The file's MTU is not a packet size." >&2
+        return 1
+    fi
+    while read -r value; do
+        if [[ ! $value =~ ^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$ ]]; then
+            echo "The file gives the tunnel an Address that is not one." >&2
+            return 1
+        fi
+        addresses+=("$value")
+    done < <(interface_values "$file" address)
+
+    add_device "$name" || return 1
+    tunnel_made=1
+    wg_settings "$name" | wg setconf "$name" /dev/stdin || return 1
+    for value in "${addresses[@]}"; do
+        if [[ $value == *:* ]]; then
+            ip -6 address add "$value" dev "$name" || return 1
+        else
+            ip -4 address add "$value" dev "$name" || return 1
+        fi
+    done
+    set_mtu_up "$name" "$mtu" || return 1
+    set_dns "$name"
+    mapfile -t ranges < <(wg show "$name" allowed-ips \
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[0-9a-f:.]+\/[0-9]+$/) print $i }' \
+        | sort -t / -k 2 -nr)
+    # For a tunnel that carries everything, the mark and what goes with it
+    # come first and the routes last: from the first packet that can go into
+    # the tunnel, the server's answers are let back in. The other way round,
+    # the answer to the first handshake could be dropped, and WireGuard waits
+    # five seconds before it tries again.
+    if [[ -z $table || $table == auto ]]; then
+        for range in "${ranges[@]}"; do
+            [[ $range == */0 ]] || continue
+            mark_tunnel "$name" || return 1
+            load_marks "$name" || return 1
+            break
+        done
+    fi
+    for range in "${ranges[@]}"; do
+        add_route "$name" "$range" "$table" || return 1
+    done
+}
+
+# bring_up <name>: the tunnel, its addresses, its DNS setting and its routes.
+# Sets tunnel_table (the routing table, which is also the mark of the tunnel's
+# own packets, if the tunnel carries everything) and what set_dns sets.
+# Returns 1 with nothing left behind if a step fails; the step has said why.
+bring_up() {
+    local name=$1
+    tunnel_table="" dns_set=0 tunnel_made=0
+    set_up "$name" && return 0
+    # Only an interface that was made here is taken away again.
+    (( tunnel_made )) && ip link delete dev "$name" 2> /dev/null
+    sweep "$name" "$tunnel_table" "$dns_set"
+    tunnel_table="" dns_set=0
+    return 1
+}
+
+# sweep <name> <table> <dns>: what was set up around a tunnel and does not go
+# away with its interface: the routing rules, the marks and, if one was set,
+# the DNS setting. Left behind, the rules would send everything into a tunnel
+# that is no longer there.
 sweep() {
     local name=$1 table=${2:-} dns=${3:-0} family
     if [[ $table =~ ^[0-9]+$ ]]; then
@@ -657,9 +923,8 @@ sweep() {
             done
         done
     fi
-    nft delete table ip "wg-quick-$name" 2> /dev/null
-    nft delete table ip6 "wg-quick-$name" 2> /dev/null
-    [[ $dns == 1 ]] && command -v resolvconf > /dev/null 2>&1 && resolvconf -d "$name" -f 2> /dev/null
+    nft delete table inet "$MARKS" 2> /dev/null
+    [[ $dns == 1 ]] && command -v resolvconf > /dev/null 2>&1 && resolvconf -d "$(resolvconf_name "$name")" -f 2> /dev/null
     return 0
 }
 
@@ -668,12 +933,9 @@ sweep() {
 take_down() {
     local name=$1 table="" dns=0
     [[ $(connected) == "$name" ]] && { table=$(route_table); dns=$(dns_flag); }
-    if ! { tunnel_exists "$name" && [[ -f $RUN/$name.conf ]] && wg-quick down "$RUN/$name.conf" > /dev/null 2>&1; }; then
-        # Gone already, or wg-quick could not: by hand.
-        ip link delete dev "$name" 2> /dev/null
-        sweep "$name" "$table" "$dns"
-    fi
-    rm -f "$RUN/$name.conf" "$RUN/up"
+    ip link delete dev "$name" 2> /dev/null
+    sweep "$name" "$table" "$dns"
+    rm -f "$RUN/up"
 }
 
 # answered <name>: has the server completed a handshake?
@@ -695,8 +957,8 @@ stranded_resolvers() {
 }
 
 up() {
-    local name="" lan=0 arg file current missing target i log mark stranded
-    dns_left_out=0 dns_set=0
+    local name="" lan=0 arg file current missing target i stranded
+    dns_left_out=0 dns_set=0 dns_refusal="" tunnel_table=""
     for arg; do
         case $arg in
             --lan) lan=1 ;;
@@ -717,7 +979,7 @@ up() {
     need_root "up $name"
     file=$WGDIR/$name.conf
     [[ -f $file ]] || fail "There is no tunnel called $name. shadow-vpn status shows what is installed."
-    command -v wg-quick > /dev/null 2>&1 || fail "wireguard-tools is not installed."
+    command -v wg > /dev/null 2>&1 || fail "wireguard-tools is not installed."
     command -v nft > /dev/null 2>&1 || fail "nftables is not installed."
 
     judge "$file"
@@ -736,7 +998,7 @@ up() {
         return 0
     fi
     if [[ -z $current || $current != "$name" ]] && tunnel_exists "$name"; then
-        fail "$name is up already, started outside shadow-vpn. Take it down first: sudo wg-quick down $name"
+        fail "$name is up already, started outside shadow-vpn. Take it down the way it was brought up\n  (sudo wg-quick down $name, if that was wg-quick), then connect."
     fi
 
     # Where the server is. With another tunnel up, the lookup goes through it.
@@ -746,38 +1008,26 @@ up() {
         fi
         fail "Cannot look up ${missing:-the server}. Is this machine online?"
     }
-    write_runtime "$name" || fail "Cannot write in $RUN"
+    install -d -m 700 "$RUN" || fail "Cannot write in $RUN"
 
     # Lock first, tunnel second: there is no moment with a route out and no lock.
-    lock_load "$lan" || { rm -f "$RUN/$name.conf"; fail "The lock could not be loaded. Not connected."; }
+    lock_load "$lan" || fail "The lock could not be loaded. Not connected."
     if [[ $current == "$name" ]]; then
-        # On record, but its tunnel is gone. What wg-quick left behind goes first.
+        # On record, but its tunnel is gone. What it left behind goes first.
         sweep "$name" "$(route_table)" "$(dns_flag)"
     elif [[ -n $current ]]; then
         take_down "$current"
     fi
-    log=$(wg-quick up "$RUN/$name.conf" 2>&1) || {
-        # resolvconf may be there and still refuse: openresolv will not touch
-        # an /etc/resolv.conf it did not write. Once more without the tunnel's
-        # DNS setting, which leaves names to be looked up the way they were.
-        if (( dns_set )) && sed -i -E "$NO_DNS" "$RUN/$name.conf" && wg-quick up "$RUN/$name.conf" > /dev/null 2>&1; then
-            dns_set=0 dns_left_out=2
-        else
-            rm -f "$RUN/$name.conf"
-            printf '%s\n' "$log" | grep -v '^\[#\]' | tail -n 5 >&2
-            # A machine that was behind a tunnel or a lock when this began is
-            # not opened by a tunnel that would not come up.
-            if lock_is_held || [[ -n $current ]]; then
-                fail "wg-quick could not bring $name up. The lock stays on: nothing leaves this machine.\n  To open up: sudo shadow-vpn down$(lock_is_held && echo ", then sudo shadow-vpn lock off")"
-            fi
-            lock_unload
-            fail "wg-quick could not bring $name up. Nothing was connected before, and nothing is now."
+    bring_up "$name" || {
+        # A machine that was behind a tunnel or a lock when this began is not
+        # opened by a tunnel that would not come up.
+        if lock_is_held || [[ -n $current ]]; then
+            fail "$name could not be brought up. The lock stays on: nothing leaves this machine.\n  To open up: sudo shadow-vpn down$(lock_is_held && echo ", then sudo shadow-vpn lock off")"
         fi
+        lock_unload
+        fail "$name could not be brought up. Nothing was connected before, and nothing is now."
     }
-    # The routing table wg-quick chose is its mark on the tunnel's own packets.
-    mark=$(wg show "$name" fwmark 2> /dev/null)
-    [[ $mark =~ ^0x[0-9a-f]+$ ]] && mark=$((mark)) || mark=-
-    echo "$name $lan $mark $dns_set" > "$RUN/up"
+    echo "$name $lan ${tunnel_table:--} $dns_set" > "$RUN/up"
 
     # WireGuard says nothing until there is something to send. One datagram
     # into the tunnel starts the handshake; where the tunnel carries
@@ -806,7 +1056,7 @@ up() {
     (( lan )) && say "  The local network is within reach (--lan), except for name lookups."
     case $dns_left_out in
         1) say "  The tunnel's own DNS setting was left out: resolvconf, which would apply it, is not installed." ;;
-        2) say "  The tunnel's own DNS setting was left out: resolvconf would not apply it." ;;
+        2) say "  The tunnel's own DNS setting was left out: resolvconf would not apply it.${dns_refusal:+ It said: $dns_refusal}" ;;
     esac
     stranded=$(stranded_resolvers "$name")
     if [[ -n $stranded ]]; then
