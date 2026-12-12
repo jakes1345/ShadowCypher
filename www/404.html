@@ -7,23 +7,7 @@
     <style>
         body { background: #020202; color: #aaa; font-family: monospace; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
     </style>
-    <script>
-        (function () {
-            var path = window.location.pathname;
-
-            // Referral capture: /r/<code>
-            var refMatch = path.match(/^\/r\/([a-zA-Z0-9]{4,16})\/?$/);
-            if (refMatch) {
-                var code = refMatch[1].toLowerCase();
-                try {
-                    localStorage.setItem('sc_referral_code', code);
-                    localStorage.setItem('sc_referral_seen_at', new Date().toISOString());
-                } catch (e) {}
-                window.location.replace('/?ref=' + encodeURIComponent(code));
-                return;
-            }
-        })();
-    </script>
+    <script src="/js/not-found.js"></script>
 </head>
 <body>
     <div style="text-align:center;line-height:2;">
