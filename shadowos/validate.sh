@@ -163,6 +163,37 @@ while IFS= read -r script; do
 done < <(grep -ohE '/usr/local/bin/[a-z0-9_-]+' "$PROFILE/etc/shadowos/desktop/hyprland.lua" 2>/dev/null | sort -u)
 ok "Executables checked"
 
+# ── 10. Both boot menus start the same system ────────────────────────────────
+# A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,
+# so every entry is written twice, kernel options included. They drifted once:
+# the BIOS entries had no loglevel=3, and there the console's log level ended
+# up other than /etc/sysctl.d says (when the boot screen goes, Plymouth puts
+# back what the boot entry set). Without syslinux.cfg a BIOS machine shows no
+# menu at all.
+echo "==> Checking that the BIOS and UEFI boot menus agree..."
+BOOT="$(dirname "$0")/profile"
+[[ -f "$BOOT/syslinux/syslinux.cfg" ]] \
+    || err "profile/syslinux/syslinux.cfg is missing: a BIOS machine stops at syslinux's boot: prompt"
+grub_options() {
+    awk -v id="--id '$1'" '$1 == "menuentry" { found = index($0, id) }
+        found && $1 == "linux" { $1 = $2 = ""; sub(/^ +/, ""); print; exit }' "$BOOT/grub/grub.cfg"
+}
+syslinux_options() {
+    awk -v label="$1" '$1 == "LABEL" { found = ($2 == label) }
+        found && $1 == "APPEND" { $1 = ""; sub(/^ +/, ""); print; exit }' "$BOOT/syslinux/archiso_sys-linux.cfg"
+}
+for pair in "shadowos arch" "shadowos-stock archstock"; do
+    read -r grub_id label <<< "$pair"
+    uefi=$(grub_options "$grub_id")
+    bios=$(syslinux_options "$label")
+    if [[ -z "$uefi" || -z "$bios" ]]; then
+        err "Boot entry not found: '$grub_id' in grub.cfg or '$label' in archiso_sys-linux.cfg"
+    elif [[ "$uefi" != "$bios" ]]; then
+        err "Kernel options differ between '$grub_id' in grub.cfg and '$label' in archiso_sys-linux.cfg"
+    fi
+done
+ok "Boot menus checked"
+
 # ── Result ────────────────────────────────────────────────────────────────────
 echo ""
 echo "────────────────────────────────────────"

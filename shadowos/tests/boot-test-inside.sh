@@ -133,6 +133,13 @@ while IFS= read -r line; do
     fi
     got=$(sysctl -n "$key" 2>&1 | xargs)
     [[ $got == "$want" ]] || wrong+=("$key is [$got], and should be [$want]")
+    # The first number of kernel.printk is set once more after this file was
+    # applied: when the boot screen goes, Plymouth puts back what it found,
+    # and what it found is what the boot entry's kernel options say.
+    if [[ $key == kernel.printk && $got != "$want" && ${got#* } == "${want#* }" ]]; then
+        wrong+=("its first number comes back from the boot entry when the boot screen goes: this entry needs loglevel=${want%% *}," \
+                "and has [$(grep -oE '(^| )(quiet|loglevel=[0-9]+)' /proc/cmdline | xargs)]")
+    fi
 done < /etc/sysctl.d/99-shadowos.conf
 if (( ${#wrong[@]} == 0 )); then
     ok "every kernel setting in /etc/sysctl.d/99-shadowos.conf is in effect"
