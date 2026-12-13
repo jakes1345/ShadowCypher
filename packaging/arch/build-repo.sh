@@ -37,6 +37,7 @@ PACKAGES=(
     shadowos-fastfetch
     shadowos-meta
     shadowcypher
+    shadowos-sky
 )
 REPO_NAME=shadowos
 

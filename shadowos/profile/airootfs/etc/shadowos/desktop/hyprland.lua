@@ -13,6 +13,7 @@ local files    = "shadow-term -e yazi"
 
 -- === Autostart ===
 hl.on("hyprland.start", function()
+    -- The living background, or a still picture where that is chosen or it cannot run.
     hl.exec_cmd("/usr/local/bin/shadowos-wallpaper")
     hl.exec_cmd("/usr/local/bin/shadowos-bar")
     hl.exec_cmd("mako")
@@ -33,10 +34,27 @@ hl.env("MOZ_ENABLE_WAYLAND", "1")
 hl.env("GDK_BACKEND", "wayland,x11")
 hl.env("SHADOWOS_VERSION", "0.3")
 
+-- === Keyboard ===
+-- The layout is the system's: /etc/vconsole.conf, where the installer and
+-- `localectl set-x11-keymap` write it. A layout set in user.lua wins.
+local kb_layout, kb_variant = "us", ""
+do
+    local file = io.open("/etc/vconsole.conf", "r")
+    if file then
+        for line in file:lines() do
+            local key, value = line:match("^%s*([%w_]+)%s*=%s*\"?([%w_,%-]*)\"?%s*$")
+            if key == "XKBLAYOUT" and value ~= "" then kb_layout = value end
+            if key == "XKBVARIANT" then kb_variant = value end
+        end
+        file:close()
+    end
+end
+
 hl.config({
     -- === Input ===
     input = {
-        kb_layout    = "us",
+        kb_layout    = kb_layout,
+        kb_variant   = kb_variant,
         follow_mouse = 1,
         sensitivity  = 0,
         touchpad = {
@@ -113,6 +131,7 @@ hl.window_rule({ name = "float-pavucontrol",  match = { class = "^(org.pulseaudi
 hl.window_rule({ name = "float-nm-editor",    match = { class = "^(nm-connection-editor)$" },                   float = true })
 hl.window_rule({ name = "float-swappy",       match = { class = "^(swappy)$" },                                 float = true })
 hl.window_rule({ name = "float-shadow-update", match = { title = "^(shadow-update.*)$" },                       float = true })
+hl.window_rule({ name = "float-installer",    match = { class = "^(shadowos-installer)$" },                   float = true })
 hl.window_rule({ name = "suppress-maximize",  match = { class = ".*" }, suppress_event = "maximize" })
 
 -- === Keybinds ===
@@ -135,6 +154,8 @@ run(mod .. " + SPACE",  "/usr/local/bin/shadow-ai-overlay")
 run(mod .. " + I",      "/usr/local/bin/shadow-settings")
 run(mod .. " + S",      "env SHADOWCYPHER_MANUAL=1 /usr/local/bin/shadowcypher-autostart --manual")
 run(mod .. " + F1",     "/usr/local/bin/shadowos-tour")
+-- The living background on and off: off is a still picture.
+run(mod .. " + W",      "/usr/local/bin/shadowos-wallpaper toggle")
 
 -- Clipboard history
 run(mod .. " + V", "cliphist list | wofi --dmenu --prompt clipboard | cliphist decode | wl-copy")

@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# Installs ShadowOS from an ISO onto a blank disk, then starts that disk on
+# its own and checks the installed system from the inside.
+#
+#   tests/install-test.sh <iso> [directory for the logs]
+#
+# boot-test.sh shows that the ISO starts. This shows that what the ISO puts on
+# a disk starts too, and is what the installer says it is. Two machines run,
+# one after the other:
+#
+#   1. The ISO on a USB stick, a blank disk, and a disk too small to install
+#      to. On the live system the installer's window is opened the way the
+#      desktop opens it, and the installation is run the way the window runs
+#      it. What is checked is in install-test-medium.sh.
+#   2. The disk alone, with the same firmware. Boot loader, kernel and first
+#      start run as they will for the person who installed it, and the system
+#      is checked from the inside. What is checked is in
+#      install-test-installed.sh.
+#
+# Nobody sits at either machine. As in boot-test.sh, QEMU hands each one
+# systemd credentials (SMBIOS type 11), which add the one service that runs
+# the checks. An encrypted disk is unlocked the same way, with the passphrase
+# as the credential cryptsetup.passphrase: that is how a virtual machine is
+# unlocked without a keyboard. A real machine asks at boot. One thing is
+# typed, through QEMU, as at a keyboard: the account's password at the login
+# screen of the installed system, to see that the account gets in.
+#
+#   INSTALL_TEST_FIRMWARE=uefi|bios   default: UEFI where OVMF is installed
+#   INSTALL_TEST_ENCRYPT=yes|no       default: yes
+#
+# The blank disk is an NVMe drive in the UEFI machine and a SATA disk in the
+# BIOS one, so each way of naming partitions gets a run.
+#
+# Needs qemu-system-x86_64, and 12 GB free where temporary files go (TMPDIR).
+# With KVM a run takes some ten minutes. Without it both machines are
+# emulated, and it takes two hours or more.
+set -euo pipefail
+
+[[ $# -ge 1 && $# -le 2 ]] || { echo "usage: ${0##*/} <iso> [directory for the logs]" >&2; exit 2; }
+iso=$1
+here=$(cd "$(dirname "$0")" && pwd)
+on_medium="$here/install-test-medium.sh"
+on_disk="$here/install-test-installed.sh"
+
+[[ -r $iso ]] || { echo "$iso: no such ISO" >&2; exit 2; }
+[[ -r $on_medium ]] || { echo "$on_medium is missing" >&2; exit 2; }
+[[ -r $on_disk ]] || { echo "$on_disk is missing" >&2; exit 2; }
+command -v qemu-system-x86_64 > /dev/null || { echo "qemu-system-x86_64 is not installed" >&2; exit 2; }
+
+encrypt=${INSTALL_TEST_ENCRYPT:-yes}
+[[ $encrypt == yes || $encrypt == no ]] || { echo "INSTALL_TEST_ENCRYPT is yes or no, not [$encrypt]" >&2; exit 2; }
+
+work=$(mktemp -d)
+logs=${2:-$work/logs}
+mkdir -p "$logs"
+qemu=""
+cleanup() {
+    [[ -z $qemu ]] || kill "$qemu" 2> /dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+free=$(df --output=avail -k "$work" | tail -n 1)
+if (( free < 12 * 1024 * 1024 )); then
+    echo "$work has $(( free / 1024 / 1024 )) GB free, and the installed disk needs 12. Point TMPDIR somewhere with more room." >&2
+    exit 2
+fi
+
+# ── The machines ─────────────────────────────────────────────────────────────
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    speed=(-accel kvm -cpu host)
+    patience=1
+    echo "Machine: KVM"
+else
+    speed=(-accel tcg,thread=multi -cpu max)
+    patience=20
+    echo "Machine: emulated, because /dev/kvm cannot be opened here. This takes hours."
+fi
+cpus=$(nproc)
+(( cpus > 4 )) && cpus=4
+
+# UEFI firmware as Arch and as Debian and Ubuntu install it: the code, and a
+# copy of the variables. Both machines get the same copy, as one computer
+# keeps its own: the boot entry the installer adds is there when the disk
+# starts.
+firmware=()
+want=${INSTALL_TEST_FIRMWARE:-}
+if [[ $want != bios ]]; then
+    for pair in \
+        "/usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_VARS.4m.fd" \
+        "/usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd" \
+        "/usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_VARS.fd"; do
+        read -r code vars <<< "$pair"
+        if [[ -r $code && -r $vars ]]; then
+            cp "$vars" "$work/vars.fd"
+            firmware=(-drive "if=pflash,format=raw,readonly=on,file=$code"
+                      -drive "if=pflash,format=raw,file=$work/vars.fd")
+            break
+        fi
+    done
+fi
+if (( ${#firmware[@]} )); then
+    booted=uefi
+elif [[ $want == uefi ]]; then
+    echo "INSTALL_TEST_FIRMWARE=uefi, but no OVMF firmware is installed" >&2
+    exit 2
+else
+    booted=bios
+fi
+# The machine's own disk: an NVMe drive with UEFI, a SATA disk with a BIOS,
+# which is what a computer with a BIOS has. The two name their partitions
+# differently (nvme0n1p2, sda2). QEMU's BIOS could not start an NVMe drive
+# here in any case: in a machine with this much memory it gives the drive's
+# controller an address above 4 GB, where the BIOS itself cannot reach, and
+# then finds no disk to start from.
+# own_disk <its place in the boot order>: the device for QEMU.
+if [[ $booted == uefi ]]; then
+    connection=nvme
+    own_disk() { echo "nvme,drive=disk,serial=shadowos-install-test,bootindex=$1"; }
+else
+    connection=sata
+    own_disk() { echo "ide-hd,drive=disk,bus=ide.0,serial=shadowos-install-test,bootindex=$1"; }
+fi
+echo "Firmware: ${booted^^}. Disk: ${connection^^}. Disk encryption: $encrypt."
+
+# The disk to install to, and one the installer has to turn down. Both are
+# sparse files: they take the room of what is written to them.
+truncate -s 24G "$work/disk.img"
+truncate -s 2G "$work/small.img"
+
+# ── What the machines are handed ─────────────────────────────────────────────
+# One SMBIOS string per credential, each in a file: QEMU takes a string of any
+# length that way, and base64 keeps line breaks out of it.
+credential() {
+    local name=$1 file=$2
+    {
+        printf 'io.systemd.credential.binary:%s=' "$name"
+        base64 -w 0 "$file"
+    } > "$work/credential.$name"
+    credentials+=(-smbios "type=11,path=$work/credential.$name")
+}
+
+# What the person at the keyboard would choose. Everything is something other
+# than the installer's default, and the two secrets have spaces and capitals
+# in them, so that a choice the installer drops or mangles shows.
+cat > "$work/settings" << EOF
+patience=$patience
+firmware=$booted
+connection=$connection
+encrypt=$encrypt
+username=river
+password='paper-Lantern 7'
+passphrase='seven quiet Harbours 19'
+hostname=nightjar
+timezone=America/Halifax
+locale=de_DE.UTF-8
+keyboard=de:nodeadkeys
+kernel_param=shadowos.install_test=1
+EOF
+printf '%s' 'seven quiet Harbours 19' > "$work/passphrase"
+
+# Type=exec: the service counts as started once the script runs, so the boot
+# it is there to judge is not held up waiting for it. The script writes into
+# a pipe, not to the serial port itself: a program that finds itself on a
+# terminal may open a pager and wait for a key nobody will press. The
+# installed system starts from an initramfs that runs systemd too, and the
+# service is not for that one.
+cat > "$work/unit" << 'EOF'
+[Unit]
+Description=ShadowOS install test
+ConditionPathExists=!/etc/initrd-release
+
+[Service]
+Type=exec
+ImportCredential=shadowos.install-test*
+ExecStart=/usr/bin/bash -c 'bash %d/shadowos.install-test 2>&1 | cat'
+StandardInput=null
+StandardOutput=file:/dev/ttyS1
+StandardError=inherit
+EOF
+cat > "$work/wants" << 'EOF'
+[Unit]
+Wants=shadowos-install-test.service
+EOF
+
+# hand <script>: the credentials for a machine that is to run that script.
+hand() {
+    credentials=()
+    credential systemd.extra-unit.shadowos-install-test.service "$work/unit"
+    credential systemd.unit-dropin.multi-user.target "$work/wants"
+    credential shadowos.install-test "$1"
+    credential shadowos.install-test.settings "$work/settings"
+}
+
+# ── Running one ──────────────────────────────────────────────────────────────
+# say <command>: to QEMU's monitor, which listens on a pair of pipes.
+mkfifo "$work/monitor.in" "$work/monitor.out"
+say() { printf '%s\n' "$1" > "$work/monitor.in"; }
+
+# The keys that spell the account's password on the keyboard layout chosen
+# above, a German one: its hyphen is where a US keyboard has the slash. The
+# script on the installed system asks for them at the login screen.
+password_keys=(p a p e r slash shift-l a n t e r n spc 7 ret)
+type_password() {
+    local key
+    for key in "${password_keys[@]}"; do
+        say "sendkey $key"
+        sleep 0.3
+    done
+}
+
+# machine <name> <first line of its results> <minutes with KVM> <minutes emulated> <drives...>
+# Runs until the machine switches itself off, shows what the script inside
+# writes as it arrives, and succeeds if that ends in "All N checks passed."
+machine() {
+    local name=$1 first=$2 limit=$(( $3 * 60 ))
+    (( patience == 1 )) || limit=$(( $4 * 60 ))
+    shift 4
+    local console="$logs/$name-console.log" result="$logs/$name-result.log"
+    : > "$console"
+    : > "$result"
+
+    # The network is QEMU's own and leads nowhere (restrict=on): the installer
+    # says it needs none, and gets none.
+    qemu-system-x86_64 \
+        -machine q35,smbios-entry-point-type=64 \
+        "${speed[@]}" -smp "$cpus" -m 4096 \
+        "${firmware[@]}" \
+        "$@" \
+        -vga none -device virtio-vga -display none \
+        -nic user,model=virtio-net-pci,restrict=on \
+        -device virtio-rng-pci \
+        "${credentials[@]}" \
+        -serial "file:$console" \
+        -serial "file:$result" \
+        -monitor "pipe:$work/monitor" -parallel none -no-reboot &
+    qemu=$!
+
+    # The firmware and the boot menu write to every serial port there is. What
+    # counts on the second one starts with the first line of the script inside.
+    results() { tr -d '\r' < "$result" | sed -n "/^$first\$/,\$p"; }
+
+    echo
+    echo "── $first: up to $(( limit / 60 )) minutes ──"
+    local started=$SECONDS shown=0 have asked
+    while kill -0 "$qemu" 2> /dev/null; do
+        if (( SECONDS - started > limit )); then
+            echo
+            echo "The machine was still running after $(( limit / 60 )) minutes, and was stopped."
+            # What was on its screen says more than the logs do when it is
+            # stuck before the script inside could write anything.
+            say "screendump $logs/$name-screen.ppm"
+            sleep 3
+            [[ -s $logs/$name-screen.ppm ]] && echo "What was on its screen is in $logs/$name-screen.ppm."
+            kill "$qemu" 2> /dev/null || true
+            break
+        fi
+        have=$(results | wc -l)
+        if (( have > shown )); then
+            # "::login" is the script inside asking for the password to be typed.
+            results | sed -n "$(( shown + 1 )),${have}p" | grep -vx '::login' || true
+            asked=$(results | sed -n "$(( shown + 1 )),${have}p" | grep -cx '::login' || true)
+            shown=$have
+            for (( ; asked > 0; asked-- )); do type_password; done
+        fi
+        sleep 2
+    done
+    wait "$qemu" 2> /dev/null || true
+    qemu=""
+    results | sed -n "$(( shown + 1 )),\$p" | grep -vx '::login' || true
+    echo
+    echo "It ran for $(( (SECONDS - started) / 60 )) min $(( (SECONDS - started) % 60 )) s."
+
+    local verdict
+    verdict=$(results | grep -E '^(All [0-9]+ checks passed\.|[0-9]+ of [0-9]+ checks failed\.)$' | tail -n 1 || true)
+    [[ $verdict == All* ]] && return 0
+    if [[ -z $verdict ]]; then
+        echo "The checks inside the machine did not finish, so there is no verdict."
+        echo "The last of what the machine wrote to its console:"
+        # Without the colours and cursor movements meant for a terminal.
+        tr -d '\r' < "$console" | sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\x1b[()][A-Za-z0-9]//g' \
+            | grep -v '^[[:space:]]*$' | tail -n 60 | cut -c1-200 | sed 's/^/    /'
+    fi
+    return 1
+}
+
+failed() {
+    [[ $logs == "$work"/* ]] || echo "Consoles and results are in $logs."
+    exit 1
+}
+
+# ── 1. The installation ──────────────────────────────────────────────────────
+# The ISO is a USB stick here, which is what most people start it from, and
+# the one disk in the machine the installer must never offer. snapshot=on:
+# what the machine writes to the stick goes to a temporary file, and the ISO
+# stays as it is.
+hand "$on_medium"
+machine medium "ShadowOS install test, on the installation medium" 30 240 \
+    -device qemu-xhci \
+    -drive "if=none,id=stick,format=raw,snapshot=on,file=$iso" \
+    -device usb-storage,drive=stick,removable=on,bootindex=0 \
+    -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+    -device "$(own_disk 1)" \
+    -drive "if=virtio,format=raw,file=$work/small.img" \
+    || failed
+
+# ── 2. The installed system ──────────────────────────────────────────────────
+hand "$on_disk"
+[[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+machine installed "ShadowOS install test, on the installed system" 15 90 \
+    -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+    -device "$(own_disk 0)" \
+    || failed
+
+echo
+echo "ShadowOS installed and started from its disk: $booted firmware, $connection disk, encryption $encrypt."

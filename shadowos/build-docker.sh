@@ -59,7 +59,7 @@ docker run --rm --privileged --network=host \
     echo "Server = https://mirror.rackspace.com/archlinux/\$repo/os/\$arch" >> /etc/pacman.d/mirrorlist
     echo ">> Mirrors set."
 
-    # BlackArch signing keys (Calamares and secure-delete come from there)
+    # BlackArch signing keys (secure-delete comes from there)
     pacman-key --init 2>&1 | tail -2
     bash /build/import-blackarch-keyring.sh || exit 1
 
@@ -101,6 +101,15 @@ docker run --rm --privileged --network=host \
     test -x /tmp/profile/airootfs/usr/bin/shadowcypher
     test -x /tmp/profile/airootfs/usr/libexec/shadowcypher/shadowcypher-privacy-helper
     echo ">> ShadowCypher desktop app installed into the image."
+
+    # The installer window. It is the only way the image gets onto a disk, so
+    # no installer means no ISO either.
+    cmake -S /build/installer -B /tmp/installer-build -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX=/usr -Wno-dev
+    cmake --build /tmp/installer-build --parallel "$(nproc)"
+    install -D -m 0755 /tmp/installer-build/shadowos-installer /tmp/profile/airootfs/usr/local/bin/shadowos-installer
+    strip --strip-unneeded /tmp/profile/airootfs/usr/local/bin/shadowos-installer
+    echo ">> Installer installed into the image."
 
     # The transport that shadow-bridges points Tor at, from the signed bundle
     # of the Tor Project. Without it the image would offer bridges that cannot

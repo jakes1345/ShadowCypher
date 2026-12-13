@@ -118,7 +118,7 @@ jobs:
               # image is older than the repositories, and installing new
               # packages onto it without upgrading (pacman -Sy) fails as soon
               # as one of them needs a newer library than the image has.
-              pacman -Syu --noconfirm --needed archiso git rsync grub cmake make gcc pkgconf openssl qt6-base qt6-websockets
+              pacman -Syu --noconfirm --needed archiso git rsync grub cmake make gcc pkgconf openssl qt6-base qt6-websockets wayland wayland-protocols
 
               # Run the ShadowOS build script
               cd /build/shadowos
@@ -150,12 +150,36 @@ jobs:
             echo "::warning title=BIOS boot not tested::This runner has no KVM, so the ISO was only booted from UEFI."
           fi
 
-      - name: Upload the boot test's logs
+      # The boot test shows that the ISO starts. This shows that what it puts
+      # on a disk starts too. The ISO is booted from a USB stick with a blank
+      # drive beside it, the installer is run the way its window runs it, and
+      # the drive is then started on its own and checked from the inside: once
+      # from UEFI with the disk encrypted, once from BIOS without. An ISO whose
+      # installer fails here is not uploaded or released.
+      #
+      # Each run writes a disk of some 8 GB, so what the ISO build left in its
+      # working directory goes first. Without KVM one run takes hours, so the
+      # test is left to runners that have it.
+      - name: Install from the ISO and test the installed system
+        run: |
+          iso=$(ls /tmp/iso-out/*.iso)
+          if [[ -e /dev/kvm ]]; then
+            sudo rm -rf shadowos/work
+            df -h /tmp | tail -n 1
+            sudo INSTALL_TEST_FIRMWARE=uefi INSTALL_TEST_ENCRYPT=yes bash shadowos/tests/install-test.sh "$iso" /tmp/install-test/uefi-encrypted
+            sudo INSTALL_TEST_FIRMWARE=bios INSTALL_TEST_ENCRYPT=no bash shadowos/tests/install-test.sh "$iso" /tmp/install-test/bios-plain
+          else
+            echo "::warning title=Installer not tested::This runner has no KVM, so nothing was installed from the ISO."
+          fi
+
+      - name: Upload the boot and install tests' logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: boot-test-logs
-          path: /tmp/boot-test
+          path: |
+            /tmp/boot-test
+            /tmp/install-test
           if-no-files-found: ignore
           retention-days: 14
 

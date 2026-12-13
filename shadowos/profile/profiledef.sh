@@ -45,6 +45,7 @@ file_permissions=(
   ["/usr/local/bin/shadowos-firstboot"]="0:0:0755"
   ["/usr/local/bin/shadowos-session-start"]="0:0:0755"
   ["/usr/local/bin/shadowos-install"]="0:0:0755"
+  ["/usr/local/bin/shadowos-install-to-disk"]="0:0:0755"
   ["/usr/local/bin/shadowos-welcome"]="0:0:0755"
   ["/usr/local/bin/shadowos-tour"]="0:0:0755"
   ["/usr/local/bin/shadowos-secureboot"]="0:0:0755"
@@ -60,6 +61,7 @@ file_permissions=(
   ["/usr/local/bin/shadowos-bar"]="0:0:0755"
   ["/usr/local/bin/shadowos-wallpaper"]="0:0:0755"
   ["/usr/local/bin/shadowos-installer"]="0:0:0755"
+  ["/usr/local/bin/shadowos-sky"]="0:0:0755"
   # What build.sh puts into the tree: the desktop app and Tor's obfs4 transport
   ["/usr/bin/shadowcypher"]="0:0:0755"
   ["/usr/bin/shadowcypher-daemon"]="0:0:0755"

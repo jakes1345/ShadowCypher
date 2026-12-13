@@ -47,6 +47,8 @@ within() {
         sleep 1
     done
 }
+# says <what> <text> <pattern>: the text has a line that matches.
+says() { if grep -qE -- "$3" <<< "$2"; then ok "$1"; else bad "$1" "nothing matching [$3] in:" "$(head -n 6 <<< "$2")"; fi; }
 # reaches <address> [user]: "yes" if a ping gets there and back, "no" if not.
 reaches() {
     local address=$1 user=${2:-root}
@@ -233,6 +235,73 @@ else
         "$(journalctl -b -u sddm --no-pager -o cat -n 6 2>&1 | cut -c1-200)"
 fi
 
+# The background is the living one: shadowos-sky, which draws what this
+# machine is connected to. It asks the kernel as the live user, with no
+# privilege, and the compositor for the layer behind the windows. A machine
+# of the test's own, in a network namespace at 10.97.0.1, is what there is to
+# be connected to.
+shadow_uid=$(id -u shadow)
+display=$(basename "$(find "/run/user/$shadow_uid" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' 2> /dev/null | head -n 1)" 2> /dev/null)
+as_shadow() { runuser -u shadow -- env XDG_RUNTIME_DIR="/run/user/$shadow_uid" WAYLAND_DISPLAY="${display:-wayland-1}" "$@"; }
+sky()   { pgrep -u shadow -x shadowos-sky; }
+still() { pgrep -u shadow -x hyprpaper || pgrep -u shadow -x swaybg; }
+seen()  { sed -n "s/^$1: //p" <<< "$said"; }
+
+if within 60 sky; then
+    ok "the background is the living one"
+else
+    bad "the background is the living one" "what it said:" "$(journalctl -b -t shadowos-sky --no-pager -o cat -n 4 2>&1 | cut -c1-200)" \
+        "drawing instead: [$(pgrep -u shadow -l -x 'hyprpaper|swaybg' | paste -sd' ')]"
+fi
+layer() { as_shadow hyprctl -i 0 layers | grep -q 'namespace: shadowos-sky'; }
+if within 30 layer; then ok "Hyprland has it behind the windows"; else bad "Hyprland has it behind the windows" "$(as_shadow hyprctl -i 0 layers 2>&1 | head -n 8)"; fi
+
+ip netns add bt-sky
+ip link add bt-sky0 type veth peer name bt-sky1 netns bt-sky
+ip addr add 10.97.0.2/24 dev bt-sky0
+ip link set bt-sky0 up
+ip -n bt-sky link set lo up
+ip -n bt-sky addr add 10.97.0.1/24 dev bt-sky1
+ip -n bt-sky link set bt-sky1 up
+ip netns exec bt-sky nc -lk 10.97.0.1 4433 > /dev/null 2>&1 &
+listener=$!
+# Held open by a program of the live user's, long enough to be looked at.
+as_shadow bash -c 'exec 3<> /dev/tcp/10.97.0.1/4433 && exec sleep 600' > /dev/null 2>&1 &
+holder=$!
+connected() { ss -Htn state established dst 10.97.0.1 | grep -q .; }
+within 20 connected
+
+run as_shadow shadowos-sky --status --wait 2
+went "the kernel tells the live user what the machine is connected to"
+expect "it is watching"                                    "$(seen watching)" yes
+says "it sees the connection the live user made"         "$(seen connections)" '^[1-9]'
+says "and the program that holds it"                       "$(seen programs)" '(^| )sleep( |$)'
+says "a machine on the local network is near, not far"   "$(seen places)" ', [1-9][0-9]* near$'
+expect "it hears when a connection ends"                   "$(seen endings)" heard
+
+run as_shadow /usr/local/bin/shadowos-wallpaper still
+went "shadowos-wallpaper still turns it off"
+gone() { ! sky; }
+if within 20 gone && within 30 still; then
+    ok "a still picture takes its place"
+else
+    bad "a still picture takes its place" "running: [$(pgrep -u shadow -l -x 'shadowos-sky|hyprpaper|swaybg' | paste -sd' ')]"
+fi
+says "and it stays off: the choice is kept"               "$(as_shadow /usr/local/bin/shadowos-wallpaper status)" '^chosen: still$'
+run as_shadow /usr/local/bin/shadowos-wallpaper live
+went "shadowos-wallpaper live turns it on again"
+if within 30 sky && within 30 layer; then
+    ok "the living background is back"
+else
+    bad "the living background is back" "running: [$(pgrep -u shadow -l -x 'shadowos-sky|hyprpaper|swaybg' | paste -sd' ')]"
+fi
+# This is a virtual machine, where every frame is the processor's work: there
+# the living background is started with nothing moving in it.
+says "and calm, as in every virtual machine"               "$(as_shadow /usr/local/bin/shadowos-wallpaper status)" '^drawing: the living background, calm'
+
+kill "$holder" "$listener" 2> /dev/null
+ip netns del bt-sky 2> /dev/null
+
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this
 # machine, at 10.99.0.1. Behind it, and nowhere else, is 198.51.100.7: what is
@@ -240,7 +309,6 @@ fi
 echo
 echo "shadow-vpn, as installed:"
 SERVER=10.99.0.1 BEHIND=198.51.100.7
-says() { if grep -qE -- "$3" <<< "$2"; then ok "$1"; else bad "$1" "nothing matching [$3] in:" "$(head -n 6 <<< "$2")"; fi; }
 
 run shadow-vpn list
 says "it has its record of providers"                      "$said" 'Mullvad'
@@ -338,6 +406,8 @@ says "with the Tor-only firewall"                          "$said" 'Firewall: on
 expect "Tor is running"                                    "$(systemctl is-active tor.service 2>&1)" active
 expect "the outside is not reached, by root"               "$(reaches $OUTSIDE)" no
 expect "nor by the live user"                              "$(reaches $OUTSIDE shadow)" no
+run as_shadow shadowos-sky --status --wait 1
+expect "the living background knows the mode it is in"     "$(seen mode)" privacy
 run shadow-mode check
 went "shadow-mode check agrees that nothing can leave"
 run shadow-vpn up boottest

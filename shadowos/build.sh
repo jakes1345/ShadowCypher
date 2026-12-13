@@ -77,39 +77,45 @@ for f in /usr/bin/shadowcypher /usr/bin/shadowcypher-daemon \
 done
 echo "   Installed into airootfs: shadowcypher, shadowcypher-daemon, privacy helper"
 
-# ── Build Qt6 installer binary and stage it into airootfs ──────────────────
+# ── Build the installer's window and stage it into airootfs ────────────────
+# The installer is the only way the image gets onto a disk, so an image is
+# not built without it. cmake and Qt6 were checked for above.
 INSTALLER_SRC="$REPO_ROOT/shadowos/installer"
 INSTALLER_BIN="$PROFILE/airootfs/usr/local/bin/shadowos-installer"
+INSTALLER_BUILD="$INSTALLER_SRC/_build"
 
-if [[ -d "$INSTALLER_SRC/src" ]]; then
-  echo ">> Compiling Qt6 installer..."
-  INSTALLER_BUILD="$INSTALLER_SRC/_build"
-  mkdir -p "$INSTALLER_BUILD"
+echo ">> Building the installer (shadowos/installer)"
+cmake -S "$INSTALLER_SRC" -B "$INSTALLER_BUILD" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -Wno-dev
+cmake --build "$INSTALLER_BUILD" --parallel "$(nproc)"
+install -D -m 0755 "$INSTALLER_BUILD/shadowos-installer" "$INSTALLER_BIN"
+strip --strip-unneeded "$INSTALLER_BIN"
+echo "   Installed into airootfs: shadowos-installer ($(du -sh "$INSTALLER_BIN" | cut -f1))"
 
-  if ! command -v cmake >/dev/null 2>&1; then
-    echo "   cmake not found — skipping installer build" >&2
-  elif ! pkg-config --exists Qt6Widgets 2>/dev/null; then
-    echo "   Qt6 not found — skipping installer build (install qt6-base)" >&2
-  else
-    cmake -S "$INSTALLER_SRC" -B "$INSTALLER_BUILD" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=/usr \
-      -Wno-dev -DCMAKE_VERBOSE_MAKEFILE=OFF 2>&1 | tail -5
+# ── Build the living background and stage it into airootfs ────────────────
+# shadowos-wallpaper starts it at login and shows a still picture where it is
+# missing, so the desktop would come up without it. But it is what the image
+# says its background is, so an image is not built without it either.
+SKY_SRC="$REPO_ROOT/shadowos/sky"
+SKY_BIN="$PROFILE/airootfs/usr/local/bin/shadowos-sky"
+SKY_BUILD="$SKY_SRC/_build"
 
-    make -C "$INSTALLER_BUILD" -j"$(nproc)" 2>&1 | tail -10
-
-    if [[ -f "$INSTALLER_BUILD/shadowos-installer" ]]; then
-      cp -f "$INSTALLER_BUILD/shadowos-installer" "$INSTALLER_BIN"
-      chmod +x "$INSTALLER_BIN"
-      strip --strip-unneeded "$INSTALLER_BIN" 2>/dev/null || true
-      echo "   Installer staged → $INSTALLER_BIN ($(du -sh "$INSTALLER_BIN" | cut -f1))"
-    else
-      echo "   WARNING: installer binary not produced — check cmake output" >&2
-    fi
-  fi
-else
-  echo "   Installer source not found at $INSTALLER_SRC — skipping" >&2
+if ! pkg-config --exists wayland-client wayland-protocols wayland-scanner 2>/dev/null; then
+  echo "wayland and wayland-protocols are required: pacman -S wayland wayland-protocols" >&2
+  exit 1
 fi
+echo ">> Building the living background (shadowos/sky)"
+cmake -S "$SKY_SRC" -B "$SKY_BUILD" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -DBUILD_TESTING=OFF \
+  -Wno-dev
+cmake --build "$SKY_BUILD" --parallel "$(nproc)"
+install -D -m 0755 "$SKY_BUILD/shadowos-sky" "$SKY_BIN"
+strip --strip-unneeded "$SKY_BIN"
+echo "   Installed into airootfs: shadowos-sky ($(du -sh "$SKY_BIN" | cut -f1))"
 
 # ── Tor's obfs4 transport ────────────────────────────────────────────────
 # shadow-bridges points Tor at lyrebird, and Arch has no package of it. The
@@ -119,7 +125,7 @@ fi
 bash "$HERE/fetch-tor-transports.sh" "$AIROOTFS"
 
 # ── BlackArch signing keys ───────────────────────────────────────────────
-# The image takes Calamares and secure-delete from BlackArch, and
+# The image takes secure-delete from BlackArch, and
 # profile/pacman.conf requires signed packages from every repository.
 # Keys this script adds are taken out again when it exits, so building an
 # image does not leave the build machine trusting extra repositories.

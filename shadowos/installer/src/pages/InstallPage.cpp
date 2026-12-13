@@ -1,257 +1,169 @@
 #include "InstallPage.h"
+#include "../DiskUtil.h"
 #include "../theme.h"
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QFrame>
+#include "../ui.h"
+#include <QRegularExpression>
 #include <QScrollBar>
-#include <QFile>
-#include <QTextStream>
-#include <QDir>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QVBoxLayout>
+
+// How much of the whole each of the backend's nine steps takes, in percent:
+// checking the medium, partitioning, formatting, copying, setting up, the boot
+// image, the boot loader, the package keys, finishing. Copying and the boot
+// image are nearly all of it.
+static const int STEP_WEIGHT[] = {5, 1, 3, 50, 3, 26, 5, 6, 1};
+static const int STEP_COUNT = sizeof(STEP_WEIGHT) / sizeof(STEP_WEIGHT[0]);
 
 InstallPage::InstallPage(InstallState* state, QWidget* parent)
-    : QWidget(parent), m_state(state), m_proc(nullptr)
+    : QWidget(parent), m_state(state)
 {
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(48, 40, 48, 40);
     lay->setSpacing(16);
 
-    auto* tag = new QLabel("STEP 06 — INSTALLING");
-    tag->setStyleSheet(QString("font-size:9px;font-weight:800;letter-spacing:5px;"
-                               "color:%1;font-family:'JetBrains Mono',monospace;").arg(Theme::ACCENT));
-    auto* title = new QLabel("Installing ShadowOS…");
-    title->setStyleSheet("font-size:28px;font-weight:900;color:#E6EDF3;");
+    Ui::addHeader(lay, "INSTALLING", "Installing ShadowOS",
+        "This takes a few minutes. Keep the computer on and the installation medium in place.");
 
-    m_status = new QLabel("Preparing installation script…");
-    m_status->setStyleSheet(QString("font-size:13px;color:%1;").arg(Theme::ACCENT));
+    m_status = new QLabel("Starting…");
+    m_status->setWordWrap(true);
+    m_status->setStyleSheet("font-size:15px;font-weight:700;color:#E6EDF3;");
+    m_stepCount = new QLabel("");
+    m_stepCount->setStyleSheet(QString("font-size:11px;color:%1;").arg(Theme::TEXT_SEC));
 
     m_progress = new QProgressBar;
-    m_progress->setRange(0, 0);
+    m_progress->setRange(0, 100);
+    m_progress->setValue(0);
     m_progress->setTextVisible(false);
-    m_progress->setFixedHeight(4);
+    m_progress->setFixedHeight(8);
     m_progress->setStyleSheet(QString(
-        "QProgressBar { background:%1; border-radius:2px; border:none; }"
-        "QProgressBar::chunk { background:%2; border-radius:2px; }"
-    ).arg(Theme::BG_SURFACE, Theme::ACCENT));
+        "QProgressBar { background:%1; border:none; border-radius:4px; }"
+        "QProgressBar::chunk { background:%2; border-radius:4px; }"
+    ).arg(Theme::BG_CARD, Theme::ACCENT));
 
-    auto* divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setStyleSheet("border: none; border-top: 1px solid rgba(0,224,164,0.12);");
+    m_detailsBtn = new QPushButton("Show details");
+    m_detailsBtn->setCheckable(true);
+    m_detailsBtn->setCursor(Qt::PointingHandCursor);
+    m_detailsBtn->setStyleSheet(QString(
+        "QPushButton { background:transparent; border:none; color:%1; font-size:11px;"
+        " text-align:left; padding:0; }"
+        "QPushButton:hover { color:%2; }"
+    ).arg(Theme::TEXT_SEC, Theme::ACCENT));
 
     m_log = new QTextEdit;
     m_log->setReadOnly(true);
+    m_log->setVisible(false);
+    m_log->setMinimumHeight(180);
+    m_log->setLineWrapMode(QTextEdit::NoWrap);
     m_log->setStyleSheet(QString(
-        "QTextEdit { background:%1; color:%2; border:1px solid %3;"
-        " border-radius:8px; padding:12px;"
-        " font-family:'JetBrains Mono',monospace; font-size:11px; }"
-    ).arg(Theme::BG_SURFACE, Theme::TEXT_SEC, Theme::BORDER_DIM));
+        "QTextEdit { background:%1; border:1px solid %2; border-radius:8px;"
+        " font-family:'JetBrains Mono',monospace; font-size:11px; color:%3; padding:8px; }"
+    ).arg(Theme::BG_SURFACE, Theme::BORDER_DIM, Theme::TEXT_SEC));
+    connect(m_detailsBtn, &QPushButton::toggled, this, [this](bool on) {
+        m_log->setVisible(on);
+        m_detailsBtn->setText(on ? "Hide details" : "Show details");
+    });
 
-    lay->addWidget(tag);
-    lay->addWidget(title);
+    lay->addSpacing(8);
     lay->addWidget(m_status);
     lay->addWidget(m_progress);
-    lay->addWidget(divider);
+    lay->addWidget(m_stepCount);
+    lay->addSpacing(8);
+    lay->addWidget(m_detailsBtn);
     lay->addWidget(m_log, 1);
-}
-
-namespace {
-
-// One shell word, whatever the text holds: wrapped in single quotes, with each
-// single quote closed, escaped and reopened.
-QString shq(const QString& v) {
-    QString out = v;
-    out.replace('\'', "'\\''");
-    return '\'' + out + '\'';
-}
-
-QJsonObject btrfsRoot(bool encrypted) {
-    QJsonObject subvols{
-        {"@", "/"}, {"@home", "/home"}, {"@snapshots", "/.snapshots"},
-        {"@log", "/var/log"}, {"@pkg", "/var/cache/pacman/pkg"},
-    };
-    QJsonObject part{
-        {"type", "primary"}, {"start", "513MiB"}, {"size", "100%"},
-        {"fs_type", "btrfs"}, {"mountpoint", "/"},
-        {"btrfs", QJsonObject{{"subvolumes", subvols}}},
-    };
-    if (encrypted) part.insert("encrypt", true);
-    return part;
-}
-
-// Writes [doc] to [path] readable by root only, before any byte of it lands.
-bool writePrivate(const QString& path, const QByteArray& data) {
-    QFile f(path);
-    f.remove();
-    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return false;
-    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    const bool ok = f.write(data) == data.size();
-    f.close();
-    return ok;
-}
-
-} // namespace
-
-// The archinstall configuration, built as JSON so nothing the user typed can
-// change its structure. Secrets are not in it: see credentialsJson().
-QByteArray InstallPage::configJson() const {
-    QJsonArray partitions{
-        QJsonObject{
-            {"type", "primary"}, {"start", "1MiB"}, {"size", "512MiB"},
-            {"fs_type", "fat32"}, {"mount_options", QJsonArray{"umask=0077"}},
-            {"mountpoint", "/boot/efi"}, {"flags", QJsonArray{"boot", "esp"}},
-        },
-        btrfsRoot(m_state->luks),
-    };
-    QJsonObject root{
-        {"disk_config", QJsonObject{
-            {"config_type", "default_layout"},
-            {"device_modifications", QJsonArray{QJsonObject{
-                {"device", m_state->disk}, {"wipe", true}, {"partitions", partitions},
-            }}},
-        }},
-        {"bootloader", "systemd-bootctl"},
-        {"hostname", m_state->hostname},
-        {"locale_config", QJsonObject{{"sys_lang", m_state->locale}, {"sys_enc", "UTF-8"}}},
-        {"timezone", m_state->timezone},
-        {"kernels", QJsonArray{"linux-hardened"}},
-        {"swap", false},
-        {"packages", QJsonArray{"hyprland", "waybar", "kitty", "networkmanager",
-                                "base-devel", "git", "sudo", "pipewire", "wireplumber",
-                                "xdg-portal-hyprland", "polkit-kde-agent",
-                                "noto-fonts", "ttf-jetbrains-mono"}},
-        {"services", QJsonArray{"NetworkManager", "systemd-timesyncd"}},
-    };
-    return QJsonDocument(root).toJson();
-}
-
-// The user's password and the disk passphrase, for archinstall's --creds file.
-QByteArray InstallPage::credentialsJson() const {
-    QJsonObject creds{
-        {"!users", QJsonArray{QJsonObject{
-            {"username", m_state->username},
-            {"!password", m_state->password},
-            {"groups", QJsonArray{"wheel", "video", "audio", "network"}},
-            {"sudo", true},
-        }}},
-    };
-    if (m_state->luks) creds.insert("!encryption-password", m_state->luksPass);
-    return QJsonDocument(creds).toJson();
-}
-
-QString InstallPage::buildScript() {
-    QString s;
-    QTextStream ts(&s);
-
-    ts << "#!/bin/bash\n";
-    ts << "set -euo pipefail\n\n";
-
-    // Every value is one quoted word; the script never expands user text.
-    ts << "DISK=" << shq(m_state->disk) << "\n";
-    ts << "USERNAME=" << shq(m_state->username) << "\n";
-    ts << "HOSTNAME=" << shq(m_state->hostname) << "\n";
-    ts << "PROFILE=" << shq(m_state->profile) << "\n";
-    ts << "LOCALE=" << shq(m_state->locale) << "\n";
-    ts << "TIMEZONE=" << shq(m_state->timezone) << "\n";
-    ts << "CONFIG=" << shq(kConfigPath) << "\n";
-    ts << "CREDS=" << shq(kCredsPath) << "\n\n";
-
-    ts << "cleanup() { shred -u \"$CREDS\" 2>/dev/null || rm -f \"$CREDS\"; rm -f \"$CONFIG\"; }\n";
-    ts << "trap cleanup EXIT\n\n";
-
-    ts << "echo '>>> Starting archinstall…'\n";
-    ts << "archinstall --config \"$CONFIG\" --creds \"$CREDS\" --silent 2>&1\n\n";
-
-    ts << "echo \">>> Applying ShadowOS profile: $PROFILE\"\n";
-    ts << "CHROOT=(arch-chroot /mnt)\n\n";
-
-    ts << "case \"$PROFILE\" in\n";
-    ts << "  pentest)\n";
-    ts << "    \"${CHROOT[@]}\" pacman -Sy --noconfirm nmap metasploit aircrack-ng wireshark-qt \\\n";
-    ts << "      john hashcat sqlmap hydra nikto gobuster 2>&1\n";
-    ts << "    ;;\n";
-    ts << "  privacy)\n";
-    ts << "    \"${CHROOT[@]}\" pacman -Sy --noconfirm tor torbrowser-launcher firejail apparmor 2>&1\n";
-    ts << "    \"${CHROOT[@]}\" systemctl enable tor apparmor 2>&1\n";
-    ts << "    ;;\n";
-    ts << "  gaming)\n";
-    ts << "    \"${CHROOT[@]}\" pacman -Sy --noconfirm steam gamescope gamemode \\\n";
-    ts << "      mangohud lib32-mesa vulkan-radeon lib32-vulkan-radeon lib32-vulkan-intel 2>&1\n";
-    ts << "    \"${CHROOT[@]}\" systemctl enable gamemode 2>&1\n";
-    ts << "    ;;\n";
-    ts << "  *) ;;\n";
-    ts << "esac\n\n";
-
-    ts << "\"${CHROOT[@]}\" pacman -Sy --noconfirm ghostty yazi atuin zoxide fzf anonsurf-parrot shadowcypher-qt 2>&1 || true\n\n";
-    ts << "echo '>>> ShadowOS installation complete!'\n";
-    return s;
-}
-
-void InstallPage::begin() {
-    appendLog("Generating installation script…");
-
-    const QString scriptPath = "/tmp/shadowos-installer.sh";
-    if (!writePrivate(kConfigPath, configJson())
-        || !writePrivate(kCredsPath, credentialsJson())
-        || !writePrivate(scriptPath, buildScript().toUtf8())) {
-        QFile::remove(kCredsPath);
-        appendLog("ERROR: Cannot write the installation files to /tmp", true);
-        emit finished(false);
-        return;
-    }
-
-    appendLog("Launching installer…");
-    m_status->setText("Installing — this will take 5–20 minutes…");
+    lay->addStretch();
 
     m_proc = new QProcess(this);
     m_proc->setProcessChannelMode(QProcess::MergedChannels);
     connect(m_proc, &QProcess::readyRead, this, &InstallPage::onReadyRead);
-    connect(m_proc, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
+    connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &InstallPage::onFinished);
+    connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            emit finished(false, QString("%1 could not be started.").arg(DiskUtil::backend()));
+        }
+    });
+}
 
-    m_proc->start("bash", {scriptPath});
-    if (!m_proc->waitForStarted(5000)) {
-        appendLog("ERROR: Failed to start installation script", true);
-        emit finished(false);
+void InstallPage::begin() {
+    QStringList args{
+        "--disk", m_state->disk,
+        "--username", m_state->username,
+        "--hostname", m_state->hostname,
+        "--timezone", m_state->timezone,
+        "--locale", m_state->locale,
+        "--keyboard", m_state->keyboardArg(),
+        "--yes", "--secrets-stdin",
+    };
+    if (m_state->encrypt) args << "--encrypt";
+
+    m_proc->start(DiskUtil::backend(), args);
+
+    // The passwords go to the backend on its standard input, never on its
+    // command line, where any program on the system could read them.
+    QByteArray secrets = "user-password=" + m_state->password.toUtf8() + "\n";
+    if (m_state->encrypt) {
+        secrets += "disk-passphrase=" + m_state->diskPassphrase.toUtf8() + "\n";
     }
+    m_proc->write(secrets);
+    m_proc->closeWriteChannel();
+    secrets.fill('\0');
+    Ui::forget(m_state->password);
+    Ui::forget(m_state->diskPassphrase);
 }
 
 void InstallPage::onReadyRead() {
-    while (m_proc->canReadLine()) {
-        appendLog(QString::fromUtf8(m_proc->readLine()).trimmed());
+    m_buffer += m_proc->readAll();
+    int nl;
+    while ((nl = m_buffer.indexOf('\n')) >= 0) {
+        const QString line = QString::fromUtf8(m_buffer.left(nl)).remove('\r');
+        m_buffer.remove(0, nl + 1);
+        handleLine(line);
     }
 }
 
-void InstallPage::onFinished(int exitCode, QProcess::ExitStatus) {
-    // Drain remaining output
-    const QByteArray rem = m_proc->readAll();
-    if (!rem.isEmpty()) {
-        for (const auto& line : rem.split('\n')) {
-            if (!line.trimmed().isEmpty())
-                appendLog(QString::fromUtf8(line.trimmed()));
-        }
-    }
-
-    m_progress->setRange(0, 1);
-    m_progress->setValue(1);
-
-    if (exitCode == 0) {
-        m_status->setText("Installation complete!");
-        m_status->setStyleSheet(QString("font-size:13px;color:%1;").arg(Theme::ACCENT));
-        appendLog("=== ShadowOS installed successfully ===");
-        emit finished(true);
-    } else {
-        m_status->setText(QString("Installation failed (exit code %1)").arg(exitCode));
-        m_status->setStyleSheet(QString("font-size:13px;color:%1;").arg(Theme::DANGER));
-        appendLog(QString("=== Installation exited with code %1 ===").arg(exitCode), true);
-        emit finished(false);
-    }
+void InstallPage::setProgress(int step, int percentOfStep) {
+    int before = 0;
+    for (int i = 0; i < step - 1 && i < STEP_COUNT; ++i) before += STEP_WEIGHT[i];
+    const int weight = (step >= 1 && step <= STEP_COUNT) ? STEP_WEIGHT[step - 1] : 0;
+    m_progress->setValue(qBound(0, before + weight * percentOfStep / 100, 100));
 }
 
-void InstallPage::appendLog(const QString& line, bool error) {
-    const QString color = error ? Theme::DANGER : Theme::TEXT_SEC;
-    m_log->append(QString("<span style='color:%1;'>%2</span>").arg(color, line.toHtmlEscaped()));
+void InstallPage::handleLine(const QString& line) {
+    static const QRegularExpression stepLine(R"(^::step (\d+)/(\d+) (.+)$)");
+    static const QRegularExpression percentLine(R"(^::percent (\d+)$)");
+
+    if (const auto m = stepLine.match(line); m.hasMatch()) {
+        m_step = m.captured(1).toInt();
+        m_status->setText(m.captured(3));
+        m_stepCount->setText(QString("Step %1 of %2").arg(m.captured(1), m.captured(2)));
+        setProgress(m_step, 0);
+        m_log->append(QString("<span style='color:%1;font-weight:700;'>%2</span>")
+                      .arg(Theme::ACCENT, m.captured(3).toHtmlEscaped()));
+    } else if (const auto p = percentLine.match(line); p.hasMatch()) {
+        setProgress(m_step, p.captured(1).toInt());
+    } else if (line.startsWith("::error ")) {
+        m_error = line.mid(8);
+        m_log->append(QString("<span style='color:%1;'>%2</span>")
+                      .arg(Theme::DANGER, m_error.toHtmlEscaped()));
+    } else if (line == "::done") {
+        m_done = true;
+        m_progress->setValue(100);
+    } else if (!line.trimmed().isEmpty()) {
+        m_log->append(line.toHtmlEscaped());
+    }
     m_log->verticalScrollBar()->setValue(m_log->verticalScrollBar()->maximum());
+}
+
+void InstallPage::onFinished(int exitCode, QProcess::ExitStatus status) {
+    onReadyRead();
+    if (!m_buffer.isEmpty()) {
+        handleLine(QString::fromUtf8(m_buffer));
+        m_buffer.clear();
+    }
+    const bool ok = status == QProcess::NormalExit && exitCode == 0 && m_done;
+    if (!ok && m_error.isEmpty()) {
+        m_error = status == QProcess::CrashExit
+            ? "The installation program stopped unexpectedly."
+            : "The installation did not finish.";
+    }
+    emit finished(ok, ok ? QString() : m_error);
 }

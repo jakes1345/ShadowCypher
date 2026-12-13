@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Put BlackArch's package signing keys into pacman's keyring, so the build can
-# require signatures on the two packages the image takes from that repository
-# (Calamares and secure-delete).
+# require a signature on the package the image takes from that repository
+# (secure-delete).
 #
 # This does what BlackArch's own strap.sh does to trust its keyring, and no
 # more: download the keyring package, check its signature against the

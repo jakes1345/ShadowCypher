@@ -83,6 +83,7 @@ row "SUPER+CTRL+L"   "lock screen"
 row "SUPER+Q"        "close window"
 row "SUPER+F"        "fullscreen"
 row "SUPER+I"        "settings"
+row "SUPER+W"        "living background on / off"
 row "SUPER+F1"       "this tour"
 printf "\n  ${S}Your own keys and settings:${R} ~/.config/hypr/user.lua\n"
 pause

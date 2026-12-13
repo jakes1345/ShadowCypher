@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(shadowos-installer VERSION 1.0.0 LANGUAGES CXX)
+project(shadowos-installer VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,7 @@ qt_add_executable(shadowos-installer
     src/Installer.cpp
     src/Installer.h
     src/theme.h
+    src/ui.h
     src/InstallState.h
     src/DiskUtil.cpp
     src/DiskUtil.h
@@ -25,8 +26,8 @@ qt_add_executable(shadowos-installer
     src/pages/EncryptPage.h
     src/pages/UserPage.cpp
     src/pages/UserPage.h
-    src/pages/ProfilePage.cpp
-    src/pages/ProfilePage.h
+    src/pages/RegionPage.cpp
+    src/pages/RegionPage.h
     src/pages/SummaryPage.cpp
     src/pages/SummaryPage.h
     src/pages/InstallPage.cpp
@@ -43,4 +44,3 @@ target_link_libraries(shadowos-installer PRIVATE
 target_compile_options(shadowos-installer PRIVATE -Wall -Wextra -O2)
 
 install(TARGETS shadowos-installer DESTINATION usr/local/bin)
-install(FILES shadowos-installer.desktop DESTINATION usr/share/applications)

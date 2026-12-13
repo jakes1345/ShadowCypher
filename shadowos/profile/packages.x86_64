@@ -179,9 +179,11 @@ acpid
 power-profiles-daemon
 zram-generator
 
-# Installer
-calamares
-archinstall
+# Installer: shadowos-install-to-disk copies the live image to a disk with these
+# (and with util-linux, parted, dosfstools, e2fsprogs, cryptsetup, grub and
+# efibootmgr above). The window in front of it is built from shadowos/installer.
+arch-install-scripts
+squashfs-tools
 
 # Browser (the default in the Hyprland config and mimeapps.list)
 librewolf

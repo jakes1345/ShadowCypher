@@ -46,8 +46,15 @@ sha256sums=()
 # Everything else there is packaged, so a script added to the ISO reaches
 # installed systems without anyone remembering to list it here.
 _live_only=(
-    shadowos-install            # starts Calamares, which only the ISO has
+    shadowos-install            # starts the installer, which only the ISO has
+    shadowos-install-to-disk    # the installer itself: copies the live image to a disk
     shadowos-live-login-fix.sh  # autologin for the live user
+)
+# Programs build.sh compiles and puts beside the scripts. A checkout an ISO
+# was built in has them there, and they are not this package's to ship.
+_built=(
+    shadowos-installer          # the installer's window: only the ISO has it
+    shadowos-sky                # the living background: the package shadowos-sky
 )
 
 package() {
@@ -57,7 +64,7 @@ package() {
     # Into /usr/bin; see airootfs.sh for why not where the ISO has them.
     for script in "$AIROOTFS"/usr/local/bin/*; do
         name=${script##*/}
-        [[ " ${_live_only[*]} " == *" $name "* ]] && continue
+        [[ " ${_live_only[*]} ${_built[*]} " == *" $name "* ]] && continue
         install_script "$name"
     done
 

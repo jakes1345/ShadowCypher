@@ -46,8 +46,9 @@ sudo pacman -Sy
 | `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
+| `shadowos-sky` | The living desktop background: draws what the machine is connected to, as it happens. `shadowos-wallpaper` starts it, and `shadowos-wallpaper still` turns it off |
 
-The packages take their files from `shadowos/profile/airootfs` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`).
+The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`).
 
 No package enables a service. The units are there to turn on:
 
@@ -106,7 +107,7 @@ sudo shadowos-harden undo
 
 Some of what the ISO does would break a system that was not installed from it:
 
-- **The installer.** Calamares, its configuration, its polkit action and the "Install ShadowOS" menu entry belong to the live medium.
+- **The installer.** `shadowos-install`, `shadowos-install-to-disk`, the polkit action and the "Install ShadowOS" menu entry belong to the live medium.
 - **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-ins** are written for the live session: one allows password logins, the other lets only a user called `shadow` in. `shadowos-harden` is how an installed system gets both.
 - **The process limit.** The ISO caps every user at 1024 processes, which a browser and an IDE together can exceed.
 - **`/etc/hostname`.** The ISO's names the live system.
@@ -120,7 +121,7 @@ On Arch, as a normal user who can `sudo pacman`:
 packaging/arch/build-repo.sh /tmp/shadowos-repo
 ```
 
-That builds all eleven packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
+That builds all twelve packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
 
 - has pacman resolve every package against `[shadowos]` plus the official repositories;
 - checks that no package ships a file another package owns;

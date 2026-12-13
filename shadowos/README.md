@@ -1,6 +1,6 @@
 # ShadowOS
 
-An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with Calamares. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories, and from Chaotic-AUR once the first-boot setup has added it.
+An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with its own installer, without a network connection. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories, and from Chaotic-AUR once the first-boot setup has added it.
 
 **Status: in development.** ShadowOS isn't ready for daily use yet. Expect things here to change as it comes together.
 
@@ -12,7 +12,7 @@ The full list is in `profile/packages.x86_64` (about 170 packages).
 |---|---|
 | Kernel | `linux-hardened` (default boot entry) and `linux` (fallback entry), sysctl hardening in `etc/sysctl.d/99-shadowos.conf` |
 | Boot | GRUB for UEFI and syslinux for BIOS, both themed, with a Plymouth splash |
-| Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, Hyprpaper |
+| Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, and a background that draws what the machine is connected to (see "The living background"), with Hyprpaper for a still picture instead |
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
 | Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, fail2ban, rkhunter, Lynis, KeePassXC, VeraCrypt |
 | Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN |
@@ -20,13 +20,13 @@ The full list is in `profile/packages.x86_64` (about 170 packages).
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
 | Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (no models until `shadowos-ai-setup`) |
 | Other | Flatpak with Flathub added, PipeWire, Bluetooth, zram |
-| Installer | Calamares, started with `shadowos-install`, and archinstall |
+| Installer | ShadowOS's own, started with `shadowos-install`: it copies the live system to a disk, needs no network, and encrypts the disk unless you say no (see "Install to disk") |
 
-LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB). archinstall is there for the Qt6 installer in `installer/` (`shadowos-installer`), but the installer's archinstall config has not been checked against a current archinstall release.
+LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB).
 
 ## Privacy defaults
 
-- Every package repository must be signed, and the build stops on an unsigned package. Two packages come from BlackArch (Calamares and secure-delete); the installed system does not have that repository enabled.
+- Every package repository must be signed, and the build stops on an unsigned package. One package comes from BlackArch (secure-delete); the installed system does not have that repository enabled.
 - NetworkManager does not run its connectivity check, so joining a network contacts nothing on its own. It does not send the hostname to DHCP servers and uses temporary IPv6 addresses.
 - DNS goes through dnscrypt-proxy on `127.0.0.1` to Quad9's resolver without blocking, which validates DNSSEC and publishes a no-logging policy, over DNSCrypt and over HTTPS. `/etc/resolv.conf` names `127.0.0.1` only, and NetworkManager leaves it alone, so the resolver a network hands out is never asked. dnscrypt-proxy carries Quad9's addresses and keys in its own file: it downloads no list of resolvers, looks nothing up unencrypted to find one, and starts without a network. LibreWolf's own DNS over HTTPS is off, so the browser looks names up the same way. A VPN tunnel that names a resolver of its own has that one asked first, through the tunnel, for as long as it is up, with `127.0.0.1` behind it. (Mullvad's public resolver was the second one until Mullvad announced its end for 2 November 2026 and pointed its users to Quad9.)
 - The live system's time zone is UTC, which says nothing about where you are, and nothing asks for one before the desktop.
@@ -55,10 +55,11 @@ shadowos/
 │   │   └── root/customize_airootfs.sh    runs inside the image during the build
 │   ├── grub/grub.cfg                     live GRUB menu
 │   └── syslinux/                         BIOS boot
-├── installer/                            Qt6 installer (archinstall front end)
+├── installer/                            the installer's window (Qt6); `shadowos-install-to-disk` does the work
+├── sky/                                  the living background (Qt6); `shadowos-wallpaper` starts it
 ├── branding/                             wallpaper sources and desktop mock-ups
 ├── build.sh                              native build, wraps mkarchiso
-├── import-blackarch-keyring.sh           verifies and imports the keys for the two BlackArch packages
+├── import-blackarch-keyring.sh           verifies and imports the keys for the BlackArch package
 ├── fetch-tor-transports.sh              downloads and verifies the Tor Project's lyrebird for the bridges
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
@@ -72,12 +73,12 @@ shadowos/
 On an Arch host:
 
 ```bash
-sudo pacman -S archiso cmake qt6-base qt6-websockets
+sudo pacman -S archiso cmake qt6-base qt6-websockets wayland wayland-protocols
 cd shadowos
 sudo ./build.sh
 ```
 
-`build.sh` must run as root. It builds the desktop app and the installer with CMake, installs them into `airootfs`, downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key; the build stops if either is wrong), then runs `mkarchiso`. It stops if the desktop app fails to build, so you never get an image without it. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
+`build.sh` must run as root. It builds the desktop app, the installer and the living background with CMake, installs them into `airootfs`, downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key; the build stops if either is wrong), then runs `mkarchiso`. It stops if the desktop app fails to build, so you never get an image without it. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
 
 On any other host with Docker:
 
@@ -98,9 +99,23 @@ This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF
 sudo tests/boot-test.sh out/shadowos-*.iso
 ```
 
-This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
+This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
 
-CI runs it on every ISO it builds, from UEFI and from BIOS, and an ISO that fails is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again.
+```bash
+sudo tests/install-test.sh out/shadowos-*.iso
+```
+
+This installs from the ISO and starts what it installed, again with nobody at the keyboard. A first machine boots the ISO from a USB stick, with a blank disk and a disk that is too small beside it. There the installer has to offer the blank drive and nothing else, refuse the stick it runs from, open its window from the desktop without asking for a password, and install with no network (`tests/install-test-medium.sh`). A second machine starts the disk alone and checks the installed system from the inside (`tests/install-test-installed.sh`): that it starts on the hardened kernel through the boot entry the installer added; that the disk is laid out and encrypted as chosen; that the live account, its password, the automatic login and the installer are gone; that the account, computer name, time zone, language and keyboard are the ones chosen; that the hardening came along; that pacman has its keys and a mirror; and that the chosen account gets in at the login screen, with its password typed at the machine's keyboard on the chosen layout. The blank disk is an NVMe drive. `INSTALL_TEST_FIRMWARE=bios` installs and starts through a BIOS, on a SATA disk, and `INSTALL_TEST_ENCRYPT=no` leaves the disk unencrypted. The encrypted disk is unlocked with the passphrase handed to the machine as a systemd credential, which is how a virtual machine is unlocked without a keyboard. With KVM a run takes about ten minutes, and it needs 12 GB of free disk space.
+
+CI runs both on every ISO it builds: the boot test from UEFI and from BIOS, the install test from UEFI with encryption and from BIOS without. An ISO that fails either is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again.
+
+The living background has tests of its own, which need no screen and no root. One of them makes a real connection and has the kernel report it. CI runs them on every push.
+
+```bash
+cmake -S sky -B sky/_build -DBUILD_TESTING=ON
+cmake --build sky/_build
+ctest --test-dir sky/_build --output-on-failure
+```
 
 ## Write to USB
 
@@ -109,6 +124,32 @@ CI runs it on every ISO it builds, from UEFI and from BIOS, and an ISO that fail
 ```
 
 The script lists removable drives, asks which one to use and refuses non-removable disks. If there's a `.sha256` file next to the ISO it checks it first, and after writing it reads back the first 1 GB to verify.
+
+## Install to disk
+
+Start "Install ShadowOS" from the launcher, or run `shadowos-install` in a terminal. The live session's user gets in without a password.
+
+The installer puts the system you just booted onto a disk, file for file. It needs no network, and what it installs is what the ISO was tested with. It asks for:
+
+- **Keyboard, language and time zone.** The keyboard layout takes effect at once, so the passwords you type in the installer come out the same on the installed system. The time zone is UTC unless you choose one.
+- **The disk. All of it is erased**: there is no dual boot and no keeping of partitions. The disk the live system runs from is not offered, and neither is one under 16 GB.
+- **Encryption.** On unless you switch it off: LUKS2 with AES-256-XTS, the passphrase stretched with Argon2id. You type the passphrase at every start. There is no way back in without it.
+- **Your account and the computer's name.** The account may use `sudo`. Root stays locked.
+
+The live account, its password, the automatic login and the installer stay behind on the medium.
+
+The disk gets a GPT partition table with a 1 MiB partition for GRUB on BIOS machines, a 1 GiB EFI system partition mounted at `/boot`, and the rest as ext4 for the system. It starts on BIOS and on UEFI machines. It also starts in another machine: its boot image holds every storage driver, not only the ones this machine needs. With encryption on, `/boot` is the one part left unencrypted, because the kernel has to be readable before the passphrase is typed. `shadowos-secureboot` (below) signs GRUB and the kernels there with your own keys.
+
+With Secure Boot switched on, the firmware refuses the first start of the installed system, as it refuses the ISO. Leave it off until `shadowos-secureboot enable` has run.
+
+Without the window, as root on the live system:
+
+```bash
+shadowos-install-to-disk --list-disks
+shadowos-install-to-disk --disk /dev/nvme0n1 --username you --encrypt
+```
+
+`shadowos-install-to-disk --help` lists the other options. The log of an installation is `/var/log/shadowos-install.log`, on the live system and on the installed one.
 
 ## Hardening on an installed system
 
@@ -119,7 +160,7 @@ The script lists removable drives, asks which one to use and refuses non-removab
 | `sudo shadowos-secureboot enable` | With the firmware in Setup Mode: creates your own keys, enrolls them (with Microsoft's, unless `--no-microsoft`), reinstalls GRUB to run without shim, signs GRUB and the kernels. sbctl's pacman hook re-signs kernels on updates. `--dry-run` prints the steps. |
 | `sudo ausearch -k <key> -i` | Reads the audit trail. `auditd` loads `/etc/audit/rules.d/shadowos.rules`, which watches accounts, sudoers, SSH, systemd units, cron, the boot chain, kernel modules and clock changes. |
 
-Disk encryption: tick "Encrypt system" on the installer's partition page. The installed system gets the `encrypt` initramfs hook when its root is on LUKS.
+Disk encryption is chosen in the installer and is on by default (see "Install to disk").
 
 ## Modes
 
@@ -251,9 +292,90 @@ A VPN does not make you anonymous. It moves what your internet provider could se
 sudo tests/shadow-vpn-test.sh
 ```
 
+## The living background
+
+The desktop's background is not a picture of something else. It is `shadowos-sky`, which draws what this machine is connected to while it happens, as a night over still water:
+
+| In the picture | What it is |
+|---|---|
+| The light at the bottom, in the mode's colour | This machine |
+| A lantern beside it, with a name under it | A program that holds a connection. What another account holds stands under that account's name |
+| A star | A place on the internet that a program is connected to. White where the port is one that is normally encrypted, amber where it is not (port 80, for one), rose where the other side connected to this machine. It grows with what it has carried |
+| A light on the far shore | A machine on the local network |
+| A thread from a lantern to a star | One connection. In dashes while nothing has answered, dotted for UDP, where the kernel keeps no count of what is carried |
+| A bead running along a thread | That connection is carrying something right now. The more it carries, the more beads |
+| A ring marked "tor", in privacy and ghost mode | Tor. Every thread ends there, and one leaves it, to Tor's guard. In privacy mode the places behind it are rings, not stars, because they cannot see this machine. In ghost mode they are not drawn |
+
+A connection that has ended leaves its star to fade for fifteen minutes. Then it is forgotten. Ghost mode forgets at once. One too short to be caught between two looks is seen all the same, because the kernel reports every connection that ends: it shows as a single bead from this machine towards its place.
+
+Nothing in it is invented: a star is there because the kernel lists a connection to that place, and for no other reason.
+
+### Turning it down, and off
+
+```bash
+shadowos-wallpaper live      # the living background
+shadowos-wallpaper calm      # the same picture with nothing moving in it
+shadowos-wallpaper still     # off: an ordinary still picture
+shadowos-wallpaper status    # which is chosen, and what is drawing now
+```
+
+`Super+W` turns it off, and on again as it was. The choice is kept in `~/.config/shadowos/wallpaper` and holds for every session after.
+
+It also steps back without being asked:
+
+- **In gaming mode** it stops asking the kernel and sends nothing to the screen.
+- **On battery** and **in a virtual machine** it is calm. Without a graphics card every frame is the processor's work, which is why the rest of the desktop has its animations off in a virtual machine too.
+- **Where the compositor has to work hard for the beads** (over 15% of a processor core for four seconds), the beads rest for 30 seconds, and twice as long each time it is no better after, up to 15 minutes.
+- **Where the background is covered or the screen is off**, nothing is drawn.
+- **Where it cannot run at all** (the compositor will not give it the background, or the kernel will not list connections), the still picture is shown in its place.
+
+### What it costs
+
+It asks the kernel once a second, and once every three seconds when nothing has changed for a while. The picture is drawn again only when the answer has changed, beads are drawn only while something is carried, and the compositor is handed only the pixels that changed. It needs no graphics card.
+
+Measured at 1920×1080 on a machine without a graphics card, with a compositor that draws in software, as shares of one processor core:
+
+| | The background | The compositor, for the background |
+|---|---|---|
+| Nothing connected | under 0.1% | nothing measurable |
+| 15 connections, all carrying | about 1.1% | about 2.8% |
+| The same, calm | about 0.35% | under 0.05% |
+| Gaming mode | under 0.01% | nothing measurable |
+
+It holds 45 to 55 MB of memory at that size, 8 to 16 MB of it the frames it shares with the compositor. A larger screen takes more: a frame is four bytes to the pixel.
+
+These figures have not been taken on a machine with a graphics card yet, where the compositor's part is the card's. If the desktop feels slower with it than without, `shadowos-wallpaper calm` takes the moving part away and `shadowos-wallpaper still` all of it.
+
+To measure it on your own machine:
+
+```bash
+shadowos-wallpaper still
+SHADOWOS_SKY_COST=1 shadowos-wallpaper live
+journalctl -t shadowos-sky -f
+```
+
+Every 30 seconds it then writes how often it looked, how many pictures and frames it drew, and the time each of the three took in all. `shadowos-sky --status` says in words what it sees, and `shadowos-sky --snapshot sky.png` draws one picture of it into a file.
+
+### What it does not do
+
+- It runs as the logged-in user, with no root helper. Which connections there are is something the kernel tells any account that asks.
+- It opens no connection, looks no name up and sends nothing anywhere.
+- No address and no host name is drawn or printed. Where in the sky a place lies comes from its address and a key of 16 random bytes that is made on the first start (`~/.local/state/shadowos/sky.key`), so the same place is in the same spot on this machine and somewhere else on every other.
+- That key is all it writes to disk. What it has seen is in memory and nowhere else.
+
+The names of programs are in the picture, so a screenshot of the desktop shows which programs were connected, though not to where.
+
+Limits worth knowing:
+
+- White and amber are judged by the port alone. Amber says "a port that is normally not encrypted", not "somebody is reading this".
+- ShadowOS blocks no trackers, so none are drawn as blocked. What does show is a connection that was never answered: its thread stays in dashes.
+- A VPN tunnel is not drawn as one.
+
 ## Live session login
 
-The live user is `shadow`. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
+The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message (`cat /etc/motd`); `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
+
+An installed system has no automatic login. Its login screen starts with the name of the account that logged in last, or of the only account there is, and the name can be typed over.
 
 ## Themes and wallpapers
 
