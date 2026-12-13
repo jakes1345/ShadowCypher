@@ -190,20 +190,82 @@ ok "USBGuard checked"
 # ── 9c. The build fetches its packages before mkarchiso installs them ────────
 # mkarchiso installs some 780 packages in one pacman transaction, and one
 # download a mirror drops ends it and the build. fetch-packages.sh downloads
-# them first and tries again. Both build scripts have to run it, and before
-# mkarchiso: after it, it would protect nothing.
+# them first and tries again. build.sh has to run it, and before mkarchiso:
+# after it, it would protect nothing.
 echo "==> Checking that the build fetches its packages first..."
-for script in build.sh build-docker.sh; do
-    fetch_line=$(grep -nE '^[[:space:]]*bash .*fetch-packages\.sh' "$(dirname "$0")/$script" | head -n 1 | cut -d: -f1 || true)
-    mkarchiso_line=$(grep -nE '^[[:space:]]*mkarchiso ' "$(dirname "$0")/$script" | head -n 1 | cut -d: -f1 || true)
-    if [[ -z $mkarchiso_line ]]; then
-        err "$script: no mkarchiso call found"
-    elif [[ -z $fetch_line ]] || (( fetch_line > mkarchiso_line )); then
-        err "$script does not run fetch-packages.sh before mkarchiso"
+BUILD="$(dirname "$0")/build.sh"
+# line_of <pattern>: the line of build.sh where the first command of that kind is.
+line_of() { grep -nE "^[[:space:]]*$1" "$BUILD" | head -n 1 | cut -d: -f1 || true; }
+fetch_line=$(line_of 'bash .*fetch-packages\.sh')
+mkarchiso_line=$(line_of 'mkarchiso ')
+if [[ -z $mkarchiso_line ]]; then
+    err "build.sh: no mkarchiso call found"
+elif [[ -z $fetch_line ]] || (( fetch_line > mkarchiso_line )); then
+    err "build.sh does not run fetch-packages.sh before mkarchiso"
+fi
+[[ -f "$(dirname "$0")/fetch-packages.sh" ]] || err "Missing: fetch-packages.sh"
+# build-docker.sh is build.sh in a container. With a mkarchiso call of its own
+# it would be a second build, which fetches nothing first and installs none of
+# ShadowOS's packages.
+DOCKER_BUILD="$(dirname "$0")/build-docker.sh"
+grep -qE '^[[:space:]]*(SHADOWOS_BUILD_USER=[^[:space:]]+ )?bash build\.sh' "$DOCKER_BUILD" \
+    || err "build-docker.sh does not run build.sh"
+if grep -qE '^[[:space:]]*mkarchiso ' "$DOCKER_BUILD"; then
+    err "build-docker.sh runs mkarchiso itself; the image is put together in build.sh alone"
+fi
+ok "Package fetch checked"
+
+# ── 9d. The image is built from ShadowOS's own packages ──────────────────────
+# A system installed from the image updates ShadowOS's files through pacman,
+# from the [shadowos] repository. That only works for files pacman knows, so
+# the image installs the packages in packaging/arch instead of copying their
+# files in: build.sh builds them, stage-profile.sh leaves their files out of
+# what mkarchiso copies, and customize_airootfs.sh tells the image's pacman
+# where the repository is.
+echo "==> Checking that the image is built from the ShadowOS packages..."
+RECIPES="$(dirname "$0")/../packaging/arch"
+# Packages that are not for the image, and why.
+declare -A NOT_IN_IMAGE=(
+    [shadowos-meta]="names what turns an Arch system into ShadowOS; the image has packages.x86_64"
+    [shadowos-firefox-config]="the image's browser is LibreWolf, with its profile in airootfs/etc/skel"
+)
+for recipe in "$RECIPES"/*/PKGBUILD; do
+    name=$(basename "$(dirname "$recipe")")
+    grep -qE "^[[:space:]]+$name\$" "$RECIPES/build-repo.sh" \
+        || err "packaging/arch/$name is not in build-repo.sh's PACKAGES, so it is never built"
+    if grep -qx "$name" "$PKGS"; then
+        [[ -z ${NOT_IN_IMAGE[$name]:-} ]] || err "$name is in packages.x86_64, and validate.sh says it is not for the image"
+    elif [[ -z ${NOT_IN_IMAGE[$name]:-} ]]; then
+        err "packaging/arch/$name is not in packages.x86_64: the image would copy its files in, and never update them"
     fi
 done
-[[ -f "$(dirname "$0")/fetch-packages.sh" ]] || err "Missing: fetch-packages.sh"
-ok "Package fetch checked"
+# Without these two an installed system has the packages and no way to
+# update them.
+for name in shadowos-keyring shadowos-mirrorlist; do
+    grep -qx "$name" "$PKGS" || err "$name is not in packages.x86_64: installed systems could not update ShadowOS"
+done
+repo_line=$(line_of 'bash .*build-repo\.sh')
+stage_line=$(line_of 'bash .*stage-profile\.sh')
+if [[ -z $repo_line || -z $stage_line || -z $mkarchiso_line ]] ||
+   (( repo_line > stage_line || stage_line > mkarchiso_line )); then
+    err "build.sh has to build the packages, then stage the profile, then run mkarchiso"
+fi
+# The image's packages are not published. Numbered like a publication, one
+# that differs from the published package would take the next release number,
+# and a system installed from the image would never be offered the package the
+# repository publishes under that number.
+grep -qE '^[[:space:]]*PACKAGER=.* UNPUBLISHED=1 ' "$BUILD" \
+    || err "build.sh does not tell build-repo.sh that the image's packages are unpublished (UNPUBLISHED=1)"
+grep -qE '^[[:space:]]*mkarchiso .*"\$STAGED"[[:space:]]*$' "$BUILD" \
+    || err "build.sh does not give mkarchiso the staged profile"
+grep -qE '^[[:space:]]*bash .*fetch-packages\.sh" "\$STAGED"' "$BUILD" \
+    || err "build.sh does not fetch the packages of the staged profile"
+[[ -f "$(dirname "$0")/stage-profile.sh" ]] || err "Missing: stage-profile.sh"
+grep -qx '\[shadowos\]' "$PROFILE/root/customize_airootfs.sh" \
+    || err "customize_airootfs.sh does not add the [shadowos] repository to the image's pacman.conf"
+grep -qE '^[[:space:]]*arch-chroot .* pacman-key --populate[[:space:]]*$' "$PROFILE/usr/local/bin/shadowos-install-to-disk" \
+    || err "shadowos-install-to-disk does not populate pacman's keyring, so the installed system would not trust the [shadowos] key"
+ok "ShadowOS packages checked"
 
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,

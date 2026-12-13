@@ -16,13 +16,15 @@ The full list is in `profile/packages.x86_64` (about 170 packages).
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
 | Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, fail2ban, rkhunter, Lynis, KeePassXC, VeraCrypt |
 | Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN |
-| ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, built from `shadowcypher-qt/` during the ISO build |
+| ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, from the `shadowcypher` package, which the ISO build makes from `shadowcypher-qt/` |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
 | Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (no models until `shadowos-ai-setup`) |
 | Other | Flatpak with Flathub added, PipeWire, Bluetooth, zram |
 | Installer | ShadowOS's own, started with `shadowos-install`: it copies the live system to a disk, needs no network, and encrypts the disk unless you say no (see "Install to disk") |
 
 LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB).
+
+ShadowOS's own parts are in the image as packages: its scripts and units, the desktop's settings, the branding, the living background, the Tor transport and ShadowCypher. They are the packages `shadowcypher.site/arch` serves, built from the recipes in `packaging/arch/`. An installed system has that repository and the key its packages are signed with, so `pacman -Syu` and `shadow-update` bring ShadowOS's updates along with Arch's. The image's system settings under `/etc` (the firewall, AppArmor, the audit rules, SSH, Tor, the resolver) are copied in as files, and do not update that way.
 
 ## Privacy defaults
 
@@ -39,10 +41,10 @@ LibreWolf is the browser. Ollama is installed but holds no models until you run 
 ```
 shadowos/
 ├── profile/                              archiso profile
-│   ├── packages.x86_64                   package list
+│   ├── packages.x86_64                   package list: Arch's packages, and ShadowOS's own
 │   ├── pacman.conf                       core, extra, multilib, blackarch, chaotic-aur (signatures required)
 │   ├── profiledef.sh                     ISO name, boot modes, file permissions
-│   ├── airootfs/                         copied into the live root filesystem
+│   ├── airootfs/                         ShadowOS's files; the packages are made from them, the rest is copied into the image
 │   │   ├── etc/skel/.config/             default dotfiles (hypr, waybar, wofi, mako, foot, ghostty, ...)
 │   │   ├── etc/shadowos/modes/           apply/revert scripts for each mode
 │   │   ├── etc/sysctl.d/99-shadowos.conf kernel hardening
@@ -58,13 +60,13 @@ shadowos/
 ├── installer/                            the installer's window (Qt6); `shadowos-install-to-disk` does the work
 ├── sky/                                  the living background (Qt6); `shadowos-wallpaper` starts it
 ├── branding/                             wallpaper sources and desktop mock-ups
-├── build.sh                              native build, wraps mkarchiso
+├── build.sh                              native build: builds the packages, stages the profile, runs mkarchiso
+├── stage-profile.sh                      copies the profile without the files the packages install
 ├── import-blackarch-keyring.sh           verifies and imports the keys for the BlackArch package
-├── fetch-tor-transports.sh              downloads and verifies the Tor Project's lyrebird for the bridges
 ├── fetch-packages.sh                     downloads the image's packages before mkarchiso, and tries again when a download fails
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
-├── tests/                                what CI measures: the Tor firewall, the VPN lock, the DNS resolver, the package download, and a boot of the built ISO
+├── tests/                                what CI measures: the Tor firewall, the VPN lock, the DNS resolver, the package download, the profile staging, and a boot of the built ISO
 ├── qemu-test.sh                          boots the newest ISO in QEMU
 └── flash-usb.sh                          writes the ISO to a USB stick
 ```
@@ -74,14 +76,20 @@ shadowos/
 On an Arch host:
 
 ```bash
-sudo pacman -S archiso cmake qt6-base qt6-websockets wayland wayland-protocols
+sudo pacman -S archiso base-devel git cmake ninja qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 cd shadowos
 sudo ./build.sh
 ```
 
-`build.sh` must run as root. It builds the desktop app, the installer and the living background with CMake, installs them into `airootfs`, downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key; the build stops if either is wrong), fetches the image's packages into pacman's cache with `fetch-packages.sh`, then runs `mkarchiso`. It stops if the desktop app fails to build, so you never get an image without it.
+`build.sh` must run as root, through `sudo` from a normal account: the packages are built with `makepkg`, which refuses to run as root, so that part runs as the account that called `sudo` (or the one named in `SHADOWOS_BUILD_USER`). The build has three steps.
 
-The image is some 780 packages, and `mkarchiso` installs them in one go: one download that fails ends it. `fetch-packages.sh` therefore downloads them first and, when a mirror drops a connection, tries again, up to five times, keeping what it already has. `mkarchiso` then finds every package in the cache. Anything else that stops pacman, such as a package that does not exist or a signature that does not check, ends the build at once. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
+1. It builds ShadowOS's own packages with `packaging/arch/build-repo.sh`, the script that publishes the `[shadowos]` repository, into `work/shadowos-repo`. That compiles the desktop app and the living background, and downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key). Each package is compared with the published one: the same contents are taken as published, and a package that differs is numbered just below the next release, so a system installed from the image is offered that release when it comes (`packaging/arch/README.md`, "Versions"); `SHADOWOS_PUBLISHED_URL=` builds without looking. The build stops if a package fails to build, a dependency does not resolve, or two packages hold the same file.
+2. `stage-profile.sh` copies the profile to `work/staged-profile` without the files those packages install, and adds the repository from step 1 to the copy's `pacman.conf`. Every file it leaves out is first compared with the packaged one, and it stops on a difference, so the image cannot hold a file that is not the one in this checkout. The installer's window is compiled and put into the copy; it stays on the medium and is in no package. Nothing is written into the checkout outside `work/` and `out/`.
+3. It fetches the image's packages into pacman's cache with `fetch-packages.sh`, then runs `mkarchiso` on the staged profile.
+
+A second build needs `work/` removed first, and `build.sh` says so: `mkarchiso` does not redo what it finds done there, and would hand back the earlier image.
+
+The image is some 790 packages, and `mkarchiso` installs them in one go: one download that fails ends it. `fetch-packages.sh` therefore downloads them first and, when a mirror drops a connection, tries again, up to five times, keeping what it already has. `mkarchiso` then finds every package in the cache. Anything else that stops pacman, such as a package that does not exist or a signature that does not check, ends the build at once. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
 
 On any other host with Docker:
 
@@ -102,13 +110,13 @@ This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF
 sudo tests/boot-test.sh out/shadowos-*.iso
 ```
 
-This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor; and that a USB keyboard plugged into the machine works, is blocked when it is plugged in while privacy mode is on, and is still blocked when the mode is switched off and on again. The test's machine has a USB controller for that, and `boot-test.sh` plugs a keyboard in each time the script inside asks for one. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
+This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that ShadowOS's own programs are there as packages, each file as its package installed it, with nothing copied in beside them; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor; and that a USB keyboard plugged into the machine works, is blocked when it is plugged in while privacy mode is on, and is still blocked when the mode is switched off and on again. The test's machine has a USB controller for that, and `boot-test.sh` plugs a keyboard in each time the script inside asks for one. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
 
 ```bash
 sudo tests/install-test.sh out/shadowos-*.iso
 ```
 
-This installs from the ISO and starts what it installed, again with nobody at the keyboard. A first machine boots the ISO from a USB stick, with a blank disk and a disk that is too small beside it. There the installer has to offer the blank drive and nothing else, refuse the stick it runs from, open its window from the desktop without asking for a password, and install with no network (`tests/install-test-medium.sh`). A second machine starts the disk alone and checks the installed system from the inside (`tests/install-test-installed.sh`): that it starts on the hardened kernel through the boot entry the installer added; that the disk is laid out and encrypted as chosen; that the live account, its password, the automatic login and the installer are gone; that the account, computer name, time zone, language and keyboard are the ones chosen; that the hardening came along; that pacman has its keys and a mirror; and that the chosen account gets in at the login screen, with its password typed at the machine's keyboard on the chosen layout. The blank disk is an NVMe drive. `INSTALL_TEST_FIRMWARE=bios` installs and starts through a BIOS, on a SATA disk, and `INSTALL_TEST_ENCRYPT=no` leaves the disk unencrypted. The encrypted disk is unlocked with the passphrase handed to the machine as a systemd credential, which is how a virtual machine is unlocked without a keyboard. With KVM a run takes about ten minutes, and it needs 12 GB of free disk space.
+This installs from the ISO and starts what it installed, again with nobody at the keyboard. A first machine boots the ISO from a USB stick, with a blank disk and a disk that is too small beside it. There the installer has to offer the blank drive and nothing else, refuse the stick it runs from, open its window from the desktop without asking for a password, and install with no network (`tests/install-test-medium.sh`). A second machine starts the disk alone and checks the installed system from the inside (`tests/install-test-installed.sh`): that it starts on the hardened kernel through the boot entry the installer added; that the disk is laid out and encrypted as chosen; that the live account, its password, the automatic login and the installer are gone; that the account, computer name, time zone, language and keyboard are the ones chosen; that the hardening came along; that pacman has its keys and a mirror, reads ShadowOS's own repository and trusts the key its packages are signed with; and that the chosen account gets in at the login screen, with its password typed at the machine's keyboard on the chosen layout. The blank disk is an NVMe drive. `INSTALL_TEST_FIRMWARE=bios` installs and starts through a BIOS, on a SATA disk, and `INSTALL_TEST_ENCRYPT=no` leaves the disk unencrypted. The encrypted disk is unlocked with the passphrase handed to the machine as a systemd credential, which is how a virtual machine is unlocked without a keyboard. With KVM a run takes about ten minutes, and it needs 12 GB of free disk space.
 
 CI runs both on every ISO it builds: the boot test from UEFI and from BIOS, the install test from UEFI with encryption and from BIOS without. An ISO that fails either is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again. And it runs `tests/fetch-packages-test.sh`, which has `fetch-packages.sh` fetch a small repository of the test's own through a mirror that drops connections: every package has to arrive, none twice, and with the mirror gone for good the script has to give up.
 
@@ -257,7 +265,7 @@ A bridge is a way into the Tor network that is not on the public list of relays,
 - **Set them before you switch the mode on.** Until bridges are set, the system's Tor connects to the public relays directly, and that first attempt is what shows a network that this machine uses Tor. Tor is not running in `normal` mode, and the setting holds in every mode, so on a network where Tor must not be seen: `sudo shadow-bridges use ...` first, `shadow-mode privacy` after.
 - **Only obfs4 bridges and plain ones are taken.** snowflake, meek, webtunnel and conjure bridges first look up a name or talk UDP outside Tor, and the firewall of `privacy` and `ghost` mode lets Tor's user make TCP connections and nothing else. `shadow-bridges` refuses them and says why. obfs2, obfs3 and scramblesuit are refused because they no longer hide anything.
 - **What it changes.** A block in `/etc/tor/torrc` between two marker lines, and nothing outside it. The file is replaced only by one that `tor --verify-config` accepts, and a running Tor is restarted; the firewall stays up meanwhile, so nothing leaves while Tor is down. The setting holds in every mode and after a reboot. If your `torrc` already has bridge settings of its own, the command leaves the file alone and says so.
-- **The transport** is lyrebird, the Tor Project's own build, taken from their signed Tor Expert Bundle when the image or the `shadowos-tor-transports` package is built. Arch has no package of it. Tor starts it as a child, as the `tor` user, which is how its connections pass the firewall.
+- **The transport** is lyrebird, the Tor Project's own build, taken from their signed Tor Expert Bundle when the `shadowos-tor-transports` package is built, which the image build does too. Arch has no package of it. Tor starts it as a child, as the `tor` user, which is how its connections pass the firewall.
 - **Tor Browser in `normal` mode** runs its own Tor and does not see these bridges. Set them in the browser there.
 - **What a bridge does not do.** The bridge's operator sees your address, as the operator of any first relay does. obfs4 hides what the traffic is, not that there is traffic, how much, or when. Someone who gets the address of a bridge can check that it is one.
 

@@ -16,6 +16,9 @@ airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '3' '-b' '1M')
 # mkarchiso copies airootfs without file modes: every file arrives as 644 unless
 # it is named here. A script that is missing from this list is on the ISO as a
 # text file, and whatever starts it fails. validate.sh checks the list.
+# The files ShadowOS's packages install (shadowos-tools has the scripts) do not
+# come this way: build.sh leaves them out of what mkarchiso copies, with
+# their entries here, and the package sets their mode. See stage-profile.sh.
 file_permissions=(
   ["/etc/shadow"]="0:0:0400"
   ["/root"]="0:0:0700"
@@ -64,13 +67,6 @@ file_permissions=(
   ["/usr/local/bin/shadowos-bar"]="0:0:0755"
   ["/usr/local/bin/shadowos-wallpaper"]="0:0:0755"
   ["/usr/local/bin/shadowos-installer"]="0:0:0755"
-  ["/usr/local/bin/shadowos-sky"]="0:0:0755"
-  # What build.sh puts into the tree: the desktop app and Tor's obfs4 transport
-  ["/usr/bin/shadowcypher"]="0:0:0755"
-  ["/usr/bin/shadowcypher-daemon"]="0:0:0755"
-  ["/usr/bin/shadowcypher-runtime"]="0:0:0755"
-  ["/usr/libexec/shadowcypher/shadowcypher-privacy-helper"]="0:0:0755"
-  ["/usr/lib/shadowos/tor/lyrebird"]="0:0:0755"
   # Modes — normal, privacy, ghost, dev, gaming
   ["/etc/shadowos/modes/normal/apply.sh"]="0:0:0755"
   ["/etc/shadowos/modes/normal/revert.sh"]="0:0:0755"

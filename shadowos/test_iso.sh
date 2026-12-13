@@ -276,7 +276,7 @@ for b in "$AIRFS"/usr/local/bin/*; do
   if [[ -x "$b" ]] || head -1 "$b" 2>/dev/null | grep -q '^#!'; then
     pass "$(basename "$b")"
   else
-    warn "$(basename "$b") — not executable, but customize_airootfs.sh sets +x"
+    warn "$(basename "$b") — not executable, and no script: nothing can start it"
   fi
 done
 
@@ -601,14 +601,18 @@ for f in CMakeLists.txt src/main.cpp protocol/wlr-layer-shell-unstable-v1.xml te
 done
 wpl="$AIRFS/usr/local/bin/shadowos-wallpaper"
 [[ -f "$wpl" ]] && pass "usr/local/bin/shadowos-wallpaper" || fail "missing: usr/local/bin/shadowos-wallpaper"
-# build.sh builds it into the place the launcher starts it from, and
-# profiledef.sh makes it executable there.
+# The package shadowos-sky installs it, in /usr/bin. The launcher names it
+# beside the scripts in /usr/local/bin, and the packages move every such path
+# to /usr/bin (packaging/arch/airootfs.sh): named anywhere else, it would not
+# be found on the image.
 sky_bin=$(sed -n 's/^SKY=//p' "$wpl" 2>/dev/null)
-[[ -n "$sky_bin" ]] && pass "the launcher starts $sky_bin" || fail "shadowos-wallpaper names no shadowos-sky"
-grep -qF "airootfs${sky_bin}\"" "$HERE/build.sh" \
-  && pass "build.sh puts it there" || fail "build.sh does not build $sky_bin"
-grep -qF "[\"$sky_bin\"]=" "$PROFILE/profiledef.sh" \
-  && pass "profiledef.sh makes it executable" || fail "profiledef.sh does not name $sky_bin"
+[[ "$sky_bin" == /usr/local/bin/shadowos-sky ]] \
+  && pass "the launcher starts $sky_bin, which the packages make /usr/bin/shadowos-sky" \
+  || fail "shadowos-wallpaper has to start /usr/local/bin/shadowos-sky, and names: ${sky_bin:-nothing}"
+[[ -f "$HERE/../packaging/arch/shadowos-sky/PKGBUILD" ]] \
+  && pass "packaging/arch/shadowos-sky builds it" || fail "missing: packaging/arch/shadowos-sky/PKGBUILD"
+grep -qx 'shadowos-sky' "$PROFILE/packages.x86_64" \
+  && pass "the image installs shadowos-sky" || fail "shadowos-sky is not in the package list"
 # Where it cannot run, a still picture is drawn: by hyprpaper, or by swaybg
 # where there is no graphics card.
 for pkg in hyprpaper swaybg; do

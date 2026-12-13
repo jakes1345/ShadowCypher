@@ -9,7 +9,7 @@ license=('MIT')
 depends=(
     'shadowos-base'     # shadow-mode runs the mode scripts in /etc/shadowos/modes
     'bash' 'systemd' 'polkit' 'iproute2' 'curl'
-    'nftables' 'ufw' 'tor' 'macchanger'
+    'nftables' 'tor' 'macchanger'
     'shadowos-tor-transports'   # shadow-bridges: lyrebird (obfs4) and the built-in bridge list
     'gnupg' 'tar' 'xz'  # shadow-torbrowser checks the Tor Project's signature, then unpacks
     'pacman-contrib'    # checkupdates: shadow-update, shadow-update-count
@@ -50,8 +50,9 @@ _live_only=(
     shadowos-install-to-disk    # the installer itself: copies the live image to a disk
     shadowos-live-login-fix.sh  # autologin for the live user
 )
-# Programs build.sh compiles and puts beside the scripts. A checkout an ISO
-# was built in has them there, and they are not this package's to ship.
+# Programs an older build.sh compiled into the checkout, beside the scripts. A
+# checkout an ISO was built in then may still have them, and they are not this
+# package's to ship.
 _built=(
     shadowos-installer          # the installer's window: only the ISO has it
     shadowos-sky                # the living background: the package shadowos-sky

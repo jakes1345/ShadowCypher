@@ -102,6 +102,43 @@ else
 fi
 expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
 
+# ── Its own packages ─────────────────────────────────────────────────────────
+# ShadowOS's own programs and settings are in the image as packages, the ones
+# an installed system is updated with. A file that is only copied in is never
+# updated again, and one copied in beside the packaged one hides it.
+echo
+echo "ShadowOS is made of its own packages:"
+ours=$(pacman -Qq 2> /dev/null | grep -xE 'shadowos-.+|shadowcypher')
+expect "pacman knows them: the base, the tools, the app, the keyring and the list of mirrors" \
+    "$(grep -xE 'shadowos-(base|tools|keyring|mirrorlist)|shadowcypher' <<< "$ours" | sort | paste -sd' ')" \
+    "shadowcypher shadowos-base shadowos-keyring shadowos-mirrorlist shadowos-tools"
+# What the build changes after installing a package, the next version of the
+# package would undo. Settings a package marks as the system's own to change
+# are not counted: pacman keeps those.
+# shellcheck disable=SC2086
+altered=$(pacman -Qkk $ours 2>&1 | grep -vE '^backup file: |: [0-9]+ total files, 0 altered files$|^warning: database file for ')
+if [[ -n $ours && -z $altered ]]; then
+    ok "every file of theirs is as its package installed it"
+else
+    bad "every file of theirs is as its package installed it" "$(head -n 12 <<< "$altered")"
+fi
+expect "shadow-mode is the one from shadowos-tools" \
+    "$(command -v shadow-mode) $(pacman -Qqo "$(command -v shadow-mode)" 2> /dev/null)" "/usr/bin/shadow-mode shadowos-tools"
+hiding=""
+for file in /usr/local/bin/*; do
+    [[ -e /usr/bin/${file##*/} ]] && hiding+=" ${file##*/}"
+done
+expect "nothing in /usr/local/bin hides a packaged program" "${hiding# }" ""
+# The installer is the exception: it belongs to the medium, and takes itself
+# out of what it installs. Its own list says which files those are.
+stays=$(sed -n '/^LIVE_ONLY=(/,/^)/p' "$(command -v shadowos-install-to-disk)" | grep -oE '/usr/local/bin/[^[:space:]]+' | sort)
+copied=$(find /usr/local/bin -mindepth 1 -name 'shadow*' | sort)
+expect "what is copied in there is the installer, which stays on the medium" \
+    "$(comm -23 <(echo "$copied") <(echo "$stays") | paste -sd' ')" ""
+expect "pacman reads ShadowOS's repository, and takes only signed packages from it" \
+    "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
+expect "the build's own copy of that repository is not in the settings" "$(cat /etc/pacman.conf /etc/pacman.d/shadowos-mirrorlist 2> /dev/null | grep -cE '^[^#]*file://')" 0
+
 # ── Its hardening ────────────────────────────────────────────────────────────
 echo
 echo "The hardening it lists is in force:"
@@ -281,7 +318,7 @@ says "and the program that holds it"                       "$(seen programs)" '(
 says "a machine on the local network is near, not far"   "$(seen places)" ', [1-9][0-9]* near$'
 expect "it hears when a connection ends"                   "$(seen endings)" heard
 
-run as_shadow /usr/local/bin/shadowos-wallpaper still
+run as_shadow shadowos-wallpaper still
 went "shadowos-wallpaper still turns it off"
 gone() { ! sky; }
 if within 20 gone && within 30 still; then
@@ -289,8 +326,8 @@ if within 20 gone && within 30 still; then
 else
     bad "a still picture takes its place" "running: [$(pgrep -u shadow -l -x 'shadowos-sky|hyprpaper|swaybg' | paste -sd' ')]"
 fi
-says "and it stays off: the choice is kept"               "$(as_shadow /usr/local/bin/shadowos-wallpaper status)" '^chosen: still$'
-run as_shadow /usr/local/bin/shadowos-wallpaper live
+says "and it stays off: the choice is kept"               "$(as_shadow shadowos-wallpaper status)" '^chosen: still$'
+run as_shadow shadowos-wallpaper live
 went "shadowos-wallpaper live turns it on again"
 if within 30 sky && within 30 layer; then
     ok "the living background is back"
@@ -299,7 +336,7 @@ else
 fi
 # This is a virtual machine, where every frame is the processor's work: there
 # the living background is started with nothing moving in it.
-says "and calm, as in every virtual machine"               "$(as_shadow /usr/local/bin/shadowos-wallpaper status)" '^drawing: the living background, calm'
+says "and calm, as in every virtual machine"               "$(as_shadow shadowos-wallpaper status)" '^drawing: the living background, calm'
 
 kill "$holder" "$listener" 2> /dev/null
 ip netns del bt-sky 2> /dev/null

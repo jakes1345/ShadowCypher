@@ -228,6 +228,15 @@ if (( keys >= 5 )); then ok "pacman has the keys packages are signed with ($keys
 mirrors=$(grep -c '^Server' /etc/pacman.d/mirrorlist 2> /dev/null || true)
 if (( mirrors > 0 )); then ok "and a mirror to fetch them from ($mirrors switched on)"; else bad "and a mirror to fetch them from" "no Server line in /etc/pacman.d/mirrorlist is switched on"; fi
 expect "pacman knows the packages that were installed"     "$(pacman -Qq linux-hardened grub mkinitcpio 2> /dev/null | wc -l)" 3
+# ShadowOS's own programs are packages too, from a repository of its own.
+# Without that repository, or without its key trusted, an update would bring
+# Arch's packages and leave ShadowOS as it was the day the medium was made.
+expect "ShadowOS's own programs among them"                "$(pacman -Qqo /usr/bin/shadow-mode /usr/bin/shadow-update /usr/bin/shadowcypher 2> /dev/null | paste -sd' ')" "shadowos-tools shadowos-tools shadowcypher"
+expect "pacman reads ShadowOS's repository, and takes only signed packages from it" \
+    "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
+signer=$(cut -d: -f1 /usr/share/pacman/keyrings/shadowos-trusted 2> /dev/null | head -n 1)
+expect "the key they are signed with is in pacman's keyring, and trusted" \
+    "$(gpg --homedir /etc/pacman.d/gnupg --batch --list-keys --with-colons "${signer:-none}" 2> /dev/null | awk -F: '$1 == "pub" { print $2; exit }')" f
 # A kernel update builds its boot image with this file; one that still asks
 # for the live medium's parts would build an image that cannot find the disk.
 expect "a kernel update will build a boot image for this disk, not for the medium" \

@@ -201,3 +201,18 @@ gvfs-smb
 xdg-utils
 xdg-user-dirs
 flatpak
+
+# ShadowOS itself. These are the packages in packaging/arch, which build.sh
+# builds from this checkout and installs from there, and which a system made
+# from the image then updates from the [shadowos] repository. Their files are
+# kept in airootfs; stage-profile.sh leaves them out of what is copied in.
+shadowos-keyring
+shadowos-mirrorlist
+shadowos-base
+shadowos-branding
+shadowos-tor-transports
+shadowos-tools
+shadowos-hyprland-config
+shadowos-fastfetch
+shadowos-sky
+shadowcypher

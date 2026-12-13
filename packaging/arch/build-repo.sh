@@ -14,6 +14,11 @@
 #                            get the next release number (see "Versions" below).
 #                            Unset builds every package at the PKGBUILD's own
 #                            version, for a quick local test.
+#   UNPUBLISHED=1            say that this build will not be published: the
+#                            ISO build does, which installs the packages into
+#                            an image. A package that is not the published
+#                            one is then numbered below the next release
+#                            (see "Versions" below).
 #   SIGN_KEY=<fingerprint>   sign the packages and the database with this key.
 #                            Unset builds an unsigned repository, which is what
 #                            pull-request checks and local test builds want.
@@ -160,6 +165,13 @@ fi
 #   - contents changed: the package is repackaged one release higher;
 #   - pkgver raised in the PKGBUILD: that version is used as it is.
 # The release number therefore lives in the published repository, not in git.
+#
+# A build that is not published (UNPUBLISHED=1) must not use a release number
+# the repository may yet give to other contents: a system that holds the
+# number would never be offered them. So there a package that is not the
+# published one takes a release in between, which the next published one is
+# always newer than: 1.0-8.1 where 1.0-8 is published, and 1.1-0.1 for a
+# version or a package that is not published at all.
 
 # A digest of what a package installs and declares, leaving out everything
 # that only records when or where it was built.
@@ -183,6 +195,16 @@ fetch() {
         404) rm -f "$2"; return 4 ;;
         *)   rm -f "$2"; echo "HTTP $code from $1"; return 1 ;;
     esac
+}
+
+# repackage <name> <release>: the package as built, at that release. Sets cand.
+repackage() {
+    (
+        export SHADOWOS_PKGREL=$2
+        cd "$here/$1" && makepkg --repackage --force --noconfirm --nodeps --nosign
+    ) || return 1
+    cand=$(package_file "$1" "$2")
+    [[ -f $cand ]] || { echo "makepkg did not produce $cand"; return 1; }
 }
 
 settle_versions() {
@@ -228,11 +250,19 @@ settle_versions() {
         IFS=$'\t' read -r pver pfile psum < <(awk -F'\t' -v n="$name" '$1 == n {print $2 "\t" $3 "\t" $4}' "$index") || true
 
         if [[ -z $pver ]]; then
+            if [[ -n ${UNPUBLISHED:-} ]]; then
+                repackage "$name" 0.1 || return 1
+                cver=${cver%-*}-0.1
+            fi
             printf '%s\t%s\t%s\t%s\n' "$name" "-" "$cver" "new package" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"
             continue
         fi
         if (( $(vercmp "$cver" "$pver") > 0 )); then
+            if [[ -n ${UNPUBLISHED:-} ]]; then
+                repackage "$name" 0.1 || return 1
+                cver=${cver%-*}-0.1
+            fi
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "$cver" "new version" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"
             continue
@@ -256,14 +286,13 @@ settle_versions() {
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "$pver" "unchanged" >> "$work/versions.tsv"
             echo "$published/$pfile" >> "$work/final.list"
         else
-            rel=$(( ${pver##*-} + 1 ))
+            if [[ -n ${UNPUBLISHED:-} ]]; then
+                rel=${pver##*-}.1
+            else
+                rel=$(( ${pver##*-} + 1 ))
+            fi
             echo "$name: contents differ from the published $pver, repackaging as ${pver%-*}-$rel"
-            (
-                export SHADOWOS_PKGREL=$rel
-                cd "$here/$name" && makepkg --repackage --force --noconfirm --nodeps --nosign
-            ) || return 1
-            cand=$(package_file "$name" "$rel")
-            [[ -f $cand ]] || { echo "makepkg did not produce $cand"; return 1; }
+            repackage "$name" "$rel" || return 1
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "${pver%-*}-$rel" "changed" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"
         fi

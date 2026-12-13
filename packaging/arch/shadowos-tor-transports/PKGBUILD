@@ -26,8 +26,6 @@ sha256sums=('a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7'
             'SKIP')
 validpgpkeys=('EF6E286DDA85EA2A4BA7DE684E2C6E8793298290')   # Tor Browser Developers (signing key)
 
-# Also run by shadowos/fetch-tor-transports.sh, which puts the same files into
-# the ISO. Keep it to plain installs from $srcdir into $pkgdir.
 package() {
     # Not in /usr/bin: nobody runs it by hand, Tor starts it.
     install -Dm755 "$srcdir/tor/pluggable_transports/lyrebird" \

@@ -119,22 +119,6 @@ if [[ -f /usr/share/wayland-sessions/hyprland.desktop ]]; then
         /usr/share/wayland-sessions/hyprland.desktop
 fi
 
-# ── Executable bits ───────────────────────────────────────────────────────────
-for bin in \
-    shadow-mode shadow-mode-bar shadow-leak-test shadow-ai-overlay shadow-bios \
-    shadow-help-me shadow-help-me-stop shadow-play shadow-score shadow-settings \
-    shadow-stream shadow-update shadow-update-count shadow-wipe \
-    shadowos-diag shadowos-firstboot shadowos-install shadowos-mac-randomize \
-    shadowos-ramwipe shadowos-session-start shadowos-theme-apply shadowos-tour \
-    shadowos-update-gui shadowos-vpn-killswitch shadowos-welcome shadowos-ai-setup \
-    shadow-power-menu shadow-term \
-    shadowcypher-autostart
-do
-    chmod +x "/usr/local/bin/${bin}" 2>/dev/null || true
-done
-
-find /etc/shadowos/modes -name "*.sh" -exec chmod +x {} \; 2>/dev/null || true
-
 # ── Plymouth in mkinitcpio ────────────────────────────────────────────────────
 if [ -f /etc/mkinitcpio.conf ] && ! grep -E '^HOOKS=.*plymouth' /etc/mkinitcpio.conf >/dev/null 2>&1; then
     sed -i 's/^HOOKS=(\(.*\)udev\(.*\))/HOOKS=(\1udev plymouth\2)/' /etc/mkinitcpio.conf
@@ -146,6 +130,23 @@ if ! pacman-key --list-keys 3056513887B78AEB 2>/dev/null | grep -q chaotic; then
     pacman-key --recv-key 3056513887B78AEB --keyserver keyserver.ubuntu.com 2>/dev/null \
         && pacman-key --lsign-key 3056513887B78AEB 2>/dev/null \
         || echo "WARNING: Chaotic-AUR key import failed"
+fi
+
+# ── ShadowOS package repository ───────────────────────────────────────────────
+# ShadowOS's own packages (shadowos-*, shadowcypher) were installed from the
+# copy of the repository the build made. The running system gets their updates
+# from the published one: shadowos-mirrorlist names it, and shadowos-keyring
+# holds its key, which pacman trusts once the installer has made pacman's
+# keyring (pacman-key --populate). Without the list there is nothing to add,
+# and an image that cannot update itself is not built.
+[ -s /etc/pacman.d/shadowos-mirrorlist ] || { echo "shadowos-mirrorlist is not installed" >&2; exit 1; }
+if ! grep -q '^\[shadowos\]' /etc/pacman.conf; then
+    cat >> /etc/pacman.conf <<'PACMANCONF'
+
+[shadowos]
+SigLevel = Required DatabaseOptional
+Include = /etc/pacman.d/shadowos-mirrorlist
+PACMANCONF
 fi
 
 # ── Apparmor profiles ─────────────────────────────────────────────────────────
