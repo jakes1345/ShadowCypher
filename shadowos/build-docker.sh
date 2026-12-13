@@ -120,6 +120,9 @@ docker run --rm --privileged --network=host \
 
     # mkarchiso — must succeed or we have nothing
     set -e
+    # The packages first, into the cache, by a script that tries again when a
+    # mirror drops a connection: one failed download ends mkarchiso.
+    bash /build/fetch-packages.sh /tmp/profile
     echo ">> Building ISO with mkarchiso..."
     mkarchiso -v -w /build/work -o /build/out /tmp/profile
   '

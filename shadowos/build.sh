@@ -157,6 +157,14 @@ if ! pacman-key --list-keys "$CHAOTIC_KEY" >/dev/null 2>&1; then
   rm -f "$KEY_FILE"
 fi
 
+# ── The image's packages ─────────────────────────────────────────────────
+# mkarchiso installs them all in one pacman transaction, and that transaction
+# is given up when one download in it fails. So they are fetched into pacman's
+# cache first, by a script that tries again when a mirror drops a connection.
+# mkarchiso then finds them there. The keys above have to be in place: the
+# fetch checks every signature, as the install does.
+bash "$HERE/fetch-packages.sh" "$PROFILE"
+
 echo ">> Building ShadowOS ISO (mkarchiso)"
 mkarchiso -v -w "$WORK" -o "$OUT" "$PROFILE"
 

@@ -14,11 +14,12 @@ mkdir -p "$MODE_STATE"
 
 # ── USB: only what is connected right now ────────────────────────────────────
 # The policy file is the owner's (or the ISO's). It is kept and put back by
-# revert.sh; ghost mode works on a list of the devices present at this moment.
+# revert.sh; ghost mode works on a list of the devices in use at this moment.
+# One that privacy mode blocked is plugged in but not in use, and is not on it.
 if command -v usbguard >/dev/null 2>&1 && [[ -d /dev/bus/usb ]]; then
     rules=/etc/usbguard/rules.conf
     new=$(mktemp "$rules.XXXXXX")
-    if usbguard generate-policy > "$new" 2>/dev/null && [[ -s $new ]]; then
+    if usb_policy_now > "$new" 2>/dev/null && [[ -s $new ]]; then
         [[ -e $MODE_STATE/usbguard-rules.before-ghost ]] || cp -p "$rules" "$MODE_STATE/usbguard-rules.before-ghost"
         chmod 600 "$new"
         mv "$new" "$rules"

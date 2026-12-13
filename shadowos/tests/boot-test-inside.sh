@@ -9,7 +9,9 @@
 #   - it starts, and nothing it was meant to start has failed;
 #   - the hardening it lists is in force on the kernel it booted;
 #   - shadow-vpn, as installed, connects a tunnel, and nothing leaves around it;
-#   - privacy mode, as installed, lets nothing leave except through Tor.
+#   - privacy mode, as installed, lets nothing leave except through Tor;
+#   - a USB device plugged in works, except while privacy mode is on: then it
+#     is blocked, and stays blocked.
 #
 # "Outside" is the gateway of the machine's network, 10.0.2.2, which answers
 # pings. Nothing the test does needs the internet.
@@ -395,6 +397,59 @@ run shadow-vpn lock off
 went "lock off opens it"
 expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
 
+# ── USB devices ──────────────────────────────────────────────────────────────
+# The machine has a USB controller with a keyboard on it. For each "plug_in"
+# here, boot-test.sh outside plugs in one more: it watches for the line that
+# plug_in writes.
+#
+# A device the kernel lets in gets a driver for its first interface. One that
+# is held back has no interfaces at all.
+usb_devices() {
+    local device
+    for device in /sys/bus/usb/devices/*; do
+        [[ ${device##*/} == usb* || ${device##*/} == *:* ]] || echo "${device##*/}"
+    done
+}
+usb_works() { [[ -e /sys/bus/usb/devices/$1:1.0/driver ]]; }
+usb_state() {
+    local device=/sys/bus/usb/devices/$1
+    [[ -e $device ]] || { echo "not there"; return; }
+    if usb_works "$1"; then echo "in use"; else echo "authorized=$(cat "$device/authorized" 2>&1), no driver"; fi
+}
+# plug_in: sets $plugged to the name of the keyboard that turned up (1-3, say),
+# or to nothing if none did.
+plug_in() {
+    local before
+    before=$(usb_devices | sort)
+    plugged=""
+    echo "        (the test bench is asked to plug in a USB keyboard)"
+    arrived() { plugged=$(comm -13 <(echo "$before") <(usb_devices | sort) | head -n 1); [[ -n $plugged ]]; }
+    within 60 arrived || true
+}
+# What USBGuard has decided about a device: allow, block, or nothing yet.
+usbguard_says() { usbguard list-devices 2> /dev/null | awk -v port="via-port \"$1\"" 'index($0, port) { print $2 }'; }
+controllers_let_in() { cat /sys/bus/usb/devices/usb*/authorized_default 2> /dev/null | sort -u | paste -sd' '; }
+
+echo
+echo "USB devices:"
+first_keyboard=$(usb_devices | head -n 1)
+if [[ -n $first_keyboard ]] && within 30 usb_works "$first_keyboard"; then
+    ok "the keyboard the machine started with is in use"
+else
+    bad "the keyboard the machine started with is in use" "USB devices: [$(usb_devices | paste -sd' ')]; ${first_keyboard:-none}: $(usb_state "${first_keyboard:-none}")"
+fi
+expect "USBGuard is not started at boot: with no mode on, USB is not restricted" \
+    "$(systemctl is-enabled usbguard.service 2>&1) $(systemctl is-active usbguard.service 2>&1)" "disabled inactive"
+# The daemon refuses to start if anyone else can read either.
+expect "its settings and its policy are root's alone" \
+    "$(stat -c '%a %U' /etc/usbguard/usbguard-daemon.conf /etc/usbguard/rules.conf 2>&1 | paste -sd' ')" "600 root 600 root"
+plug_in
+if [[ -n $plugged ]] && within 30 usb_works "$plugged"; then
+    ok "a keyboard plugged in now works"
+else
+    bad "a keyboard plugged in now works" "${plugged:-no new USB device turned up}: $(usb_state "${plugged:-none}")"
+fi
+
 # ── Privacy mode ─────────────────────────────────────────────────────────────
 # Tor has no network to reach here, so it never connects, and the mode says
 # so after waiting for it. What is checked is that nothing gets out meanwhile.
@@ -403,7 +458,20 @@ echo "Privacy mode, as installed:"
 run shadow-mode privacy
 went "it switches on"
 says "with the Tor-only firewall"                          "$said" 'Firewall: only Tor may leave'
+says "and USB devices blocked from now on"                 "$said" 'USBGuard: devices plugged in from now on are blocked'
 expect "Tor is running"                                    "$(systemctl is-active tor.service 2>&1)" active
+expect "USBGuard is running"                               "$(systemctl is-active usbguard.service 2>&1)" active
+expect "the keyboards that were there are still in use"    "$(usb_state "$first_keyboard"), $(usb_state "${plugged:-none}")" "in use, in use"
+plug_in
+blocked=$plugged
+# Not before USBGuard has had its say: until then every new device is held
+# back, the ones it is about to let in included.
+judged() { [[ -n $(usbguard_says "$blocked") ]]; }
+if [[ -n $blocked ]] && within 30 judged; then
+    expect "a keyboard plugged in now is blocked" "$(usbguard_says "$blocked"), $(usb_state "$blocked")" "block, authorized=0, no driver"
+else
+    bad "a keyboard plugged in now is blocked" "${blocked:-no new USB device turned up}: USBGuard says [$(usbguard_says "${blocked:-none}")], $(usb_state "${blocked:-none}")"
+fi
 expect "the outside is not reached, by root"               "$(reaches $OUTSIDE)" no
 expect "nor by the live user"                              "$(reaches $OUTSIDE shadow)" no
 run as_shadow shadowos-sky --status --wait 1
@@ -418,6 +486,27 @@ run shadow-mode normal
 went "normal mode switches back"
 expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
 expect "Tor is stopped again"                              "$(systemctl is-active tor.service 2>&1)" inactive
+expect "and so is USBGuard"                                "$(systemctl is-active usbguard.service 2>&1)" inactive
+# USBGuard leaves the controllers holding back whatever is plugged in. The
+# mode has to undo that, or no USB device would work again until a restart.
+expect "the controllers let new devices in again"          "$(controllers_let_in)" 1
+says "it says that the blocked keyboard stays off"       "$said" '1 USB device that was blocked stays off until it is plugged in again'
+expect "which it does: the mode ending lets nothing in"    "$(usb_state "${blocked:-none}")" "authorized=0, no driver"
+plug_in
+if [[ -n $plugged ]] && within 30 usb_works "$plugged"; then
+    ok "a keyboard plugged in now works again"
+else
+    bad "a keyboard plugged in now works again" "${plugged:-no new USB device turned up}: $(usb_state "${plugged:-none}")"
+fi
+# Switched on a second time, the mode finds the blocked keyboard still plugged
+# in. It was there before the mode this time, and is not let in for that.
+run shadow-mode privacy
+went "privacy mode switches on a second time"
+expect "the keyboard it blocked the first time is still blocked" "$(usb_state "${blocked:-none}")" "authorized=0, no driver"
+expect "and the one plugged in between the two is in use"  "$(usb_state "${plugged:-none}")" "in use"
+run shadow-mode normal
+went "and off again"
+expect "with USBGuard stopped, not failed"                 "$(systemctl is-active usbguard.service 2>&1)" inactive
 
 shadow-vpn forget boottest > /dev/null 2>&1
 ip netns del bt-server 2> /dev/null

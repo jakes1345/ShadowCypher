@@ -344,7 +344,7 @@ if [[ -f "$ca" ]]; then
   for svc in $(grep -oE 'systemctl enable [a-z][a-zA-Z0-9_-]+\.service' "$ca" | awk '{print $3}'); do
     # Built-in package services
     case "$svc" in
-      NetworkManager.service|sddm.service|nftables.service|apparmor.service|fail2ban.service|systemd-timesyncd.service|bluetooth.service|sshd.service|dnscrypt-proxy.service|docker.service|udisks2.service|power-profiles-daemon.service|tlp.service|gamemoded.service|cpupower.service|usbguard.service|auditd.service|cups.service)
+      NetworkManager.service|sddm.service|nftables.service|apparmor.service|fail2ban.service|systemd-timesyncd.service|bluetooth.service|sshd.service|dnscrypt-proxy.service|docker.service|udisks2.service|power-profiles-daemon.service|tlp.service|gamemoded.service|cpupower.service|auditd.service|cups.service)
         pass "service enabled: $svc (provided by a listed package)" ;;
       *)
         if [[ -f "$AIRFS/etc/systemd/system/$svc" ]]; then
@@ -354,6 +354,13 @@ if [[ -f "$ca" ]]; then
         fi ;;
     esac
   done
+  # USBGuard is started by privacy and ghost mode. Enabled at boot it would
+  # block every USB device plugged into a normal desktop.
+  if grep -qE '^[[:space:]]*systemctl enable usbguard' "$ca"; then
+    fail "customize_airootfs.sh starts USBGuard at boot"
+  else
+    pass "USBGuard is not started at boot (privacy and ghost mode start it)"
+  fi
   if grep -qE 'chage -d 0 shadow' "$ca"; then
     fail "customize_airootfs.sh forces shadow password expiry (SDDM login breaks)"
   else

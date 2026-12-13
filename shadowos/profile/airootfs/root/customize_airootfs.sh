@@ -34,7 +34,9 @@ systemctl disable tor.service 2>/dev/null || true
 systemctl enable udisks2.service 2>/dev/null || true
 systemctl enable power-profiles-daemon.service 2>/dev/null || true
 systemctl enable auditd.service 2>/dev/null || true
-systemctl enable usbguard.service 2>/dev/null || true
+# USBGuard is not started at boot: privacy and ghost mode start it and stop it.
+# Running all the time it would block every stick plugged into a normal desktop.
+systemctl disable usbguard.service 2>/dev/null || true
 systemctl enable systemd-zram-setup@zram0.service 2>/dev/null || true
 systemctl set-default graphical.target
 
