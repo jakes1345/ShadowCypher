@@ -29,3 +29,6 @@ profile/airootfs/usr/share/licenses/shadowos-tor-transports/
 
 # Built and put into the tree by build.sh, from installer/
 profile/airootfs/usr/local/bin/shadowos-installer
+
+# Built and put into the tree by build.sh, from sky/
+profile/airootfs/usr/local/bin/shadowos-sky

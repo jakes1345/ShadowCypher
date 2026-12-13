@@ -118,7 +118,7 @@ jobs:
               # image is older than the repositories, and installing new
               # packages onto it without upgrading (pacman -Sy) fails as soon
               # as one of them needs a newer library than the image has.
-              pacman -Syu --noconfirm --needed archiso git rsync grub cmake make gcc pkgconf openssl qt6-base qt6-websockets
+              pacman -Syu --noconfirm --needed archiso git rsync grub cmake make gcc pkgconf openssl qt6-base qt6-websockets wayland wayland-protocols
 
               # Run the ShadowOS build script
               cd /build/shadowos

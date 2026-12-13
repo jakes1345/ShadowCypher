@@ -416,9 +416,22 @@ fi
 section "17. WALLPAPER UNIQUENESS"
 md5s=$(find "$AIRFS/usr/share/backgrounds/shadowos" -maxdepth 1 -name 'shadowos-*-1920x1080.png' -exec md5sum {} \; | awk '{print $1}' | sort | uniq -d)
 if [[ -z "$md5s" ]]; then
-  pass "all 12 desktop wallpapers are unique"
+  pass "all $(find "$AIRFS/usr/share/backgrounds/shadowos" -maxdepth 1 -name 'shadowos-*-1920x1080.png' | wc -l) desktop wallpapers are unique"
 else
   fail "duplicate wallpaper content detected: $md5s"
+fi
+# Every picture the desktop, the lock screen and the modes name has to be there.
+named=$({ grep -ohE '/usr/share/backgrounds/shadowos/[^"[:space:]]+\.png' \
+              "$AIRFS/etc/skel/.config/hypr/hyprpaper.conf" "$AIRFS/etc/skel/.config/hypr/hyprlock.conf"
+          grep -oE '"shadowos-[^"]+\.png"' "$AIRFS/usr/local/bin/shadow-mode" | tr -d '"' \
+              | sed 's|^|/usr/share/backgrounds/shadowos/|'; } | sort -u)
+missing=0
+while IFS= read -r picture; do
+  [[ -z "$picture" ]] && continue
+  [[ -f "$AIRFS$picture" ]] || { fail "named but not in the image: $picture"; ((missing++)); }
+done <<< "$named"
+if [[ "$missing" == 0 && -n "$named" ]]; then
+  pass "the $(wc -l <<< "$named") wallpapers the desktop, the lock screen and the modes name are in the image"
 fi
 
 # ── 18. CSS validation (waybar style + others) ─────────────────────────────
@@ -572,6 +585,37 @@ if [[ -f "$hp" ]]; then
     fi
   done
 fi
+
+# ── 26. The living background — its parts are all there ───────────────────
+section "26. LIVING BACKGROUND"
+sky_src="$HERE/sky"
+for f in CMakeLists.txt src/main.cpp protocol/wlr-layer-shell-unstable-v1.xml tests/tests.cpp; do
+  [[ -f "$sky_src/$f" ]] && pass "sky/$f" || fail "missing: sky/$f"
+done
+wpl="$AIRFS/usr/local/bin/shadowos-wallpaper"
+[[ -f "$wpl" ]] && pass "usr/local/bin/shadowos-wallpaper" || fail "missing: usr/local/bin/shadowos-wallpaper"
+# build.sh builds it into the place the launcher starts it from, and
+# profiledef.sh makes it executable there.
+sky_bin=$(sed -n 's/^SKY=//p' "$wpl" 2>/dev/null)
+[[ -n "$sky_bin" ]] && pass "the launcher starts $sky_bin" || fail "shadowos-wallpaper names no shadowos-sky"
+grep -qF "airootfs${sky_bin}\"" "$HERE/build.sh" \
+  && pass "build.sh puts it there" || fail "build.sh does not build $sky_bin"
+grep -qF "[\"$sky_bin\"]=" "$PROFILE/profiledef.sh" \
+  && pass "profiledef.sh makes it executable" || fail "profiledef.sh does not name $sky_bin"
+# Where it cannot run, a still picture is drawn: by hyprpaper, or by swaybg
+# where there is no graphics card.
+for pkg in hyprpaper swaybg; do
+  grep -qx "$pkg" "$PROFILE/packages.x86_64" && pass "still picture: $pkg is in the package list" || fail "$pkg is not in the package list"
+done
+# It has to be possible to turn it off: from the keyboard, and for good.
+for lua in "$AIRFS/etc/skel/.config/hypr/hyprland.lua" "$AIRFS/etc/shadowos/desktop/hyprland.lua"; do
+  grep -qF '"/usr/local/bin/shadowos-wallpaper toggle"' "$lua" \
+    && pass "a key turns it off and on: ${lua#"$AIRFS"/}" || fail "no key for shadowos-wallpaper toggle in ${lua#"$AIRFS"/}"
+done
+for word in live calm still toggle status; do
+  grep -qE "^[[:space:]]*([a-z|]*\|)?${word}(\|[a-z|]*)?\)" "$wpl" \
+    && pass "shadowos-wallpaper $word" || fail "shadowos-wallpaper has no '$word'"
+done
 
 # ── Summary ────────────────────────────────────────────────────────────────
 echo

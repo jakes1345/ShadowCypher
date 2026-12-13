@@ -13,6 +13,7 @@ local files    = "shadow-term -e yazi"
 
 -- === Autostart ===
 hl.on("hyprland.start", function()
+    -- The living background, or a still picture where that is chosen or it cannot run.
     hl.exec_cmd("/usr/local/bin/shadowos-wallpaper")
     hl.exec_cmd("/usr/local/bin/shadowos-bar")
     hl.exec_cmd("mako")
@@ -153,6 +154,8 @@ run(mod .. " + SPACE",  "/usr/local/bin/shadow-ai-overlay")
 run(mod .. " + I",      "/usr/local/bin/shadow-settings")
 run(mod .. " + S",      "env SHADOWCYPHER_MANUAL=1 /usr/local/bin/shadowcypher-autostart --manual")
 run(mod .. " + F1",     "/usr/local/bin/shadowos-tour")
+-- The living background on and off: off is a still picture.
+run(mod .. " + W",      "/usr/local/bin/shadowos-wallpaper toggle")
 
 -- Clipboard history
 run(mod .. " + V", "cliphist list | wofi --dmenu --prompt clipboard | cliphist decode | wl-copy")

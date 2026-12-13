@@ -94,6 +94,29 @@ install -D -m 0755 "$INSTALLER_BUILD/shadowos-installer" "$INSTALLER_BIN"
 strip --strip-unneeded "$INSTALLER_BIN"
 echo "   Installed into airootfs: shadowos-installer ($(du -sh "$INSTALLER_BIN" | cut -f1))"
 
+# ── Build the living background and stage it into airootfs ────────────────
+# shadowos-wallpaper starts it at login and shows a still picture where it is
+# missing, so the desktop would come up without it. But it is what the image
+# says its background is, so an image is not built without it either.
+SKY_SRC="$REPO_ROOT/shadowos/sky"
+SKY_BIN="$PROFILE/airootfs/usr/local/bin/shadowos-sky"
+SKY_BUILD="$SKY_SRC/_build"
+
+if ! pkg-config --exists wayland-client wayland-protocols wayland-scanner 2>/dev/null; then
+  echo "wayland and wayland-protocols are required: pacman -S wayland wayland-protocols" >&2
+  exit 1
+fi
+echo ">> Building the living background (shadowos/sky)"
+cmake -S "$SKY_SRC" -B "$SKY_BUILD" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -DBUILD_TESTING=OFF \
+  -Wno-dev
+cmake --build "$SKY_BUILD" --parallel "$(nproc)"
+install -D -m 0755 "$SKY_BUILD/shadowos-sky" "$SKY_BIN"
+strip --strip-unneeded "$SKY_BIN"
+echo "   Installed into airootfs: shadowos-sky ($(du -sh "$SKY_BIN" | cut -f1))"
+
 # ── Tor's obfs4 transport ────────────────────────────────────────────────
 # shadow-bridges points Tor at lyrebird, and Arch has no package of it. The
 # files come from the Tor Project's signed bundle, the way the package

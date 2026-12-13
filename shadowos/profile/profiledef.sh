@@ -61,6 +61,7 @@ file_permissions=(
   ["/usr/local/bin/shadowos-bar"]="0:0:0755"
   ["/usr/local/bin/shadowos-wallpaper"]="0:0:0755"
   ["/usr/local/bin/shadowos-installer"]="0:0:0755"
+  ["/usr/local/bin/shadowos-sky"]="0:0:0755"
   # What build.sh puts into the tree: the desktop app and Tor's obfs4 transport
   ["/usr/bin/shadowcypher"]="0:0:0755"
   ["/usr/bin/shadowcypher-daemon"]="0:0:0755"
