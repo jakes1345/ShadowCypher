@@ -187,6 +187,24 @@ grep -qx 'PresentDevicePolicy=keep' "$PROFILE/etc/usbguard/usbguard-daemon.conf"
     || err "usbguard-daemon.conf: PresentDevicePolicy has to be keep"
 ok "USBGuard checked"
 
+# ── 9c. The build fetches its packages before mkarchiso installs them ────────
+# mkarchiso installs some 780 packages in one pacman transaction, and one
+# download a mirror drops ends it and the build. fetch-packages.sh downloads
+# them first and tries again. Both build scripts have to run it, and before
+# mkarchiso: after it, it would protect nothing.
+echo "==> Checking that the build fetches its packages first..."
+for script in build.sh build-docker.sh; do
+    fetch_line=$(grep -nE '^[[:space:]]*bash .*fetch-packages\.sh' "$(dirname "$0")/$script" | head -n 1 | cut -d: -f1 || true)
+    mkarchiso_line=$(grep -nE '^[[:space:]]*mkarchiso ' "$(dirname "$0")/$script" | head -n 1 | cut -d: -f1 || true)
+    if [[ -z $mkarchiso_line ]]; then
+        err "$script: no mkarchiso call found"
+    elif [[ -z $fetch_line ]] || (( fetch_line > mkarchiso_line )); then
+        err "$script does not run fetch-packages.sh before mkarchiso"
+    fi
+done
+[[ -f "$(dirname "$0")/fetch-packages.sh" ]] || err "Missing: fetch-packages.sh"
+ok "Package fetch checked"
+
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,
 # so every entry is written twice, kernel options included. They drifted once:

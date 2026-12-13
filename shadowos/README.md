@@ -61,9 +61,10 @@ shadowos/
 ├── build.sh                              native build, wraps mkarchiso
 ├── import-blackarch-keyring.sh           verifies and imports the keys for the BlackArch package
 ├── fetch-tor-transports.sh              downloads and verifies the Tor Project's lyrebird for the bridges
+├── fetch-packages.sh                     downloads the image's packages before mkarchiso, and tries again when a download fails
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
-├── tests/                                what CI measures: the Tor firewall, the VPN lock, the DNS resolver, and a boot of the built ISO
+├── tests/                                what CI measures: the Tor firewall, the VPN lock, the DNS resolver, the package download, and a boot of the built ISO
 ├── qemu-test.sh                          boots the newest ISO in QEMU
 └── flash-usb.sh                          writes the ISO to a USB stick
 ```
@@ -78,7 +79,9 @@ cd shadowos
 sudo ./build.sh
 ```
 
-`build.sh` must run as root. It builds the desktop app, the installer and the living background with CMake, installs them into `airootfs`, downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key; the build stops if either is wrong), then runs `mkarchiso`. It stops if the desktop app fails to build, so you never get an image without it. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
+`build.sh` must run as root. It builds the desktop app, the installer and the living background with CMake, installs them into `airootfs`, downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key; the build stops if either is wrong), fetches the image's packages into pacman's cache with `fetch-packages.sh`, then runs `mkarchiso`. It stops if the desktop app fails to build, so you never get an image without it.
+
+The image is some 780 packages, and `mkarchiso` installs them in one go: one download that fails ends it. `fetch-packages.sh` therefore downloads them first and, when a mirror drops a connection, tries again, up to five times, keeping what it already has. `mkarchiso` then finds every package in the cache. Anything else that stops pacman, such as a package that does not exist or a signature that does not check, ends the build at once. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
 
 On any other host with Docker:
 
@@ -107,7 +110,7 @@ sudo tests/install-test.sh out/shadowos-*.iso
 
 This installs from the ISO and starts what it installed, again with nobody at the keyboard. A first machine boots the ISO from a USB stick, with a blank disk and a disk that is too small beside it. There the installer has to offer the blank drive and nothing else, refuse the stick it runs from, open its window from the desktop without asking for a password, and install with no network (`tests/install-test-medium.sh`). A second machine starts the disk alone and checks the installed system from the inside (`tests/install-test-installed.sh`): that it starts on the hardened kernel through the boot entry the installer added; that the disk is laid out and encrypted as chosen; that the live account, its password, the automatic login and the installer are gone; that the account, computer name, time zone, language and keyboard are the ones chosen; that the hardening came along; that pacman has its keys and a mirror; and that the chosen account gets in at the login screen, with its password typed at the machine's keyboard on the chosen layout. The blank disk is an NVMe drive. `INSTALL_TEST_FIRMWARE=bios` installs and starts through a BIOS, on a SATA disk, and `INSTALL_TEST_ENCRYPT=no` leaves the disk unencrypted. The encrypted disk is unlocked with the passphrase handed to the machine as a systemd credential, which is how a virtual machine is unlocked without a keyboard. With KVM a run takes about ten minutes, and it needs 12 GB of free disk space.
 
-CI runs both on every ISO it builds: the boot test from UEFI and from BIOS, the install test from UEFI with encryption and from BIOS without. An ISO that fails either is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again.
+CI runs both on every ISO it builds: the boot test from UEFI and from BIOS, the install test from UEFI with encryption and from BIOS without. An ISO that fails either is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again. And it runs `tests/fetch-packages-test.sh`, which has `fetch-packages.sh` fetch a small repository of the test's own through a mirror that drops connections: every package has to arrive, none twice, and with the mirror gone for good the script has to give up.
 
 The living background has tests of its own, which need no screen and no root. One of them makes a real connection and has the kernel report it. CI runs them on every push.
 

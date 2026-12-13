@@ -103,6 +103,24 @@ jobs:
               bash /src/shadowos/tests/dns-test.sh
             '
 
+      # The ISO is some 780 packages, and one connection a mirror dropped while
+      # they were downloaded used to end the build. build.sh now fetches them
+      # first with fetch-packages.sh, which tries again. This runs that script
+      # on a repository of the test's own, through a mirror that closes the
+      # connections it is told to: every package has to arrive through two
+      # dropped downloads, none twice, the install after it has to download
+      # none, and with the mirror gone or a mistake in the list the script has
+      # to give up.
+      - name: Test the package download
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed socat darkhttpd
+              bash /src/shadowos/tests/fetch-packages-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \
