@@ -91,6 +91,13 @@ expect "the stock kernel is there to fall back on, with its boot image" \
 # A "recovery mode" entry asks for root's password, and root has none.
 expect "the boot menu offers no recovery mode that could not be used" "$(grep -c 'recovery mode' /boot/grub/grub.cfg 2> /dev/null)" 0
 expect "the kernel option added at installation is in use" "$(grep -cw -- "$kernel_param" /proc/cmdline)" 1
+# A disk's passphrase is asked for on the start-up screen. So that screen has
+# to be asked for and to come up, and the boot image has to hold its theme
+# with the dot it marks each typed character with.
+expect "the start-up screen is asked for"                  "$(grep -cw splash /proc/cmdline)" 1
+expect "and came up"                                       "$(systemctl show -p ActiveState --value plymouth-start.service 2> /dev/null)" active
+expect "with the ShadowOS theme, which the boot image holds" \
+    "$(plymouth-set-default-theme 2> /dev/null) $(lsinitcpio /boot/initramfs-linux-hardened.img 2> /dev/null | grep -cE 'plymouth/themes/shadowos/(shadowos\.script|dot\.png)$')" "shadowos 2"
 if [[ $firmware == uefi ]]; then
     expect "the firmware started it as a UEFI system"      "$(there /sys/firmware/efi)" yes
     # The entry the installer added to the firmware's own list, not only the
