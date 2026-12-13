@@ -99,7 +99,7 @@ This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF
 sudo tests/boot-test.sh out/shadowos-*.iso
 ```
 
-This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
+This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor; and that a USB keyboard plugged into the machine works, is blocked when it is plugged in while privacy mode is on, and is still blocked when the mode is switched off and on again. The test's machine has a USB controller for that, and `boot-test.sh` plugs a keyboard in each time the script inside asks for one. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
 
 ```bash
 sudo tests/install-test.sh out/shadowos-*.iso
@@ -169,8 +169,8 @@ Disk encryption is chosen in the installer and is on by default (see "Install to
 | Mode | What it does |
 |---|---|
 | `normal` | Removes the Tor firewall, stops Tor if a mode started it, and reloads the base nftables rules (inbound dropped except rate-limited SSH) |
-| `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, runs LibreWolf, Firefox and Chromium inside firejail, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on |
-| `ghost` | Everything in `privacy`, plus: a home directory and a system log that live in memory, USBGuard allowing only the devices connected at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, a random hostname, and a RAM wipe at shutdown |
+| `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, runs LibreWolf, Firefox and Chromium inside firejail, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on (below) |
+| `ghost` | Everything in `privacy`, plus: a home directory and a system log that live in memory, USBGuard allowing only the devices in use at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, a random hostname, and a RAM wipe at shutdown |
 | `dev` | `normal` networking, performance CPU governor, starts Docker and the Podman socket if installed, opens ports 3000, 8080, 8443 and 9000, and 5432 and 6379 on loopback only |
 | `gaming` | Performance CPU governor and Feral GameMode if installed |
 
@@ -204,6 +204,18 @@ sudo tests/tor-first-stream-test.sh
 ```
 
 What these modes do not do: isolate applications from each other the way separate virtual machines do, or stop a program from telling a website who you are. A browser that is not Tor Browser is recognisable as itself even through Tor, so use Tor Browser for the web (below). The network you are on can see that you are using Tor unless you set up bridges (below). Signing in to a Wi-Fi network's login page has to be done in `normal` mode.
+
+### USB devices
+
+With no mode on, USB is not restricted: USBGuard is installed but not running, and is not started at boot. `privacy` and `ghost` start it, and stop it when they end.
+
+- In `privacy` mode, what is connected when the mode is switched on carries on working. Anything plugged in after that is blocked, keyboards and mice included, since a stick that types announces itself as a keyboard. A hub is let in, and what is plugged into it is judged in its own right. A device that is unplugged and plugged in again counts as new.
+- In `ghost` mode the devices in use at that moment are written down, and only those are allowed. One of them can be unplugged and plugged back in where it was; nothing else is let in, a hub included.
+- To let one device in while a mode is on, `usbguard list-devices --blocked` shows what was blocked and `usbguard allow-device <number>` lets it in until it is unplugged. The live user and members of `wheel` can do this without `sudo`.
+- A device that was blocked stays blocked when the mode ends, and `shadow-mode` says how many there are. It does not start working at a moment nobody chose: unplug it and plug it in again. For the same reason, switching a mode on does not let in a device that an earlier one blocked.
+- Leaving the mode puts the USB controllers back as they were. USBGuard leaves them holding new devices back when it stops, so that a daemon that dies does not open the machine; the mode undoes that when it stops the daemon itself.
+
+The policy is `/etc/usbguard/rules.conf`, and the daemon's settings are in `usbguard-daemon.conf` beside it. USBGuard refuses to start unless both are readable by root alone, so the image ships them that way. If you enable `usbguard.service` yourself, it is yours: the modes use it as they find it and leave it running.
 
 ### Tor Browser
 

@@ -165,6 +165,28 @@ while IFS= read -r script; do
 done < <(grep -ohE '/usr/local/bin/[a-z0-9_-]+' "$PROFILE/etc/shadowos/desktop/hyprland.lua" 2>/dev/null | sort -u)
 ok "Executables checked"
 
+# ── 9b. USBGuard can start, and only a mode starts it ────────────────────────
+# USBGuard refuses to start while anyone but root can read its settings or its
+# policy, and every file profiledef.sh does not name is 644 on the ISO. That
+# went unnoticed for as long as it did because the service was enabled at
+# boot, where it failed, and the modes took an enabled service for the
+# owner's own. Enabled and working it would block every stick plugged into a
+# normal desktop: privacy and ghost mode are what start it.
+echo "==> Checking USBGuard..."
+for file in /etc/usbguard/usbguard-daemon.conf /etc/usbguard/rules.conf; do
+    [[ -f $PROFILE$file ]] || { err "Missing: $file"; continue; }
+    grep -qF "[\"$file\"]=\"0:0:0600\"" "$PROFILEDEF" \
+        || err "USBGuard will not start: profiledef.sh does not make $file 0600"
+done
+if grep -qE '^[[:space:]]*systemctl enable usbguard' "$PROFILE/root/customize_airootfs.sh"; then
+    err "customize_airootfs.sh starts USBGuard at boot; privacy and ghost mode are to start it"
+fi
+# "allow" here lets in, each time a mode is switched on, what an earlier one
+# blocked and is still plugged in.
+grep -qx 'PresentDevicePolicy=keep' "$PROFILE/etc/usbguard/usbguard-daemon.conf" \
+    || err "usbguard-daemon.conf: PresentDevicePolicy has to be keep"
+ok "USBGuard checked"
+
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,
 # so every entry is written twice, kernel options included. They drifted once:

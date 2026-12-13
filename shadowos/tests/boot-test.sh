@@ -18,6 +18,11 @@
 # second serial port and switches the machine off. A machine whose hypervisor
 # is not the tester's gets no such thing.
 #
+# The machine has a USB controller with a keyboard on it. The script inside
+# asks for another to be plugged in, by a line it writes, each time it wants
+# to see what ShadowOS does with a USB device that turns up: this script
+# watches for the line and plugs one in through QEMU's monitor.
+#
 # Needs qemu-system-x86_64. Uses KVM where /dev/kvm can be opened; without it
 # the machine is emulated, which takes some twenty times as long. Boots with
 # UEFI firmware (OVMF) where that is installed and with the BIOS otherwise;
@@ -39,8 +44,10 @@ mkdir -p "$logs"
 : > "$logs/console.log"
 : > "$logs/result.log"
 qemu=""
+drain=""
 cleanup() {
     [[ -z $qemu ]] || kill "$qemu" 2> /dev/null || true
+    [[ -z $drain ]] || kill "$drain" 2> /dev/null || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -128,6 +135,19 @@ credential systemd.unit-dropin.multi-user.target "$work/wants"
 credential shadowos.boot-test "$inside"
 credential shadowos.boot-test.patience "$work/patience"
 
+# ── A hand to plug things in with ────────────────────────────────────────────
+# QEMU's monitor, on a pair of pipes: commands go in through one, and what it
+# answers is read off the other so that it never fills. The one for commands
+# is held open here for reading as well as writing: a write to it then never
+# waits for a QEMU that has gone.
+mkfifo "$work/monitor.in" "$work/monitor.out"
+exec 9<> "$work/monitor.in"
+cat "$work/monitor.out" > /dev/null &
+drain=$!
+# The line the script inside writes when it wants a keyboard plugged in.
+PLUG='(the test bench is asked to plug in a USB keyboard)'
+plugged=0
+
 # ── Boot ─────────────────────────────────────────────────────────────────────
 # The network is QEMU's own: a DHCP server that hands out an address, and a
 # host at 10.0.2.2 that answers pings. It leads nowhere (restrict=on), so no
@@ -141,10 +161,11 @@ qemu-system-x86_64 \
     -vga none -device virtio-vga -display none \
     -nic user,model=virtio-net-pci,restrict=on \
     -device virtio-rng-pci \
+    -device qemu-xhci,id=usb,p2=8,p3=8 -device usb-kbd,bus=usb.0 \
     "${credentials[@]}" \
     -serial "file:$logs/console.log" \
     -serial "file:$logs/result.log" \
-    -monitor none -parallel none -no-reboot &
+    -monitor "pipe:$work/monitor" -parallel none -no-reboot &
 qemu=$!
 
 # The firmware and the boot menu write to every serial port there is. What
@@ -164,6 +185,12 @@ while kill -0 "$qemu" 2> /dev/null; do
         kill "$qemu" 2> /dev/null || true
         break
     fi
+    # A keyboard for each time the script inside has asked for one.
+    asked=$(results | grep -cF -- "$PLUG" || true)
+    while (( plugged < asked )); do
+        plugged=$((plugged + 1))
+        echo "device_add usb-kbd,bus=usb.0,id=plugged$plugged" >&9
+    done
     # What the script inside has written so far, as it arrives.
     have=$(results | wc -l)
     if (( have > shown )); then
@@ -174,6 +201,7 @@ while kill -0 "$qemu" 2> /dev/null; do
 done
 wait "$qemu" 2> /dev/null || true
 qemu=""
+drain=""
 results | sed -n "$(( shown + 1 )),\$p"
 echo
 echo "It ran for $(( (SECONDS - started) / 60 )) min $(( (SECONDS - started) % 60 )) s."

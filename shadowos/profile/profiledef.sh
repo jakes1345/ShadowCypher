@@ -21,6 +21,9 @@ file_permissions=(
   ["/root"]="0:0:0700"
   ["/root/customize_airootfs.sh"]="0:0:0755"
   ["/etc/skel/.ssh"]="0:0:0700"
+  # USBGuard does not start while anyone but root can read these two.
+  ["/etc/usbguard/usbguard-daemon.conf"]="0:0:0600"
+  ["/etc/usbguard/rules.conf"]="0:0:0600"
   # Core scripts
   ["/usr/local/bin/shadow-stream"]="0:0:0755"
   ["/usr/local/bin/shadow-wipe"]="0:0:0755"
