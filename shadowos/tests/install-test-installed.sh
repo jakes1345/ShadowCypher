@@ -83,6 +83,8 @@ else
         journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
     done
 fi
+# What the boot image is told to load at every start has to be there to load.
+expect "and no module it was told to load was missing"     "$(journalctl -b -t systemd-modules-load --no-pager -o cat 2> /dev/null | grep -c 'Failed to find module')" 0
 expect "the default boot entry is the hardened kernel"     "$(uname -r | grep -c hardened)" 1
 expect "the stock kernel is there to fall back on, with its boot image" \
     "$(there /boot/vmlinuz-linux) $(there /boot/initramfs-linux.img) $(grep -c 'vmlinuz-linux ' /boot/grub/grub.cfg 2> /dev/null | sed 's/^[1-9][0-9]*$/listed/')" "yes yes listed"

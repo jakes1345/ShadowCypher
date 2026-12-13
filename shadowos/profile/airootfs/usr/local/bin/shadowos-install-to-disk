@@ -537,18 +537,38 @@ EOF
 }
 
 build_initramfs() {
-    local hooks="base systemd keyboard sd-vconsole plymouth microcode modconf kms block"
+    local hooks="base systemd shadowos-credentials keyboard sd-vconsole plymouth microcode modconf kms block"
     (( ENCRYPT )) && hooks+=" sd-encrypt"
     hooks+=" filesystems fsck"
+    # dmi-sysfs: with it systemd can read, this early, what a hypervisor hands a
+    # virtual machine in its firmware tables (systemd credentials), such as the
+    # passphrase of an encrypted disk. A computer's own firmware holds none.
+    # systemd loads the module itself. It is named in a hook, and not under
+    # MODULES, for the question mark: one of the two kernels has it built in,
+    # and mkinitcpio would copy a name under MODULES, question mark and all, to
+    # the list of modules to load at every start, where no module answers to it.
+    install -d -m 0755 "$MNT/etc/initcpio/install"
+    cat > "$MNT/etc/initcpio/install/shadowos-credentials" << 'EOF'
+#!/bin/bash
+# Written by the ShadowOS installer.
+
+build() {
+    add_module 'dmi-sysfs?'
+}
+
+help() {
+    cat << HELPEOF
+Adds the module systemd reads a virtual machine's credentials with: what its
+hypervisor hands it in the firmware tables, such as a disk's passphrase.
+HELPEOF
+}
+EOF
+    chmod 0644 "$MNT/etc/initcpio/install/shadowos-credentials"
     # No autodetect: the initramfs holds every storage and keyboard driver, as
     # the live medium's does, so the disk also boots in another machine.
     cat > "$MNT/etc/mkinitcpio.conf" <<EOF
 # Written by the ShadowOS installer.
-#
-# dmi-sysfs: with it systemd can read, this early, what a hypervisor hands a
-# virtual machine in its firmware tables (systemd credentials), such as the
-# passphrase of an encrypted disk. A computer's own firmware holds none.
-MODULES=(dmi-sysfs?)
+MODULES=()
 BINARIES=()
 FILES=()
 HOOKS=($hooks)
