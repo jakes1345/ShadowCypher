@@ -1,6 +1,6 @@
 # ShadowOS pacman repository
 
-A signed pacman repository for installing ShadowOS packages on an existing Arch system. The packages are built from the PKGBUILDs in this directory by the `publish-arch.yml` workflow.
+A signed pacman repository for installing ShadowOS packages on an existing Arch system. The packages are built from the PKGBUILDs in this directory by the `publish-arch.yml` workflow. The ShadowOS ISO is built from the same packages (`shadowos/build.sh`), and a system installed from it has this repository and its key set up, so it gets its ShadowOS updates from here.
 
 ## Setup
 
@@ -37,24 +37,23 @@ sudo pacman -Sy
 |---|---|
 | `shadowos-keyring` | The repo signing key |
 | `shadowos-mirrorlist` | Server list for the repo |
-| `shadowos-meta` | Depends on all of the below plus upstream defaults |
+| `shadowos-meta` | Depends on the packages below and on the programs from Arch's repositories they are set up around (the hardened kernel, Hyprland, Tor, LibreWolf and so on). Everything it names is also on the ISO |
 | `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`) and `shadowos-harden` |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
 | `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges`, `shadow-vpn` and the rest, with their systemd units and polkit actions, and the record of VPN providers `shadow-vpn` reads |
 | `shadowos-tor-transports` | lyrebird, the program Tor needs for obfs4 bridges, and the Tor Project's list of built-in bridges, both from their signed Tor Expert Bundle. Used by `shadow-bridges`. |
 | `shadowos-hyprland-config` | The desktop: the "Hyprland (ShadowOS)" login session and the Hyprland, Waybar, Mako, Wofi, terminal and Zsh configuration, with everything they start as dependencies |
-| `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox |
+| `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox. For Firefox; the ISO and `shadowos-meta` use LibreWolf, whose profile comes with the ISO |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
 | `shadowos-sky` | The living desktop background: draws what the machine is connected to, as it happens. `shadowos-wallpaper` starts it, and `shadowos-wallpaper still` turns it off |
 
-The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`).
+The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`). The ISO installs the packages instead of copying those files in. Two it leaves out: `shadowos-meta`, because the image names its own packages, and `shadowos-firefox-config`, because its browser is LibreWolf.
 
 No package enables a service. The units are there to turn on:
 
 - `shadowos-mac-randomize`: random MAC addresses at boot.
 - `shadowos-vpn-killswitch`: let nothing leave the machine except through a VPN tunnel, from boot. `sudo shadow-vpn lock on` turns it on and `lock off` turns it off.
-- `shadowos-firstboot`: adds the Chaotic-AUR repository, installs LibreWolf and Ghostty from it, refreshes the mirror list and downloads about 14 GB of AI models.
 - `shadowcypher-daemon` (a user unit): run the app's daemon from login. The app starts it by itself otherwise.
 
 ## What installing changes
@@ -88,7 +87,7 @@ The session never replaces a config you wrote.
 
 Accounts created after the packages are installed get all of it from `/etc/skel`.
 
-On a system installed from the ISO the same session script deploys the config from `/etc/shadowos/desktop` at every login. The packages do not ship those copies, which is what keeps it from doing that here.
+On a system installed from the ISO the same session script deploys the config from `/etc/shadowos/desktop` at every login. The packages do not ship those copies, which is what keeps it from doing that here. On the ISO those copies are links to the packaged files in `/etc/skel`, so an update of `shadowos-hyprland-config` reaches every account there at its next login.
 
 ## Hardening logins
 
@@ -155,6 +154,8 @@ So there is nothing to bump by hand. Change a file under `shadowos/profile/airoo
 - Raise `pkgver` when a package deserves a new version number; its release starts again at 1. `pkgver` must never go down, and the build refuses if it does.
 
 The release numbers live in the published repository, not in git. If the published database cannot be read, the build stops. Starting again at release 1 would hand users packages older than the ones they have.
+
+The ISO build runs the same script, but what it builds goes into an image and is not published (`UNPUBLISHED=1`). There a package that is the published one is taken as published, and one that differs is numbered just below the next release: `1.0-8.1` where `1.0-8` is published, `1.1-0.1` for a version that is not published yet. The next release the repository publishes is then always newer than what a system installed from that image holds, so it is offered that release whatever the image was built from. Had the image taken `1.0-9` itself, a system installed from it would never be offered the published `1.0-9`.
 
 ## Publishing
 

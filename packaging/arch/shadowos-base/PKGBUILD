@@ -12,6 +12,7 @@ depends=(
     # What the mode scripts call without checking for it first.
     'nftables' 'iproute2' 'tor' 'macchanger'
     'firejail'      # privacy mode points the browser commands at it
+    'xdg-dbus-proxy'    # firejail filters the browser's D-Bus through it, and filters nothing without it
     'usbguard'      # privacy and ghost mode block new USB devices with it
 )
 optdepends=(

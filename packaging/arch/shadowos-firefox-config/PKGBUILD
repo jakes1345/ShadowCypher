@@ -15,7 +15,7 @@ source=()
 sha256sums=()
 
 package() {
-    # The ISO ships LibreWolf, which is not in the official repositories, and
+    # The ISO ships LibreWolf, and
     # keeps the hardened profile under .librewolf. The preferences are plain
     # Firefox ones, so this package installs the same profile where Firefox
     # looks for it. profiles.ini is what makes Firefox pick shadow.default

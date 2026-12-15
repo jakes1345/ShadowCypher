@@ -62,11 +62,9 @@ within() {
 # ── It starts ────────────────────────────────────────────────────────────────
 echo
 echo "It starts from its own disk:"
-# The first-start setup (shadowos-firstboot) goes on after the login screen is
-# up: it looks for a network, for eleven minutes on a machine like this one
-# that has none, and then gives up. Starting is over when nothing else is left
-# to start.
-waiting_for() { systemctl list-jobs --no-legend --no-pager 2> /dev/null | awk '$2 != "shadowos-firstboot.service"'; }
+# Starting is over when nothing is left to start. Nothing goes on in the
+# background after that: the system downloads nothing it was not asked for.
+waiting_for() { systemctl list-jobs --no-legend --no-pager 2> /dev/null; }
 settled() { [[ $(systemctl is-system-running 2> /dev/null) != initializing && -z $(waiting_for) ]]; }
 if within 300 settled; then
     ok "it finishes starting ($(cut -d. -f1 /proc/uptime) seconds after the kernel)"
@@ -219,6 +217,12 @@ expect "the firewall refuses what comes in unasked"        "$(nft list chain ine
 expect "the audit daemon is running"                       "$(systemctl is-active auditd.service 2>&1)" active
 listening=$(ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' ')
 expect "nothing listens for connections from other machines" "$listening" ""
+# The kernel zeroes memory as it is released, so what a closed program held
+# does not stay in RAM. The hardened kernel does it unasked, the stock one
+# only when told, so the boot loader tells both.
+expect "freed memory is wiped: the boot loader asks for it" "$(grep -cw 'init_on_free=1' /proc/cmdline)" 1
+expect "and the kernel says it does"                       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap free:(on|off)')" "heap free:on"
+expect "for the stock kernel too"                          "$(grep -E '^[[:space:]]*linux[[:space:]].*vmlinuz-linux ' /boot/grub/grub.cfg 2> /dev/null | grep -vcw 'init_on_free=1')" 0
 
 # ── Updates ──────────────────────────────────────────────────────────────────
 echo
@@ -228,6 +232,28 @@ if (( keys >= 5 )); then ok "pacman has the keys packages are signed with ($keys
 mirrors=$(grep -c '^Server' /etc/pacman.d/mirrorlist 2> /dev/null || true)
 if (( mirrors > 0 )); then ok "and a mirror to fetch them from ($mirrors switched on)"; else bad "and a mirror to fetch them from" "no Server line in /etc/pacman.d/mirrorlist is switched on"; fi
 expect "pacman knows the packages that were installed"     "$(pacman -Qq linux-hardened grub mkinitcpio 2> /dev/null | wc -l)" 3
+# ShadowOS's own programs are packages too, from a repository of its own.
+# Without that repository, or without its key trusted, an update would bring
+# Arch's packages and leave ShadowOS as it was the day the medium was made.
+expect "ShadowOS's own programs among them"                "$(pacman -Qqo /usr/bin/shadow-mode /usr/bin/shadow-update /usr/bin/shadowcypher 2> /dev/null | paste -sd' ')" "shadowos-tools shadowos-tools shadowcypher"
+expect "pacman reads ShadowOS's repository, and takes only signed packages from it" \
+    "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
+signer=$(cut -d: -f1 /usr/share/pacman/keyrings/shadowos-trusted 2> /dev/null | head -n 1)
+expect "the key they are signed with is in pacman's keyring, and trusted" \
+    "$(gpg --homedir /etc/pacman.d/gnupg --batch --list-keys --with-colons "${signer:-none}" 2> /dev/null | awk -F: '$1 == "pub" { print $2; exit }')" f
+# Most of what is installed is other people's software. Where it may come
+# from is settled on the medium and has to arrive here unchanged: Arch's
+# repositories and ShadowOS's, every package on a signature, nobody's SSH key
+# let in, and nothing that fetches software by itself.
+expect "pacman takes packages from Arch's repositories and ShadowOS's, and no other" \
+    "$(pacman-conf --repo-list 2> /dev/null | sort | paste -sd' ')" "core extra shadowos"
+unsigned=$(pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | grep -vxE 'shadowos-.+|shadowcypher' | paste -sd' ')
+expect "every package of Arch's was installed on a packager's signature" "$unsigned" ""
+expect "no account lets anybody in with an SSH key" \
+    "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""
+expect "the SSH server is off"                             "$(systemctl is-enabled sshd.service 2>&1) $(systemctl is-active sshd.service 2>&1)" "disabled inactive"
+expect "nothing is set to download software at the first start" \
+    "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v flatpak pip pip3 2> /dev/null | wc -l)" "0 0"
 # A kernel update builds its boot image with this file; one that still asks
 # for the live medium's parts would build an image that cannot find the disk.
 expect "a kernel update will build a boot image for this disk, not for the medium" \

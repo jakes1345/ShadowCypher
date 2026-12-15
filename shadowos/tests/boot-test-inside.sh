@@ -102,6 +102,68 @@ else
 fi
 expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
 
+# ── Its own packages ─────────────────────────────────────────────────────────
+# ShadowOS's own programs and settings are in the image as packages, the ones
+# an installed system is updated with. A file that is only copied in is never
+# updated again, and one copied in beside the packaged one hides it.
+echo
+echo "ShadowOS is made of its own packages:"
+ours=$(pacman -Qq 2> /dev/null | grep -xE 'shadowos-.+|shadowcypher')
+expect "pacman knows them: the base, the tools, the app, the keyring and the list of mirrors" \
+    "$(grep -xE 'shadowos-(base|tools|keyring|mirrorlist)|shadowcypher' <<< "$ours" | sort | paste -sd' ')" \
+    "shadowcypher shadowos-base shadowos-keyring shadowos-mirrorlist shadowos-tools"
+# What the build changes after installing a package, the next version of the
+# package would undo. Settings a package marks as the system's own to change
+# are not counted: pacman keeps those.
+# shellcheck disable=SC2086
+altered=$(pacman -Qkk $ours 2>&1 | grep -vE '^backup file: |: [0-9]+ total files, 0 altered files$|^warning: database file for ')
+if [[ -n $ours && -z $altered ]]; then
+    ok "every file of theirs is as its package installed it"
+else
+    bad "every file of theirs is as its package installed it" "$(head -n 12 <<< "$altered")"
+fi
+expect "shadow-mode is the one from shadowos-tools" \
+    "$(command -v shadow-mode) $(pacman -Qqo "$(command -v shadow-mode)" 2> /dev/null)" "/usr/bin/shadow-mode shadowos-tools"
+hiding=""
+for file in /usr/local/bin/*; do
+    [[ -e /usr/bin/${file##*/} ]] && hiding+=" ${file##*/}"
+done
+expect "nothing in /usr/local/bin hides a packaged program" "${hiding# }" ""
+# The installer is the exception: it belongs to the medium, and takes itself
+# out of what it installs. Its own list says which files those are.
+stays=$(sed -n '/^LIVE_ONLY=(/,/^)/p' "$(command -v shadowos-install-to-disk)" | grep -oE '/usr/local/bin/[^[:space:]]+' | sort)
+copied=$(find /usr/local/bin -mindepth 1 -name 'shadow*' | sort)
+expect "what is copied in there is the installer, which stays on the medium" \
+    "$(comm -23 <(echo "$copied") <(echo "$stays") | paste -sd' ')" ""
+expect "pacman reads ShadowOS's repository, and takes only signed packages from it" \
+    "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
+expect "the build's own copy of that repository is not in the settings" "$(cat /etc/pacman.conf /etc/pacman.d/shadowos-mirrorlist 2> /dev/null | grep -cE '^[^#]*file://')" 0
+
+# ── Where the rest came from ─────────────────────────────────────────────────
+# Everything else on the image is other people's software, and it is accounted
+# for. pacman records how it checked each package it installed: every one has
+# to have come in on the signature of an Arch packager, except ShadowOS's own,
+# which the build had just made. The image trusts no repository but Arch's two
+# and ShadowOS's, no account on it trusts an SSH key, and what was kept off it
+# has not come back as something else's dependency.
+echo
+echo "Everything else on it is accounted for:"
+unsigned=$(LC_ALL=C pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | sort | paste -sd' ')
+expect "every package was installed on a packager's signature, but ShadowOS's own" \
+    "$unsigned" "$(sort <<< "$ours" | paste -sd' ')"
+expect "pacman takes packages from Arch's repositories and ShadowOS's, and no other" \
+    "$(pacman-conf --repo-list 2> /dev/null | sort | paste -sd' ')" "core extra shadowos"
+expect "no account lets anybody in with an SSH key" \
+    "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""
+expect "the SSH server is off"                             "$(systemctl is-enabled sshd.service 2>&1) $(systemctl is-active sshd.service 2>&1)" "disabled inactive"
+# An app store, a second set of Qt, a whole browser engine nothing shows, a
+# Windows-share client, a log watcher with nothing to watch, a memory wiper
+# the kernel has made redundant: each was on the image once.
+expect "what was taken off for want of a use is not back" \
+    "$(pacman -Qq flatpak qt5-base qt6-webengine smbclient fail2ban secure-delete 2> /dev/null | paste -sd' ')" ""
+expect "nothing is set to download software by itself" \
+    "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v pip pip3 2> /dev/null | wc -l)" "0 0"
+
 # ── Its hardening ────────────────────────────────────────────────────────────
 echo
 echo "The hardening it lists is in force:"
@@ -154,6 +216,13 @@ fi
 expect "root cannot log in with a password"                "$(passwd -S root 2> /dev/null | awk '{ print $2 }')" L
 listening=$(ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' ')
 expect "nothing listens for connections from other machines" "$listening" ""
+# The kernel zeroes memory the moment it is released, so what a closed program
+# held does not stay in RAM for whoever takes the machine next. The hardened
+# kernel does it unasked and the stock one only when told, so every boot entry
+# asks. The kernel says at its start what it will do.
+expect "freed memory is wiped: the boot entry asks for it"  "$(grep -cw 'init_on_free=1' /proc/cmdline)" 1
+expect "and the kernel says it does"                       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap free:(on|off)')" "heap free:on"
+expect "memory is zeroed when it is handed out, too"       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap alloc:(on|off)')" "heap alloc:on"
 # systemd switches these two on by itself on a first boot, which every start
 # of a live system is, unless the image says otherwise. systemd-resolved
 # answers name queries from the network (LLMNR, port 5355).
@@ -281,7 +350,7 @@ says "and the program that holds it"                       "$(seen programs)" '(
 says "a machine on the local network is near, not far"   "$(seen places)" ', [1-9][0-9]* near$'
 expect "it hears when a connection ends"                   "$(seen endings)" heard
 
-run as_shadow /usr/local/bin/shadowos-wallpaper still
+run as_shadow shadowos-wallpaper still
 went "shadowos-wallpaper still turns it off"
 gone() { ! sky; }
 if within 20 gone && within 30 still; then
@@ -289,8 +358,8 @@ if within 20 gone && within 30 still; then
 else
     bad "a still picture takes its place" "running: [$(pgrep -u shadow -l -x 'shadowos-sky|hyprpaper|swaybg' | paste -sd' ')]"
 fi
-says "and it stays off: the choice is kept"               "$(as_shadow /usr/local/bin/shadowos-wallpaper status)" '^chosen: still$'
-run as_shadow /usr/local/bin/shadowos-wallpaper live
+says "and it stays off: the choice is kept"               "$(as_shadow shadowos-wallpaper status)" '^chosen: still$'
+run as_shadow shadowos-wallpaper live
 went "shadowos-wallpaper live turns it on again"
 if within 30 sky && within 30 layer; then
     ok "the living background is back"
@@ -299,10 +368,69 @@ else
 fi
 # This is a virtual machine, where every frame is the processor's work: there
 # the living background is started with nothing moving in it.
-says "and calm, as in every virtual machine"               "$(as_shadow /usr/local/bin/shadowos-wallpaper status)" '^drawing: the living background, calm'
+says "and calm, as in every virtual machine"               "$(as_shadow shadowos-wallpaper status)" '^drawing: the living background, calm'
 
 kill "$holder" "$listener" 2> /dev/null
 ip netns del bt-sky 2> /dev/null
+
+# ── What it runs is there to run ─────────────────────────────────────────────
+# A package taken off the image takes its dependencies with it, and something
+# that stays may have been living on one of those without declaring it. It
+# happened: the login screen ran on a Qt5 that only an unused package had
+# brought, the browser's sandbox filtered D-Bus through a program the app
+# store had brought, the power switch was written with a library that came
+# the same way, and the app's WHOIS came with a log watcher. So each of these
+# is used here, the way ShadowOS uses it.
+echo
+echo "What it runs is there to run:"
+# The live session logs in by itself, so nothing here ever shows the login
+# screen; an installed system shows it at every start. SDDM has two programs
+# for it and takes the one the theme's QtVersion names (the Qt5 one when it
+# names none). That program has to load, and has to accept the theme: when it
+# cannot read one it says so and shows its own instead.
+theme=/usr/share/sddm/themes/shadowos
+qt=$(sed -n 's/^QtVersion=//p' "$theme/metadata.desktop" 2> /dev/null | head -n 1)
+if [[ -z $qt || $qt == 5 ]]; then greeter=/usr/bin/sddm-greeter; else greeter=/usr/bin/sddm-greeter-qt$qt; fi
+expect "the login screen's program is there, with every library it needs" \
+    "$([[ -x $greeter ]] && echo there) $(ldd "$greeter" 2> /dev/null | grep -c 'not found')" "there 0"
+greeter_log=$work/greeter.log
+: > "$greeter_log"
+# It writes what it does to a terminal when it has one, so it is given one.
+XDG_RUNTIME_DIR=$work QT_QPA_PLATFORM=offscreen script -qec "$greeter --test-mode --theme $theme" /dev/null > "$greeter_log" 2>&1 &
+greeter_shell=$!
+greeter_shown() { grep -q 'Adding view for' "$greeter_log"; }
+within 30 greeter_shown || true
+pkill -f "$greeter --test-mode" 2> /dev/null
+wait "$greeter_shell" 2> /dev/null
+if [[ $(grep -c 'Adding view for' "$greeter_log") == 1 && $(grep -c 'Fallback to embedded theme' "$greeter_log") == 0 ]]; then
+    ok "and it shows the ShadowOS login screen"
+else
+    bad "and it shows the ShadowOS login screen" "what it said:" "$(grep -vE '^$|locale|UTF-8|for more information' "$greeter_log" | head -n 8)"
+fi
+# Privacy mode starts the browsers inside firejail. Its profiles for them
+# filter what the browser may say on D-Bus, and firejail hands that to another
+# program. Without it firejail says so and lets everything through.
+expect "firejail filters a sandboxed program's D-Bus, as its browser profiles ask" \
+    "$(firejail --noprofile --dbus-system=filter /usr/bin/true 2>&1 | grep -c 'downgrading')" 0
+expect "the power profile switch in the settings menu answers" \
+    "$(powerprofilesctl get 2>&1 | grep -cxE 'performance|balanced|power-saver')" 1
+# The programs ShadowCypher runs for its scans and lookups: commandOutput in
+# shadowcypher-qt/core/NativeTools.cpp, which validate.sh holds these two lists
+# to. Three of them are in no Arch repository and are not on the image; the app
+# says so when it finds one missing. The rest have to be where the app looks,
+# which is the path of the session it is started from.
+app_runs="ip arp nmap whois dig lynis rkhunter iw nmcli sha256sum exiftool strings binwalk"
+app_runs_unpackaged="subfinder amass nuclei"
+session_path=$(tr '\0' '\n' < "/proc/$(compositor | head -n 1)/environ" 2> /dev/null | sed -n 's/^PATH=//p')
+missing=""
+for program in $app_runs; do
+    PATH=$session_path command -v "$program" > /dev/null 2>&1 || missing+=" $program"
+done
+if [[ -n $session_path && -z $missing ]]; then
+    ok "every program ShadowCypher runs for its scans and lookups is in the desktop's path"
+else
+    bad "every program ShadowCypher runs for its scans and lookups is in the desktop's path" "not found:${missing:- (the session has no path)}" "the path: [$session_path]"
+fi
 
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this

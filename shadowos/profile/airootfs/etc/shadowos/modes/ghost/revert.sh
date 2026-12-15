@@ -41,7 +41,9 @@ if [[ -s $complaining ]] && command -v aa-complain >/dev/null 2>&1; then
 fi
 rm -f "$complaining"
 
-# ── Memory wipe at shutdown ──────────────────────────────────────────────────
+# ── Memory wipe ──────────────────────────────────────────────────────────────
+# The kernel's, which is on in every mode and is not a mode's to switch off.
+# What goes here is the shutdown unit an earlier ShadowOS's ghost mode put in.
 systemctl disable shadowos-ramwipe.service 2>/dev/null || true
 rm -f /etc/systemd/system/shadowos-ramwipe.service
 systemctl daemon-reload 2>/dev/null || true

@@ -31,7 +31,6 @@ required=(
   "$AIRFS/etc/os-release"
   "$AIRFS/etc/hostname"
   "$AIRFS/etc/sysctl.d/99-shadowos.conf"
-  "$AIRFS/etc/systemd/system/shadowos-firstboot.service"
   "$AIRFS/etc/systemd/system/shadowos-mac-randomize.service"
   "$AIRFS/etc/skel/.config/hypr/hyprland.lua"
   "$AIRFS/etc/skel/.config/hypr/hyprlock.conf"
@@ -276,7 +275,7 @@ for b in "$AIRFS"/usr/local/bin/*; do
   if [[ -x "$b" ]] || head -1 "$b" 2>/dev/null | grep -q '^#!'; then
     pass "$(basename "$b")"
   else
-    warn "$(basename "$b") — not executable, but customize_airootfs.sh sets +x"
+    warn "$(basename "$b") — not executable, and no script: nothing can start it"
   fi
 done
 
@@ -344,7 +343,7 @@ if [[ -f "$ca" ]]; then
   for svc in $(grep -oE 'systemctl enable [a-z][a-zA-Z0-9_-]+\.service' "$ca" | awk '{print $3}'); do
     # Built-in package services
     case "$svc" in
-      NetworkManager.service|sddm.service|nftables.service|apparmor.service|fail2ban.service|systemd-timesyncd.service|bluetooth.service|sshd.service|dnscrypt-proxy.service|docker.service|udisks2.service|power-profiles-daemon.service|tlp.service|gamemoded.service|cpupower.service|auditd.service|cups.service)
+      NetworkManager.service|sddm.service|nftables.service|apparmor.service|systemd-timesyncd.service|bluetooth.service|sshd.service|dnscrypt-proxy.service|docker.service|udisks2.service|power-profiles-daemon.service|tlp.service|gamemoded.service|cpupower.service|auditd.service|cups.service)
         pass "service enabled: $svc (provided by a listed package)" ;;
       *)
         if [[ -f "$AIRFS/etc/systemd/system/$svc" ]]; then
@@ -365,12 +364,6 @@ if [[ -f "$ca" ]]; then
     fail "customize_airootfs.sh forces shadow password expiry (SDDM login breaks)"
   else
     pass "demo user shadow not forced to expire password at image build"
-  fi
-  if [[ -f "$AIRFS/usr/local/bin/shadowos-live-login-fix.sh" ]] && \
-     [[ -f "$AIRFS/etc/systemd/system/shadowos-live-login-fix.service" ]]; then
-    pass "live SDDM login fix shipped (shadowos-live-login-fix.service)"
-  else
-    warn "missing shadowos-live-login-fix (live ISO SDDM may fail if password expires)"
   fi
 fi
 
@@ -538,7 +531,7 @@ declare -A categories=(
   [desktop]="hyprland waybar wofi sddm foot"
   [dev]="git neovim"
   [pentest]="nmap wireshark-qt"
-  [security]="tor nftables apparmor fail2ban"
+  [security]="tor nftables apparmor usbguard"
 )
 for cat_name in "${!categories[@]}"; do
   missing=""
@@ -554,11 +547,12 @@ for cat_name in "${!categories[@]}"; do
   fi
 done
 
-browser_firstboot="$AIRFS/usr/local/bin/shadowos-firstboot"
-if grep -Eq 'pacman -S .*librewolf|pacman -S .*chromium' "$browser_firstboot" 2>/dev/null; then
-  pass "browser bootstrap configured"
+# The browser is on the image, from Arch's repository like everything else.
+# Nothing installs it afterwards.
+if grep -qx 'librewolf' "$pl"; then
+  pass "the browser (librewolf) is on the image"
 else
-  fail "browser bootstrap missing from shadowos-firstboot"
+  fail "no browser on the image: librewolf is not in packages.x86_64"
 fi
 
 # ── 25. Hyprland: all bound binaries are realistic ────────────────────────
@@ -601,14 +595,18 @@ for f in CMakeLists.txt src/main.cpp protocol/wlr-layer-shell-unstable-v1.xml te
 done
 wpl="$AIRFS/usr/local/bin/shadowos-wallpaper"
 [[ -f "$wpl" ]] && pass "usr/local/bin/shadowos-wallpaper" || fail "missing: usr/local/bin/shadowos-wallpaper"
-# build.sh builds it into the place the launcher starts it from, and
-# profiledef.sh makes it executable there.
+# The package shadowos-sky installs it, in /usr/bin. The launcher names it
+# beside the scripts in /usr/local/bin, and the packages move every such path
+# to /usr/bin (packaging/arch/airootfs.sh): named anywhere else, it would not
+# be found on the image.
 sky_bin=$(sed -n 's/^SKY=//p' "$wpl" 2>/dev/null)
-[[ -n "$sky_bin" ]] && pass "the launcher starts $sky_bin" || fail "shadowos-wallpaper names no shadowos-sky"
-grep -qF "airootfs${sky_bin}\"" "$HERE/build.sh" \
-  && pass "build.sh puts it there" || fail "build.sh does not build $sky_bin"
-grep -qF "[\"$sky_bin\"]=" "$PROFILE/profiledef.sh" \
-  && pass "profiledef.sh makes it executable" || fail "profiledef.sh does not name $sky_bin"
+[[ "$sky_bin" == /usr/local/bin/shadowos-sky ]] \
+  && pass "the launcher starts $sky_bin, which the packages make /usr/bin/shadowos-sky" \
+  || fail "shadowos-wallpaper has to start /usr/local/bin/shadowos-sky, and names: ${sky_bin:-nothing}"
+[[ -f "$HERE/../packaging/arch/shadowos-sky/PKGBUILD" ]] \
+  && pass "packaging/arch/shadowos-sky builds it" || fail "missing: packaging/arch/shadowos-sky/PKGBUILD"
+grep -qx 'shadowos-sky' "$PROFILE/packages.x86_64" \
+  && pass "the image installs shadowos-sky" || fail "shadowos-sky is not in the package list"
 # Where it cannot run, a still picture is drawn: by hyprpaper, or by swaybg
 # where there is no graphics card.
 for pkg in hyprpaper swaybg; do

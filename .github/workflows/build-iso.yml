@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - 'shadowos/**'
+      # The image installs the packages in packaging/arch.
+      - 'packaging/arch/**'
       - '.github/workflows/build-iso.yml'
   workflow_dispatch:
 
@@ -121,6 +123,23 @@ jobs:
               bash /src/shadowos/tests/fetch-packages-test.sh
             '
 
+      # ShadowOS's own files reach the image through its packages, so that an
+      # installed system gets their updates. build.sh hands mkarchiso a copy of
+      # the profile without those files, made by stage-profile.sh. This runs it
+      # on a small profile and repository of the test's own: a packaged file
+      # must not be copied in as well, wherever the package moved it, what
+      # stays has to find the scripts where they are now, and a profile that
+      # disagrees with its packages must not be staged.
+      - name: Test the profile staging
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed diffutils
+              bash /src/shadowos/tests/stage-profile-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \
@@ -136,11 +155,17 @@ jobs:
               # image is older than the repositories, and installing new
               # packages onto it without upgrading (pacman -Sy) fails as soon
               # as one of them needs a newer library than the image has.
-              pacman -Syu --noconfirm --needed archiso git rsync grub cmake make gcc pkgconf openssl qt6-base qt6-websockets wayland wayland-protocols
+              pacman -Syu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+
+              # build.sh builds the ShadowOS packages the image installs. That is
+              # makepkg, which refuses to run as root and installs what a
+              # package needs to build through sudo.
+              useradd -m builder
+              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
 
               # Run the ShadowOS build script
               cd /build/shadowos
-              bash build.sh
+              SHADOWOS_BUILD_USER=builder bash build.sh
 
               # Export ISO to shared output directory
               cp out/*.iso /iso-out/

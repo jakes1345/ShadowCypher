@@ -91,7 +91,7 @@ ok "pacman hooks checked"
 echo "==> Checking package list..."
 required=(
     hyprland waybar foot mako hypridle hyprlock hyprpaper wofi
-    nftables apparmor fail2ban macchanger
+    nftables apparmor macchanger
     networkmanager bluez pipewire wireplumber
     grim slurp swappy wl-clipboard cliphist
     polkit-kde-agent
@@ -127,11 +127,8 @@ critical=(
     "etc/skel/.config/waybar/style.css"
     "etc/skel/.config/wofi/style.css"
     "etc/shadowos/desktop/hyprland.lua"
-    "etc/systemd/system/shadowos-firstboot.service"
     "usr/local/bin/shadow-mode"
     "usr/local/bin/shadowos-session-start"
-    "usr/local/bin/shadowos-firstboot"
-    "usr/local/bin/shadowos-ramwipe"
 )
 for f in "${critical[@]}"; do
     [[ -f "$PROFILE/$f" ]] || err "Critical file missing: $f"
@@ -190,20 +187,176 @@ ok "USBGuard checked"
 # ── 9c. The build fetches its packages before mkarchiso installs them ────────
 # mkarchiso installs some 780 packages in one pacman transaction, and one
 # download a mirror drops ends it and the build. fetch-packages.sh downloads
-# them first and tries again. Both build scripts have to run it, and before
-# mkarchiso: after it, it would protect nothing.
+# them first and tries again. build.sh has to run it, and before mkarchiso:
+# after it, it would protect nothing.
 echo "==> Checking that the build fetches its packages first..."
-for script in build.sh build-docker.sh; do
-    fetch_line=$(grep -nE '^[[:space:]]*bash .*fetch-packages\.sh' "$(dirname "$0")/$script" | head -n 1 | cut -d: -f1 || true)
-    mkarchiso_line=$(grep -nE '^[[:space:]]*mkarchiso ' "$(dirname "$0")/$script" | head -n 1 | cut -d: -f1 || true)
-    if [[ -z $mkarchiso_line ]]; then
-        err "$script: no mkarchiso call found"
-    elif [[ -z $fetch_line ]] || (( fetch_line > mkarchiso_line )); then
-        err "$script does not run fetch-packages.sh before mkarchiso"
+BUILD="$(dirname "$0")/build.sh"
+# line_of <pattern>: the line of build.sh where the first command of that kind is.
+line_of() { grep -nE "^[[:space:]]*$1" "$BUILD" | head -n 1 | cut -d: -f1 || true; }
+fetch_line=$(line_of 'bash .*fetch-packages\.sh')
+mkarchiso_line=$(line_of 'mkarchiso ')
+if [[ -z $mkarchiso_line ]]; then
+    err "build.sh: no mkarchiso call found"
+elif [[ -z $fetch_line ]] || (( fetch_line > mkarchiso_line )); then
+    err "build.sh does not run fetch-packages.sh before mkarchiso"
+fi
+[[ -f "$(dirname "$0")/fetch-packages.sh" ]] || err "Missing: fetch-packages.sh"
+# build-docker.sh is build.sh in a container. With a mkarchiso call of its own
+# it would be a second build, which fetches nothing first and installs none of
+# ShadowOS's packages.
+DOCKER_BUILD="$(dirname "$0")/build-docker.sh"
+grep -qE '^[[:space:]]*(SHADOWOS_BUILD_USER=[^[:space:]]+ )?bash build\.sh' "$DOCKER_BUILD" \
+    || err "build-docker.sh does not run build.sh"
+if grep -qE '^[[:space:]]*mkarchiso ' "$DOCKER_BUILD"; then
+    err "build-docker.sh runs mkarchiso itself; the image is put together in build.sh alone"
+fi
+ok "Package fetch checked"
+
+# ── 9d. The image is built from ShadowOS's own packages ──────────────────────
+# A system installed from the image updates ShadowOS's files through pacman,
+# from the [shadowos] repository. That only works for files pacman knows, so
+# the image installs the packages in packaging/arch instead of copying their
+# files in: build.sh builds them, stage-profile.sh leaves their files out of
+# what mkarchiso copies, and customize_airootfs.sh tells the image's pacman
+# where the repository is.
+echo "==> Checking that the image is built from the ShadowOS packages..."
+RECIPES="$(dirname "$0")/../packaging/arch"
+# Packages that are not for the image, and why.
+declare -A NOT_IN_IMAGE=(
+    [shadowos-meta]="names what turns an Arch system into ShadowOS; the image has packages.x86_64"
+    [shadowos-firefox-config]="the image's browser is LibreWolf, with its profile in airootfs/etc/skel"
+)
+for recipe in "$RECIPES"/*/PKGBUILD; do
+    name=$(basename "$(dirname "$recipe")")
+    grep -qE "^[[:space:]]+$name\$" "$RECIPES/build-repo.sh" \
+        || err "packaging/arch/$name is not in build-repo.sh's PACKAGES, so it is never built"
+    if grep -qx "$name" "$PKGS"; then
+        [[ -z ${NOT_IN_IMAGE[$name]:-} ]] || err "$name is in packages.x86_64, and validate.sh says it is not for the image"
+    elif [[ -z ${NOT_IN_IMAGE[$name]:-} ]]; then
+        err "packaging/arch/$name is not in packages.x86_64: the image would copy its files in, and never update them"
     fi
 done
-[[ -f "$(dirname "$0")/fetch-packages.sh" ]] || err "Missing: fetch-packages.sh"
-ok "Package fetch checked"
+# Without these two an installed system has the packages and no way to
+# update them.
+for name in shadowos-keyring shadowos-mirrorlist; do
+    grep -qx "$name" "$PKGS" || err "$name is not in packages.x86_64: installed systems could not update ShadowOS"
+done
+# shadowos-meta is the same choice of programs for an Arch system that is
+# already installed. It names nothing the image does not have, so what was
+# kept off the image cannot come back through it.
+while read -r dep; do
+    [[ -n $dep ]] || continue
+    grep -qx -- "$dep" "$PKGS" \
+        || err "shadowos-meta depends on $dep, which is not on the image (packages.x86_64)"
+done < <(bash -c 'source "$1" && printf "%s\n" "${depends[@]}"' _ "$RECIPES/shadowos-meta/PKGBUILD")
+repo_line=$(line_of 'bash .*build-repo\.sh')
+stage_line=$(line_of 'bash .*stage-profile\.sh')
+if [[ -z $repo_line || -z $stage_line || -z $mkarchiso_line ]] ||
+   (( repo_line > stage_line || stage_line > mkarchiso_line )); then
+    err "build.sh has to build the packages, then stage the profile, then run mkarchiso"
+fi
+# The image's packages are not published. Numbered like a publication, one
+# that differs from the published package would take the next release number,
+# and a system installed from the image would never be offered the package the
+# repository publishes under that number.
+grep -qE '^[[:space:]]*PACKAGER=.* UNPUBLISHED=1 ' "$BUILD" \
+    || err "build.sh does not tell build-repo.sh that the image's packages are unpublished (UNPUBLISHED=1)"
+grep -qE '^[[:space:]]*mkarchiso .*"\$STAGED"[[:space:]]*$' "$BUILD" \
+    || err "build.sh does not give mkarchiso the staged profile"
+grep -qE '^[[:space:]]*bash .*fetch-packages\.sh" "\$STAGED"' "$BUILD" \
+    || err "build.sh does not fetch the packages of the staged profile"
+[[ -f "$(dirname "$0")/stage-profile.sh" ]] || err "Missing: stage-profile.sh"
+grep -qx '\[shadowos\]' "$PROFILE/root/customize_airootfs.sh" \
+    || err "customize_airootfs.sh does not add the [shadowos] repository to the image's pacman.conf"
+grep -qE '^[[:space:]]*arch-chroot .* pacman-key --populate[[:space:]]*$' "$PROFILE/usr/local/bin/shadowos-install-to-disk" \
+    || err "shadowos-install-to-disk does not populate pacman's keyring, so the installed system would not trust the [shadowos] key"
+ok "ShadowOS packages checked"
+
+# ── 9e. What is on the image is accounted for ────────────────────────────────
+# ShadowOS is for people who cannot afford to be watched. It is mostly other
+# people's software, so where that comes from is the first thing to get right:
+#  - Packages come from Arch's official repositories, signed by Arch's
+#    packagers, or they are ShadowOS's own. A third repository is a third set
+#    of people who can put software on every ShadowOS machine.
+#  - Nothing reaches the image, or a machine running it, around pacman's
+#    signature check: no pip, no git clone, no key taken from a keyserver, no
+#    package installed from a URL, no app store added. (shadow-torbrowser
+#    downloads Tor Browser when asked to, and checks the Tor Project's
+#    signature on it itself.)
+#  - No account on the image trusts anybody's SSH key.
+echo "==> Checking where the image's software comes from..."
+SOURCES="$(dirname "$0")/profile/pacman.conf"
+repos=$(sed -n 's/^\[\(.*\)\][[:space:]]*$/\1/p' "$SOURCES" | grep -vx options | xargs)
+[[ $repos == "core extra" ]] \
+    || err "profile/pacman.conf takes packages from [$repos]: the image is built from core and extra, and from ShadowOS's own packages"
+grep -qE '^SigLevel[[:space:]]*=[[:space:]]*Required([[:space:]]|$)' "$SOURCES" \
+    || err "profile/pacman.conf does not require signed packages (SigLevel = Required)"
+if grep -E '^[[:space:]]*SigLevel[[:space:]]*=' "$SOURCES" | grep -qwE 'Never|Optional|TrustAll|PackageNever|PackageOptional|PackageTrustAll'; then
+    err "profile/pacman.conf lets a repository's packages in without a trusted signature"
+fi
+around_pacman='pip3?[[:space:]]+install|git[[:space:]]+clone|--recv-keys?|keyserver|pacman[[:space:]]+-U[^|;]*https?://|flatpak[[:space:]]+remote-add|(curl|wget)[^|;]*\|[[:space:]]*(sudo[[:space:]]+)?(ba)?sh'
+while IFS= read -r hit; do
+    err "fetched around pacman's signature check: ${hit#"$(dirname "$0")/"}"
+done < <(grep -rnE --binary-files=without-match -- "$around_pacman" \
+            "$PROFILE" "$(dirname "$0")/build.sh" "$(dirname "$0")/build-docker.sh" \
+            "$(dirname "$0")/fetch-packages.sh" "$(dirname "$0")/stage-profile.sh" \
+            "$(dirname "$0")/Dockerfile" 2>/dev/null \
+         | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
+while IFS= read -r -d '' keys; do
+    if grep -qE '^[[:space:]]*[^#[:space:]]' "$keys"; then
+        err "${keys#"$PROFILE"/} authorises an SSH key on every ShadowOS machine"
+    fi
+done < <(find "$PROFILE" -name 'authorized_keys*' -print0)
+ok "Sources checked"
+
+# ── 9f. Freed memory is wiped ────────────────────────────────────────────────
+# init_on_free=1 has the kernel zero memory the moment it is released, so what
+# a closed program held does not sit in RAM for whoever takes the machine. The
+# hardened kernel does it by default and the stock one does not, so every
+# entry asks for it: the image's two boot menus, and /etc/default/grub, which
+# is what an installed system boots with.
+echo "==> Checking that every boot entry wipes freed memory..."
+while IFS= read -r entry; do
+    [[ $entry == *" init_on_free=1"* ]] \
+        || err "a boot entry does not set init_on_free=1: ${entry:0:90}..."
+done < <(
+    grep -hE '^[[:space:]]*linux[[:space:]]' "$(dirname "$0")/profile/grub/grub.cfg"
+    grep -hE '^APPEND[[:space:]]' "$(dirname "$0")/profile/syslinux/archiso_sys-linux.cfg"
+    grep -hE '^GRUB_CMDLINE_LINUX_DEFAULT=' "$PROFILE/etc/default/grub"
+)
+[[ $(grep -cE '^GRUB_CMDLINE_LINUX_DEFAULT=' "$PROFILE/etc/default/grub") == 1 ]] \
+    || err "etc/default/grub does not set GRUB_CMDLINE_LINUX_DEFAULT once"
+ok "Memory wipe checked"
+
+# ── 9g. What ShadowOS runs is on the image ───────────────────────────────────
+# Taking a package off the image takes its dependencies along, and something
+# that stays may have lived on one of them without saying so. These are the
+# ones that did; the boot test uses each of them on the running system.
+echo "==> Checking that what ShadowOS runs is on the image..."
+# SDDM shows a theme with its Qt5 greeter unless the theme says QtVersion=6.
+# The image has no Qt5, so without the line the login screen of an installed
+# system never appears. (The live session logs in by itself and never shows it.)
+grep -qx 'QtVersion=6' "$PROFILE/usr/share/sddm/themes/shadowos/metadata.desktop" \
+    || err "the SDDM theme's metadata.desktop does not say QtVersion=6: SDDM would show it with its Qt5 greeter, and the image has no Qt5"
+# firejail filters a sandboxed browser's D-Bus through xdg-dbus-proxy and lets
+# everything through without it; powerprofilesctl, which shadow-settings runs,
+# is written with python-gobject.
+for needed in "firejail:xdg-dbus-proxy" "power-profiles-daemon:python-gobject"; do
+    if grep -qx "${needed%%:*}" "$PKGS" && ! grep -qx "${needed##*:}" "$PKGS"; then
+        err "${needed%%:*} is on the image without ${needed##*:}, which the way ShadowOS uses it needs"
+    fi
+done
+# The programs the app runs for its scans and lookups. The boot test looks for
+# each on the running image, from a list this holds to the app's source.
+APP_TOOLS="$(dirname "$0")/../shadowcypher-qt/core/NativeTools.cpp"
+BOOT_TEST="$(dirname "$0")/tests/boot-test-inside.sh"
+looked_for=" $(sed -n -E 's/^app_runs(_unpackaged)?="(.*)"$/\2/p' "$BOOT_TEST" | xargs) "
+[[ $looked_for != "  " ]] || err "tests/boot-test-inside.sh has no app_runs list"
+while read -r program; do
+    [[ $looked_for == *" $program "* ]] \
+        || err "the app runs $program (NativeTools.cpp), and the boot test does not look for it: put its package on the image and its name in app_runs, or in app_runs_unpackaged if no Arch repository has it"
+done < <(grep -oE 'commandOutput\("[A-Za-z0-9_.+-]+"' "$APP_TOOLS" | sed -E 's/.*\("//; s/"$//' | sort -u)
+ok "What ShadowOS runs is checked"
 
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,
