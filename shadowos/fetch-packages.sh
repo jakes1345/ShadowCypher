@@ -22,8 +22,9 @@
 #
 # Nothing is installed and nothing outside the cache is written: the package
 # lists go to a temporary directory. Signatures are checked as they are in the
-# build, so the keys of every repository in pacman.conf have to be in pacman's
-# keyring first (build.sh puts them there).
+# build. The repositories in pacman.conf are Arch's own, whose keys are in
+# pacman's keyring on any Arch system, and ShadowOS's, which build.sh has just
+# built.
 #
 #   FETCH_TRIES   how many times to try (default 5)
 #   FETCH_WAIT    seconds to wait before the second try; the wait before each

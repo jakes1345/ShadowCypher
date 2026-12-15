@@ -65,8 +65,6 @@ LIVE_ONLY=(
     /usr/local/bin/shadowos-install
     /usr/local/bin/shadowos-installer
     /usr/local/bin/shadowos-install-to-disk
-    /usr/local/bin/shadowos-live-login-fix.sh
-    /etc/systemd/system/shadowos-live-login-fix.service
 )
 
 DISK=""

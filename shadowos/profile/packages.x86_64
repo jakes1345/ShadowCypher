@@ -4,7 +4,6 @@ base-devel
 linux
 linux-firmware
 linux-hardened
-archiso
 mkinitcpio-archiso
 mkinitcpio
 intel-ucode
@@ -39,11 +38,9 @@ torsocks
 firejail
 apparmor
 nftables
-fail2ban
 rkhunter
 lynis
 macchanger
-secure-delete
 gnupg
 pass
 keepassxc
@@ -63,7 +60,6 @@ hyprland
 xdg-desktop-portal-hyprland
 xdg-desktop-portal-gtk
 polkit-kde-agent
-qt5-wayland
 waybar
 wofi
 ghostty
@@ -109,16 +105,14 @@ noto-fonts
 noto-fonts-emoji
 ttf-jetbrains-mono-nerd
 
-# Qt6 (ShadowCypher desktop app and the installer)
+# Qt6: the ShadowCypher desktop app, the installer and the living background
+# are built against these three. The Qt modules other programs need (SDDM,
+# KeePassXC, Wireshark) come in as their dependencies.
 qt6-base
 qt6-wayland
-qt6-declarative
 qt6-websockets
-qt6-svg
-qt6-5compat
-qt6-webengine
-qt6-charts
-qt6-multimedia
+# Wireshark plays captured calls through Qt Multimedia, which needs one of two
+# backends. Named here so that pacman does not have to pick.
 qt6-multimedia-ffmpeg
 
 # Theming
@@ -197,10 +191,8 @@ libsecret
 polkit
 iptables
 gvfs
-gvfs-smb
 xdg-utils
 xdg-user-dirs
-flatpak
 
 # ShadowOS itself. These are the packages in packaging/arch, which build.sh
 # builds from this checkout and installs from there, and which a system made

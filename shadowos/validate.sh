@@ -91,7 +91,7 @@ ok "pacman hooks checked"
 echo "==> Checking package list..."
 required=(
     hyprland waybar foot mako hypridle hyprlock hyprpaper wofi
-    nftables apparmor fail2ban macchanger
+    nftables apparmor macchanger
     networkmanager bluez pipewire wireplumber
     grim slurp swappy wl-clipboard cliphist
     polkit-kde-agent
@@ -127,11 +127,8 @@ critical=(
     "etc/skel/.config/waybar/style.css"
     "etc/skel/.config/wofi/style.css"
     "etc/shadowos/desktop/hyprland.lua"
-    "etc/systemd/system/shadowos-firstboot.service"
     "usr/local/bin/shadow-mode"
     "usr/local/bin/shadowos-session-start"
-    "usr/local/bin/shadowos-firstboot"
-    "usr/local/bin/shadowos-ramwipe"
 )
 for f in "${critical[@]}"; do
     [[ -f "$PROFILE/$f" ]] || err "Critical file missing: $f"
@@ -244,6 +241,14 @@ done
 for name in shadowos-keyring shadowos-mirrorlist; do
     grep -qx "$name" "$PKGS" || err "$name is not in packages.x86_64: installed systems could not update ShadowOS"
 done
+# shadowos-meta is the same choice of programs for an Arch system that is
+# already installed. It names nothing the image does not have, so what was
+# kept off the image cannot come back through it.
+while read -r dep; do
+    [[ -n $dep ]] || continue
+    grep -qx -- "$dep" "$PKGS" \
+        || err "shadowos-meta depends on $dep, which is not on the image (packages.x86_64)"
+done < <(bash -c 'source "$1" && printf "%s\n" "${depends[@]}"' _ "$RECIPES/shadowos-meta/PKGBUILD")
 repo_line=$(line_of 'bash .*build-repo\.sh')
 stage_line=$(line_of 'bash .*stage-profile\.sh')
 if [[ -z $repo_line || -z $stage_line || -z $mkarchiso_line ]] ||
@@ -266,6 +271,62 @@ grep -qx '\[shadowos\]' "$PROFILE/root/customize_airootfs.sh" \
 grep -qE '^[[:space:]]*arch-chroot .* pacman-key --populate[[:space:]]*$' "$PROFILE/usr/local/bin/shadowos-install-to-disk" \
     || err "shadowos-install-to-disk does not populate pacman's keyring, so the installed system would not trust the [shadowos] key"
 ok "ShadowOS packages checked"
+
+# ── 9e. What is on the image is accounted for ────────────────────────────────
+# ShadowOS is for people who cannot afford to be watched. It is mostly other
+# people's software, so where that comes from is the first thing to get right:
+#  - Packages come from Arch's official repositories, signed by Arch's
+#    packagers, or they are ShadowOS's own. A third repository is a third set
+#    of people who can put software on every ShadowOS machine.
+#  - Nothing reaches the image, or a machine running it, around pacman's
+#    signature check: no pip, no git clone, no key taken from a keyserver, no
+#    package installed from a URL, no app store added. (shadow-torbrowser
+#    downloads Tor Browser when asked to, and checks the Tor Project's
+#    signature on it itself.)
+#  - No account on the image trusts anybody's SSH key.
+echo "==> Checking where the image's software comes from..."
+SOURCES="$(dirname "$0")/profile/pacman.conf"
+repos=$(sed -n 's/^\[\(.*\)\][[:space:]]*$/\1/p' "$SOURCES" | grep -vx options | xargs)
+[[ $repos == "core extra" ]] \
+    || err "profile/pacman.conf takes packages from [$repos]: the image is built from core and extra, and from ShadowOS's own packages"
+grep -qE '^SigLevel[[:space:]]*=[[:space:]]*Required([[:space:]]|$)' "$SOURCES" \
+    || err "profile/pacman.conf does not require signed packages (SigLevel = Required)"
+if grep -E '^[[:space:]]*SigLevel[[:space:]]*=' "$SOURCES" | grep -qwE 'Never|Optional|TrustAll|PackageNever|PackageOptional|PackageTrustAll'; then
+    err "profile/pacman.conf lets a repository's packages in without a trusted signature"
+fi
+around_pacman='pip3?[[:space:]]+install|git[[:space:]]+clone|--recv-keys?|keyserver|pacman[[:space:]]+-U[^|;]*https?://|flatpak[[:space:]]+remote-add|(curl|wget)[^|;]*\|[[:space:]]*(sudo[[:space:]]+)?(ba)?sh'
+while IFS= read -r hit; do
+    err "fetched around pacman's signature check: ${hit#"$(dirname "$0")/"}"
+done < <(grep -rnE --binary-files=without-match -- "$around_pacman" \
+            "$PROFILE" "$(dirname "$0")/build.sh" "$(dirname "$0")/build-docker.sh" \
+            "$(dirname "$0")/fetch-packages.sh" "$(dirname "$0")/stage-profile.sh" \
+            "$(dirname "$0")/Dockerfile" 2>/dev/null \
+         | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
+while IFS= read -r -d '' keys; do
+    if grep -qE '^[[:space:]]*[^#[:space:]]' "$keys"; then
+        err "${keys#"$PROFILE"/} authorises an SSH key on every ShadowOS machine"
+    fi
+done < <(find "$PROFILE" -name 'authorized_keys*' -print0)
+ok "Sources checked"
+
+# ── 9f. Freed memory is wiped ────────────────────────────────────────────────
+# init_on_free=1 has the kernel zero memory the moment it is released, so what
+# a closed program held does not sit in RAM for whoever takes the machine. The
+# hardened kernel does it by default and the stock one does not, so every
+# entry asks for it: the image's two boot menus, and /etc/default/grub, which
+# is what an installed system boots with.
+echo "==> Checking that every boot entry wipes freed memory..."
+while IFS= read -r entry; do
+    [[ $entry == *" init_on_free=1"* ]] \
+        || err "a boot entry does not set init_on_free=1: ${entry:0:90}..."
+done < <(
+    grep -hE '^[[:space:]]*linux[[:space:]]' "$(dirname "$0")/profile/grub/grub.cfg"
+    grep -hE '^APPEND[[:space:]]' "$(dirname "$0")/profile/syslinux/archiso_sys-linux.cfg"
+    grep -hE '^GRUB_CMDLINE_LINUX_DEFAULT=' "$PROFILE/etc/default/grub"
+)
+[[ $(grep -cE '^GRUB_CMDLINE_LINUX_DEFAULT=' "$PROFILE/etc/default/grub") == 1 ]] \
+    || err "etc/default/grub does not set GRUB_CMDLINE_LINUX_DEFAULT once"
+ok "Memory wipe checked"
 
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,

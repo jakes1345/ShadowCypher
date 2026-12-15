@@ -37,13 +37,13 @@ sudo pacman -Sy
 |---|---|
 | `shadowos-keyring` | The repo signing key |
 | `shadowos-mirrorlist` | Server list for the repo |
-| `shadowos-meta` | Depends on all of the below plus upstream defaults |
+| `shadowos-meta` | Depends on the packages below and on the programs from Arch's repositories they are set up around (the hardened kernel, Hyprland, Tor, LibreWolf and so on). Everything it names is also on the ISO |
 | `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`) and `shadowos-harden` |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
 | `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges`, `shadow-vpn` and the rest, with their systemd units and polkit actions, and the record of VPN providers `shadow-vpn` reads |
 | `shadowos-tor-transports` | lyrebird, the program Tor needs for obfs4 bridges, and the Tor Project's list of built-in bridges, both from their signed Tor Expert Bundle. Used by `shadow-bridges`. |
 | `shadowos-hyprland-config` | The desktop: the "Hyprland (ShadowOS)" login session and the Hyprland, Waybar, Mako, Wofi, terminal and Zsh configuration, with everything they start as dependencies |
-| `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox |
+| `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox. For Firefox; the ISO and `shadowos-meta` use LibreWolf, whose profile comes with the ISO |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
 | `shadowos-sky` | The living desktop background: draws what the machine is connected to, as it happens. `shadowos-wallpaper` starts it, and `shadowos-wallpaper still` turns it off |
@@ -54,7 +54,6 @@ No package enables a service. The units are there to turn on:
 
 - `shadowos-mac-randomize`: random MAC addresses at boot.
 - `shadowos-vpn-killswitch`: let nothing leave the machine except through a VPN tunnel, from boot. `sudo shadow-vpn lock on` turns it on and `lock off` turns it off.
-- `shadowos-firstboot`: adds the Chaotic-AUR repository, installs LibreWolf and Ghostty from it, refreshes the mirror list and downloads about 14 GB of AI models.
 - `shadowcypher-daemon` (a user unit): run the app's daemon from login. The app starts it by itself otherwise.
 
 ## What installing changes

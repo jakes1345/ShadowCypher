@@ -57,7 +57,7 @@ The disk needs to be 16 GB or larger. The installed system starts on BIOS and on
 ## Update later
 
 Once installed, `pacman -Syu` pulls updates from:
-- **Arch core/extra/multilib** — kernel, drivers, base packages
+- **Arch core/extra** — kernel, drivers, base packages
 - **ShadowOS** — our branding, scripts, configs, ShadowCypher app
 
 The second is new with images built from ShadowOS's own packages: older images had those files copied in, and get Arch's updates only. The system settings the image puts under `/etc` (the firewall, AppArmor, the audit rules, SSH, Tor, the resolver) are files of that installation, and updates leave them as they are.

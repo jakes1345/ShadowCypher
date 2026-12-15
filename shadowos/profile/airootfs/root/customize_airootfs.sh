@@ -9,25 +9,15 @@ echo "LANG=en_US.UTF-8" > /etc/locale.conf
 # ── Default shell ─────────────────────────────────────────────────────────────
 chsh -s /usr/bin/zsh
 
-# ── ShadowCypher pip-only deps ────────────────────────────────────────────────
-pip install --break-system-packages --no-cache-dir \
-    "litellm>=1.0.0" \
-    "argon2-cffi>=23.0.0" \
-    "paramiko>=3.0.0" \
-    inquirer \
-    2>/dev/null || echo "[WARNING] Some pip packages failed — non-fatal"
-
 # ── Core services ─────────────────────────────────────────────────────────────
 systemctl enable NetworkManager.service
 systemctl enable iwd.service
 systemctl enable sddm.service
 systemctl enable nftables.service
 systemctl enable apparmor.service
-systemctl enable fail2ban.service
 systemctl enable systemd-timesyncd.service
 systemctl enable bluetooth.service
 systemctl enable shadowos-mac-randomize.service
-systemctl enable shadowos-firstboot.service
 systemctl disable sshd.service 2>/dev/null || true   # opt-in only — security OS
 systemctl enable dnscrypt-proxy.service 2>/dev/null || true
 systemctl disable tor.service 2>/dev/null || true
@@ -125,13 +115,6 @@ if [ -f /etc/mkinitcpio.conf ] && ! grep -E '^HOOKS=.*plymouth' /etc/mkinitcpio.
 fi
 mkinitcpio -P || true
 
-# ── Chaotic-AUR signing key ───────────────────────────────────────────────────
-if ! pacman-key --list-keys 3056513887B78AEB 2>/dev/null | grep -q chaotic; then
-    pacman-key --recv-key 3056513887B78AEB --keyserver keyserver.ubuntu.com 2>/dev/null \
-        && pacman-key --lsign-key 3056513887B78AEB 2>/dev/null \
-        || echo "WARNING: Chaotic-AUR key import failed"
-fi
-
 # ── ShadowOS package repository ───────────────────────────────────────────────
 # ShadowOS's own packages (shadowos-*, shadowcypher) were installed from the
 # copy of the repository the build made. The running system gets their updates
@@ -153,11 +136,6 @@ fi
 if command -v aa-enforce >/dev/null 2>&1; then
     aa-enforce /etc/apparmor.d/usr.bin.librewolf 2>/dev/null || true
     aa-enforce /etc/apparmor.d/usr.bin.signal-desktop 2>/dev/null || true
-fi
-
-# ── Flatpak / Flathub bootstrap ───────────────────────────────────────────────
-if command -v flatpak >/dev/null 2>&1; then
-    flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
 fi
 
 # ── Initial mode = normal ─────────────────────────────────────────────────────

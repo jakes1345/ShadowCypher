@@ -139,6 +139,31 @@ expect "pacman reads ShadowOS's repository, and takes only signed packages from 
     "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
 expect "the build's own copy of that repository is not in the settings" "$(cat /etc/pacman.conf /etc/pacman.d/shadowos-mirrorlist 2> /dev/null | grep -cE '^[^#]*file://')" 0
 
+# ── Where the rest came from ─────────────────────────────────────────────────
+# Everything else on the image is other people's software, and it is accounted
+# for. pacman records how it checked each package it installed: every one has
+# to have come in on the signature of an Arch packager, except ShadowOS's own,
+# which the build had just made. The image trusts no repository but Arch's two
+# and ShadowOS's, no account on it trusts an SSH key, and what was kept off it
+# has not come back as something else's dependency.
+echo
+echo "Everything else on it is accounted for:"
+unsigned=$(LC_ALL=C pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | sort | paste -sd' ')
+expect "every package was installed on a packager's signature, but ShadowOS's own" \
+    "$unsigned" "$(sort <<< "$ours" | paste -sd' ')"
+expect "pacman takes packages from Arch's repositories and ShadowOS's, and no other" \
+    "$(pacman-conf --repo-list 2> /dev/null | sort | paste -sd' ')" "core extra shadowos"
+expect "no account lets anybody in with an SSH key" \
+    "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""
+expect "the SSH server is off"                             "$(systemctl is-enabled sshd.service 2>&1) $(systemctl is-active sshd.service 2>&1)" "disabled inactive"
+# An app store, a second set of Qt, a whole browser engine nothing shows, a
+# Windows-share client, a log watcher with nothing to watch, a memory wiper
+# the kernel has made redundant: each was on the image once.
+expect "what was taken off for want of a use is not back" \
+    "$(pacman -Qq flatpak qt5-base qt6-webengine smbclient fail2ban secure-delete 2> /dev/null | paste -sd' ')" ""
+expect "nothing is set to download software by itself" \
+    "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v pip pip3 2> /dev/null | wc -l)" "0 0"
+
 # ── Its hardening ────────────────────────────────────────────────────────────
 echo
 echo "The hardening it lists is in force:"
@@ -191,6 +216,13 @@ fi
 expect "root cannot log in with a password"                "$(passwd -S root 2> /dev/null | awk '{ print $2 }')" L
 listening=$(ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' ')
 expect "nothing listens for connections from other machines" "$listening" ""
+# The kernel zeroes memory the moment it is released, so what a closed program
+# held does not stay in RAM for whoever takes the machine next. The hardened
+# kernel does it unasked and the stock one only when told, so every boot entry
+# asks. The kernel says at its start what it will do.
+expect "freed memory is wiped: the boot entry asks for it"  "$(grep -cw 'init_on_free=1' /proc/cmdline)" 1
+expect "and the kernel says it does"                       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap free:(on|off)')" "heap free:on"
+expect "memory is zeroed when it is handed out, too"       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap alloc:(on|off)')" "heap alloc:on"
 # systemd switches these two on by itself on a first boot, which every start
 # of a live system is, unless the image says otherwise. systemd-resolved
 # answers name queries from the network (LLMNR, port 5355).

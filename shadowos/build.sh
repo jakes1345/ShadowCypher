@@ -132,39 +132,6 @@ if [[ -d "$GRUB_THEME_SRC" ]]; then
   echo ">> GRUB theme staged for the ISO's boot menu"
 fi
 
-# ── BlackArch signing keys ───────────────────────────────────────────────
-# The image takes secure-delete from BlackArch, and
-# profile/pacman.conf requires signed packages from every repository.
-# Keys this script adds are taken out again when it exits, so building an
-# image does not leave the build machine trusting extra repositories.
-ADDED_BLACKARCH=0
-ADDED_CHAOTIC=0
-remove_added_keys() {
-  if [[ "$ADDED_BLACKARCH" == 1 ]]; then bash "$HERE/import-blackarch-keyring.sh" --remove || true; fi
-  if [[ "$ADDED_CHAOTIC" == 1 ]]; then pacman-key --delete "$CHAOTIC_KEY" >/dev/null 2>&1 || true; fi
-}
-trap remove_added_keys EXIT
-
-if ! pacman-key --list-keys 4345771566D76038C7FEB43863EC0ADBEA87E4E3 >/dev/null 2>&1; then
-  ADDED_BLACKARCH=1
-fi
-bash "$HERE/import-blackarch-keyring.sh"
-
-# ── Chaotic-AUR signing key ──────────────────────────────────────────────
-# Chaotic-AUR must be signed too, so its key has to be in the keyring before
-# mkarchiso runs. Fetched over HTTPS: keyserver UDP hangs in containers.
-CHAOTIC_KEY=3056513887B78AEB
-if ! pacman-key --list-keys "$CHAOTIC_KEY" >/dev/null 2>&1; then
-  echo ">> Importing the Chaotic-AUR signing key"
-  ADDED_CHAOTIC=1
-  KEY_FILE="$(mktemp)"
-  curl -fsSL --max-time 30 -o "$KEY_FILE" \
-    "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${CHAOTIC_KEY}&options=mr"
-  pacman-key --add "$KEY_FILE"
-  pacman-key --lsign-key "$CHAOTIC_KEY"
-  rm -f "$KEY_FILE"
-fi
-
 # ── The image's packages ─────────────────────────────────────────────────
 # pacman takes a package from its cache when a file of that name is there.
 # A ShadowOS package built from another checkout can have the name of one
@@ -178,8 +145,8 @@ done
 # mkarchiso installs them all in one pacman transaction, and that transaction
 # is given up when one download in it fails. So they are fetched into pacman's
 # cache first, by a script that tries again when a mirror drops a connection.
-# mkarchiso then finds them there. The keys above have to be in place: the
-# fetch checks every signature, as the install does.
+# mkarchiso then finds them there. The fetch checks every signature, as the
+# install does, against the keys of Arch's packagers in pacman's keyring.
 bash "$HERE/fetch-packages.sh" "$STAGED"
 
 echo ">> Building ShadowOS ISO (mkarchiso)"

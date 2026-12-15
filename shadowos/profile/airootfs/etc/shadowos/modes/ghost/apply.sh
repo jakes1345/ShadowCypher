@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ghost — privacy mode, plus: a home directory that lives in memory, USB locked
 # to what is plugged in now, Bluetooth and the webcam off, a random hostname,
-# AppArmor profiles enforcing, memory wiped at shutdown.
+# AppArmor profiles enforcing. (Memory is wiped in every mode: see below.)
 set -e
 # shellcheck source=/dev/null
 source /etc/shadowos/modes/_torwall.sh
@@ -109,23 +109,37 @@ if [[ -z $boot && ! -e /var/lib/shadowos/ghost-pre-hostname ]]; then
     echo "  ✓ Hostname is now $RAND_HOST"
 fi
 
-# ── Memory wipe at shutdown ──────────────────────────────────────────────────
-cat > /etc/systemd/system/shadowos-ramwipe.service << 'UNIT'
-[Unit]
-Description=ShadowOS Ghost — Secure RAM Wipe on Shutdown
-DefaultDependencies=no
-Before=shutdown.target reboot.target halt.target
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/shadowos-ramwipe
-TimeoutStartSec=30
-[Install]
-WantedBy=shutdown.target reboot.target halt.target
-UNIT
-if [[ -z $boot ]]; then
-    systemctl daemon-reload
-    systemctl enable shadowos-ramwipe.service 2>/dev/null || true
+# ── Memory wipe ──────────────────────────────────────────────────────────────
+# The kernel does it: with init_on_free it zeroes every page and every object
+# of its own the moment they are released. What a program held is gone when
+# the program closes, and at shutdown every program is closed. ShadowOS starts
+# its kernels with init_on_free=1 (the boot menu of the image, /etc/default/grub
+# of an installed system), and the hardened kernel does it without being told.
+#
+# An earlier ShadowOS filled the free memory with zeros at shutdown instead,
+# with sdmem, from a package no installed system could update. Free memory is
+# the part this kernel has already zeroed, so the unit that did it goes.
+if [[ -e /etc/systemd/system/shadowos-ramwipe.service ]]; then
+    systemctl disable shadowos-ramwipe.service 2>/dev/null || true
+    rm -f /etc/systemd/system/shadowos-ramwipe.service
+    [[ -n $boot ]] || systemctl daemon-reload 2>/dev/null || true
 fi
-echo "  ✓ Memory is wiped at shutdown"
+# The last init_on_free on the command line decides, as it does for the
+# kernel; without one, what the kernel was built to do.
+wiped=""
+for word in $(< /proc/cmdline); do
+    case $word in
+        init_on_free=[1yYtT]* | init_on_free=on) wiped=yes ;;
+        init_on_free=*) wiped=no ;;
+    esac
+done
+if [[ -z $wiped ]] && zcat /proc/config.gz 2>/dev/null | grep -qx 'CONFIG_INIT_ON_FREE_DEFAULT_ON=y'; then
+    wiped=yes
+fi
+if [[ $wiped == yes ]]; then
+    echo "  ✓ Memory is wiped as it is released"
+else
+    echo "  ! Memory is NOT wiped as it is released: this kernel was started without init_on_free=1"
+fi
 
 echo "  ✓ Ghost mode active"
