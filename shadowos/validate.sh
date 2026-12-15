@@ -328,6 +328,36 @@ done < <(
     || err "etc/default/grub does not set GRUB_CMDLINE_LINUX_DEFAULT once"
 ok "Memory wipe checked"
 
+# ── 9g. What ShadowOS runs is on the image ───────────────────────────────────
+# Taking a package off the image takes its dependencies along, and something
+# that stays may have lived on one of them without saying so. These are the
+# ones that did; the boot test uses each of them on the running system.
+echo "==> Checking that what ShadowOS runs is on the image..."
+# SDDM shows a theme with its Qt5 greeter unless the theme says QtVersion=6.
+# The image has no Qt5, so without the line the login screen of an installed
+# system never appears. (The live session logs in by itself and never shows it.)
+grep -qx 'QtVersion=6' "$PROFILE/usr/share/sddm/themes/shadowos/metadata.desktop" \
+    || err "the SDDM theme's metadata.desktop does not say QtVersion=6: SDDM would show it with its Qt5 greeter, and the image has no Qt5"
+# firejail filters a sandboxed browser's D-Bus through xdg-dbus-proxy and lets
+# everything through without it; powerprofilesctl, which shadow-settings runs,
+# is written with python-gobject.
+for needed in "firejail:xdg-dbus-proxy" "power-profiles-daemon:python-gobject"; do
+    if grep -qx "${needed%%:*}" "$PKGS" && ! grep -qx "${needed##*:}" "$PKGS"; then
+        err "${needed%%:*} is on the image without ${needed##*:}, which the way ShadowOS uses it needs"
+    fi
+done
+# The programs the app runs for its scans and lookups. The boot test looks for
+# each on the running image, from a list this holds to the app's source.
+APP_TOOLS="$(dirname "$0")/../shadowcypher-qt/core/NativeTools.cpp"
+BOOT_TEST="$(dirname "$0")/tests/boot-test-inside.sh"
+looked_for=" $(sed -n -E 's/^app_runs(_unpackaged)?="(.*)"$/\2/p' "$BOOT_TEST" | xargs) "
+[[ $looked_for != "  " ]] || err "tests/boot-test-inside.sh has no app_runs list"
+while read -r program; do
+    [[ $looked_for == *" $program "* ]] \
+        || err "the app runs $program (NativeTools.cpp), and the boot test does not look for it: put its package on the image and its name in app_runs, or in app_runs_unpackaged if no Arch repository has it"
+done < <(grep -oE 'commandOutput\("[A-Za-z0-9_.+-]+"' "$APP_TOOLS" | sed -E 's/.*\("//; s/"$//' | sort -u)
+ok "What ShadowOS runs is checked"
+
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,
 # so every entry is written twice, kernel options included. They drifted once:

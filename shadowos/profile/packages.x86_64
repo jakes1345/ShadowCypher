@@ -36,6 +36,9 @@ arch-audit
 tor
 torsocks
 firejail
+# firejail filters what a sandboxed browser may say on D-Bus through this
+# program, and lets the browser say anything when it is not there.
+xdg-dbus-proxy
 apparmor
 nftables
 rkhunter
@@ -54,6 +57,17 @@ wireshark-qt
 tcpdump
 openbsd-netcat
 proxychains-ng
+
+# What the ShadowCypher app runs for its lookups and scans, besides nmap,
+# rkhunter and lynis above (commandOutput in shadowcypher-qt/core/NativeTools.cpp;
+# validate.sh and the boot test hold this to the app's source). bind is here
+# for dig; its name server is not switched on.
+whois
+bind
+iw
+net-tools
+perl-image-exiftool
+binwalk
 
 # Hyprland WM stack
 hyprland
@@ -171,6 +185,9 @@ lm_sensors
 acpi
 acpid
 power-profiles-daemon
+# powerprofilesctl, which the power entry in shadow-settings runs, is written
+# with it.
+python-gobject
 zram-generator
 
 # Installer: shadowos-install-to-disk copies the live image to a disk with these

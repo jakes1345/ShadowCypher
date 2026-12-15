@@ -373,6 +373,65 @@ says "and calm, as in every virtual machine"               "$(as_shadow shadowos
 kill "$holder" "$listener" 2> /dev/null
 ip netns del bt-sky 2> /dev/null
 
+# ── What it runs is there to run ─────────────────────────────────────────────
+# A package taken off the image takes its dependencies with it, and something
+# that stays may have been living on one of those without declaring it. It
+# happened: the login screen ran on a Qt5 that only an unused package had
+# brought, the browser's sandbox filtered D-Bus through a program the app
+# store had brought, the power switch was written with a library that came
+# the same way, and the app's WHOIS came with a log watcher. So each of these
+# is used here, the way ShadowOS uses it.
+echo
+echo "What it runs is there to run:"
+# The live session logs in by itself, so nothing here ever shows the login
+# screen; an installed system shows it at every start. SDDM has two programs
+# for it and takes the one the theme's QtVersion names (the Qt5 one when it
+# names none). That program has to load, and has to accept the theme: when it
+# cannot read one it says so and shows its own instead.
+theme=/usr/share/sddm/themes/shadowos
+qt=$(sed -n 's/^QtVersion=//p' "$theme/metadata.desktop" 2> /dev/null | head -n 1)
+if [[ -z $qt || $qt == 5 ]]; then greeter=/usr/bin/sddm-greeter; else greeter=/usr/bin/sddm-greeter-qt$qt; fi
+expect "the login screen's program is there, with every library it needs" \
+    "$([[ -x $greeter ]] && echo there) $(ldd "$greeter" 2> /dev/null | grep -c 'not found')" "there 0"
+greeter_log=$work/greeter.log
+: > "$greeter_log"
+# It writes what it does to a terminal when it has one, so it is given one.
+XDG_RUNTIME_DIR=$work QT_QPA_PLATFORM=offscreen script -qec "$greeter --test-mode --theme $theme" /dev/null > "$greeter_log" 2>&1 &
+greeter_shell=$!
+greeter_shown() { grep -q 'Adding view for' "$greeter_log"; }
+within 30 greeter_shown || true
+pkill -f "$greeter --test-mode" 2> /dev/null
+wait "$greeter_shell" 2> /dev/null
+if [[ $(grep -c 'Adding view for' "$greeter_log") == 1 && $(grep -c 'Fallback to embedded theme' "$greeter_log") == 0 ]]; then
+    ok "and it shows the ShadowOS login screen"
+else
+    bad "and it shows the ShadowOS login screen" "what it said:" "$(grep -vE '^$|locale|UTF-8|for more information' "$greeter_log" | head -n 8)"
+fi
+# Privacy mode starts the browsers inside firejail. Its profiles for them
+# filter what the browser may say on D-Bus, and firejail hands that to another
+# program. Without it firejail says so and lets everything through.
+expect "firejail filters a sandboxed program's D-Bus, as its browser profiles ask" \
+    "$(firejail --noprofile --dbus-system=filter /usr/bin/true 2>&1 | grep -c 'downgrading')" 0
+expect "the power profile switch in the settings menu answers" \
+    "$(powerprofilesctl get 2>&1 | grep -cxE 'performance|balanced|power-saver')" 1
+# The programs ShadowCypher runs for its scans and lookups: commandOutput in
+# shadowcypher-qt/core/NativeTools.cpp, which validate.sh holds these two lists
+# to. Three of them are in no Arch repository and are not on the image; the app
+# says so when it finds one missing. The rest have to be where the app looks,
+# which is the path of the session it is started from.
+app_runs="ip arp nmap whois dig lynis rkhunter iw nmcli sha256sum exiftool strings binwalk"
+app_runs_unpackaged="subfinder amass nuclei"
+session_path=$(tr '\0' '\n' < "/proc/$(compositor | head -n 1)/environ" 2> /dev/null | sed -n 's/^PATH=//p')
+missing=""
+for program in $app_runs; do
+    PATH=$session_path command -v "$program" > /dev/null 2>&1 || missing+=" $program"
+done
+if [[ -n $session_path && -z $missing ]]; then
+    ok "every program ShadowCypher runs for its scans and lookups is in the desktop's path"
+else
+    bad "every program ShadowCypher runs for its scans and lookups is in the desktop's path" "not found:${missing:- (the session has no path)}" "the path: [$session_path]"
+fi
+
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this
 # machine, at 10.99.0.1. Behind it, and nowhere else, is 198.51.100.7: what is

@@ -6,7 +6,7 @@ An Arch-based live ISO built with archiso. It boots into Hyprland with the Shado
 
 ## What's in the image
 
-The full list is in `profile/packages.x86_64` (about 165 packages).
+The full list is in `profile/packages.x86_64` (about 175 packages).
 
 | Area | What ships |
 |---|---|
@@ -15,7 +15,8 @@ The full list is in `profile/packages.x86_64` (about 165 packages).
 | Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, and a background that draws what the machine is connected to (see "The living background"), with Hyprpaper for a still picture instead |
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
 | Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, rkhunter, Lynis, KeePassXC, VeraCrypt |
-| Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN |
+| Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN, and what the app runs for its lookups: whois, dig, iw, arp |
+| Files | ExifTool (the metadata in a file) and binwalk, which the app runs too |
 | ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, from the `shadowcypher` package, which the ISO build makes from `shadowcypher-qt/` |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
 | Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (no models until `shadowos-ai-setup`) |
@@ -32,7 +33,7 @@ ShadowOS is mostly other people's software: ShadowCypher does not write kernels,
 
 - **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key taken from a keyserver. Tor Browser is the one thing fetched another way, when you ask for it, and `shadow-torbrowser` checks it against the Tor Project's signing key.
 - **Does it keep quiet?** Nothing on the image downloads anything by itself, and nothing listens for other machines. No account trusts anybody's SSH key.
-- **Does it earn its place?** A program is on the image because it serves privacy, anonymity or security, or because the system or the ShadowCypher app needs it to run.
+- **Does it earn its place?** A program is on the image because it serves privacy, anonymity or security, or because the system or the ShadowCypher app needs it to run. That cuts both ways: what the app runs for its scans and lookups is on the image, and `validate.sh` fails when the app starts running something the boot test does not look for.
 - **Is somebody looking after it?** Two tools on the image have had no upstream release in years, and are there because parts of ShadowOS use them: macchanger (the random hardware addresses) and rkhunter (one of the app's scans). Arch still packages both.
 
 The local AI models are the one place where this is your call rather than the image's. `shadowos-ai-setup` downloads three open-weight models through Ollama: DeepSeek R1 (DeepSeek), Qwen 2.5 Coder (Alibaba) and Mistral 7B (Mistral AI). They run on your machine, and Ollama listens on `127.0.0.1` only, so nothing leaves the machine when you use them. The download itself goes to Ollama's registry over whatever connection you have at the time.
@@ -102,7 +103,7 @@ sudo ./build.sh
 
 A second build needs `work/` removed first, and `build.sh` says so: `mkarchiso` does not redo what it finds done there, and would hand back the earlier image.
 
-The image is some 740 packages, and `mkarchiso` installs them in one go: one download that fails ends it. `fetch-packages.sh` therefore downloads them first and, when a mirror drops a connection, tries again, up to five times, keeping what it already has. `mkarchiso` then finds every package in the cache. Anything else that stops pacman, such as a package that does not exist or a signature that does not check, ends the build at once. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
+The image is some 750 packages, and `mkarchiso` installs them in one go: one download that fails ends it. `fetch-packages.sh` therefore downloads them first and, when a mirror drops a connection, tries again, up to five times, keeping what it already has. `mkarchiso` then finds every package in the cache. Anything else that stops pacman, such as a package that does not exist or a signature that does not check, ends the build at once. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
 
 On any other host with Docker:
 

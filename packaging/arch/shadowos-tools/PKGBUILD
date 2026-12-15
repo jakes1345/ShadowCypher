@@ -32,6 +32,7 @@ optdepends=(
     'networkmanager: Wi-Fi entry in shadow-settings'
     'pavucontrol: audio entry in shadow-settings'
     'power-profiles-daemon: power profile entry in shadow-settings'
+    'python-gobject: powerprofilesctl, which that entry runs'
 )
 options=('!strip' '!debug')
 
