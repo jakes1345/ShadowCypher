@@ -14,6 +14,8 @@ add_library(shadow_runtime STATIC
     DhcpProbe.cpp DhcpProbe.h
     DnsFilter.cpp DnsFilter.h
     DnsMessage.cpp DnsMessage.h
+    PwnedPasswords.cpp PwnedPasswords.h
+    RemoteAccess.cpp RemoteAccess.h
     HardwareWatch.cpp HardwareWatch.h
     IncidentLog.cpp IncidentLog.h
     LanInfo.cpp LanInfo.h

@@ -408,6 +408,10 @@ Limits worth knowing:
 - ShadowOS blocks no trackers, so none are drawn as blocked. What does show is a connection that was never answered: its thread stays in dashes.
 - A VPN tunnel is not drawn as one.
 
+## Personal setup
+
+`shadowos-setup` asks four things and applies them: the mode the machine starts in, which encrypted DNS resolvers to use (unfiltered, ad-blocking or malware-blocking), which optional apps to install, and whether to set up local AI. Nothing is downloaded unless you pick apps or AI. The answers are saved to `~/.config/shadowos/setup.conf`; copy that file to another machine and run `shadowos-setup --apply FILE` to get the same setup there. It is also in the settings menu.
+
 ## Live session login
 
 The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message (`cat /etc/motd`); `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
