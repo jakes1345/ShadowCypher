@@ -1,11 +1,12 @@
 [Desktop Entry]
 Name=Install ShadowOS
-Comment=Install ShadowOS to your hard drive
+Comment=Put ShadowOS on a disk in this computer
 GenericName=System Installer
-Exec=shadow-term --title "Install ShadowOS" -e shadowos-install
+Exec=shadowos-install
 Icon=system-software-install
 Terminal=false
 StartupNotify=true
+StartupWMClass=shadowos-installer
 Type=Application
 Categories=System;
-Keywords=installer;shadowos;
+Keywords=installer;install;shadowos;

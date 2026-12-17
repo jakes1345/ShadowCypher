@@ -1,8 +1,10 @@
 #pragma once
 #include "../core/CveEnrichment.h"
+#include "../core/CveStore.h"
 #include "../core/HardwareWatch.h"
 #include "../core/NativeTools.h"
 #include <QObject>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDateTime>
@@ -62,6 +64,10 @@ private:
     QJsonValue handleCveFeedRecent(const QJsonObject& p);
     QJsonValue handleCveFeedSearch(const QJsonObject& p);
     QJsonValue handleCveFeedScan(const QJsonObject& p);
+    QJsonValue handleCveFeedSync(const QJsonObject& p);
+    QJsonValue handleCveFeedStatus();
+    QJsonObject cachedCves(const QJsonArray& cves) const;
+    void runCveSync(int days);
     QJsonValue handleCounterIntelScan();
     QJsonValue handleCounterIntelStatus();
     QJsonValue handleGhostStatus();
@@ -110,6 +116,12 @@ private:
     shadow::CveEnricher m_enricher{
         [](const QUrl& u) { return shadow::NativeTools::request(u, {}, false, {}, {}, 30000); },
         [] { return QDateTime::currentMSecsSinceEpoch(); }};
+    shadow::CveStore m_cveStore{
+        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        + QStringLiteral("/daemon/cve_cache.json")};
+    std::atomic<bool> m_cveSyncing{false};
+    std::atomic<int>  m_cveSyncFetched{0};
+    QString           m_cveSyncError;  // guarded by m_mutex
     QJsonArray     m_devices;
     QJsonArray     m_incidents;
     shadow::HardwareWatch m_hardware;   // keyboards and adapters seen before

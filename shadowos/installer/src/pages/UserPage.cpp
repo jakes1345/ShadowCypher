@@ -1,32 +1,10 @@
 #include "UserPage.h"
 #include "../theme.h"
-#include <QVBoxLayout>
+#include "../ui.h"
 #include <QHBoxLayout>
-#include <QLabel>
-#include <QFrame>
 #include <QMessageBox>
 #include <QRegularExpression>
-
-static QString entryStyle() {
-    return QString(
-        "QLineEdit { background:%1; border:1px solid rgba(255,255,255,0.10);"
-        " border-radius:8px; padding:9px 12px; color:#E6EDF3;"
-        " font-family:'JetBrains Mono',monospace; font-size:12px; }"
-        "QLineEdit:focus { border-color:%2; }"
-    ).arg(Theme::BG_SURFACE, Theme::ACCENT);
-}
-
-static QWidget* fieldWidget(const QString& label, QLineEdit* entry) {
-    auto* box = new QWidget;
-    auto* lay = new QVBoxLayout(box);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->setSpacing(4);
-    auto* lbl = new QLabel(label);
-    lbl->setStyleSheet(QString("font-size:11px;font-weight:600;color:%1;").arg(Theme::TEXT_SEC));
-    lay->addWidget(lbl);
-    lay->addWidget(entry);
-    return box;
-}
+#include <QVBoxLayout>
 
 UserPage::UserPage(InstallState* state, QWidget* parent)
     : QWidget(parent), m_state(state)
@@ -35,70 +13,66 @@ UserPage::UserPage(InstallState* state, QWidget* parent)
     lay->setContentsMargins(48, 40, 48, 40);
     lay->setSpacing(16);
 
-    auto* tag = new QLabel("STEP 03 — USER ACCOUNT");
-    tag->setStyleSheet(QString("font-size:9px;font-weight:800;letter-spacing:5px;"
-                               "color:%1;font-family:'JetBrains Mono',monospace;").arg(Theme::ACCENT));
-    auto* title = new QLabel("Create Your Account");
-    title->setStyleSheet("font-size:28px;font-weight:900;color:#E6EDF3;");
-    auto* sub = new QLabel("This account will have sudo access. Choose a strong password.");
-    sub->setStyleSheet(QString("font-size:13px;color:%1;").arg(Theme::TEXT_SEC));
-    sub->setWordWrap(true);
-
-    auto* divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setStyleSheet("border: none; border-top: 1px solid rgba(0,224,164,0.12);");
+    Ui::addHeader(lay, "STEP 4 — YOUR ACCOUNT", "Create your account",
+        "This is the account you log in with. It can do administrative work with sudo and this "
+        "password; the root account itself stays locked.");
 
     m_username = new QLineEdit;
-    m_username->setPlaceholderText("e.g. shadow");
     m_username->setText(m_state->username);
-    m_username->setStyleSheet(entryStyle());
+    m_username->setPlaceholderText("lowercase letters and digits, for example shadow");
+    m_username->setStyleSheet(Ui::entryStyle());
 
     m_password = new QLineEdit;
     m_password->setEchoMode(QLineEdit::Password);
-    m_password->setPlaceholderText("Minimum 8 characters");
-    m_password->setStyleSheet(entryStyle());
+    m_password->setPlaceholderText("8 characters or more");
+    m_password->setStyleSheet(Ui::entryStyle());
 
     m_password2 = new QLineEdit;
     m_password2->setEchoMode(QLineEdit::Password);
-    m_password2->setPlaceholderText("Confirm password");
-    m_password2->setStyleSheet(entryStyle());
+    m_password2->setPlaceholderText("The same password again");
+    m_password2->setStyleSheet(Ui::entryStyle());
 
     m_hostname = new QLineEdit;
-    m_hostname->setPlaceholderText("e.g. shadowos");
     m_hostname->setText(m_state->hostname);
-    m_hostname->setStyleSheet(entryStyle());
+    m_hostname->setStyleSheet(Ui::entryStyle());
 
-    lay->addWidget(tag);
-    lay->addWidget(title);
-    lay->addWidget(sub);
-    lay->addWidget(divider);
-    lay->addWidget(fieldWidget("Username", m_username));
-    lay->addWidget(fieldWidget("Password", m_password));
-    lay->addWidget(fieldWidget("Confirm Password", m_password2));
-    lay->addWidget(fieldWidget("Hostname", m_hostname));
+    lay->addWidget(Ui::field("Account name", m_username));
+    auto* pwRow = new QHBoxLayout;
+    pwRow->setSpacing(12);
+    pwRow->addWidget(Ui::field("Password", m_password), 1);
+    pwRow->addWidget(Ui::field("Password again", m_password2), 1);
+    lay->addLayout(pwRow);
+    lay->addWidget(Ui::field("Computer name", m_hostname));
+    lay->addWidget(Ui::hint(
+        "The suggested names are the same on every ShadowOS installation. Keeping them means "
+        "neither name says anything about you to a network or in a file you share."));
     lay->addStretch();
 }
 
 bool UserPage::validate() {
-    static QRegularExpression validUser("^[a-z_][a-z0-9_-]{0,30}$");
-    static QRegularExpression validHost("^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$");
+    static const QRegularExpression validUser("^[a-z_][a-z0-9_-]{0,30}$");
+    static const QRegularExpression validHost("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$");
 
     if (!validUser.match(m_username->text()).hasMatch()) {
-        QMessageBox::warning(this, "Invalid Username",
-            "Username must be lowercase letters, digits, _ or -, starting with a letter or _.");
+        QMessageBox::warning(this, "Account name",
+            "The account name starts with a lowercase letter and uses only a-z, 0-9, - and _.");
         return false;
     }
     if (m_password->text().length() < 8) {
-        QMessageBox::warning(this, "Weak Password", "Password must be at least 8 characters.");
+        QMessageBox::warning(this, "Password", "The password needs 8 characters or more.");
         return false;
     }
     if (m_password->text() != m_password2->text()) {
-        QMessageBox::warning(this, "Mismatch", "Passwords do not match.");
+        QMessageBox::warning(this, "Password", "The two passwords are not the same.");
+        return false;
+    }
+    if (m_password->text().contains('\n') || m_password->text().contains('\r')) {
+        QMessageBox::warning(this, "Password", "The password cannot contain a line break.");
         return false;
     }
     if (!validHost.match(m_hostname->text()).hasMatch()) {
-        QMessageBox::warning(this, "Invalid Hostname",
-            "Hostname must be alphanumeric and hyphens only, starting with a letter or digit.");
+        QMessageBox::warning(this, "Computer name",
+            "The computer name uses letters, digits and -, and does not start or end with -.");
         return false;
     }
     return true;
@@ -108,4 +82,9 @@ void UserPage::save() {
     m_state->username = m_username->text();
     m_state->password = m_password->text();
     m_state->hostname = m_hostname->text();
+}
+
+void UserPage::forget() {
+    Ui::forget(m_password);
+    Ui::forget(m_password2);
 }

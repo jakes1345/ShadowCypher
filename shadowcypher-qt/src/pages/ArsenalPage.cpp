@@ -26,13 +26,13 @@ static const QList<std::tuple<QString,QString,QString,QString>> TOOLS = {
     {"metasploit",  "Metasploit",   "EXPLOIT",     "pacman -S metasploit"},
     {"burpsuite",   "Burp Suite",   "WEB",         "download from portswigger.net"},
     {"feroxbuster", "Feroxbuster",  "WEB",         "cargo install feroxbuster"},
-    {"gobuster",    "GoBuster",     "WEB",         "go install github.com/OJ/gobuster/v3@latest"},
+    {"gobuster",    "GoBuster",     "WEB",         "pacman -S gobuster"},
     {"crackmapexec","CrackMapExec", "AD",          "pipx install crackmapexec"},
-    {"impacket-scripts","Impacket", "AD",          "pipx install impacket"},
-    {"volatility3", "Volatility3",  "FORENSICS",   "pip install volatility3"},
+    {"impacket-scripts","Impacket", "AD",          "pacman -S impacket"},
+    {"volatility3", "Volatility3",  "FORENSICS",   "pacman -S volatility3"},
     {"binwalk",     "Binwalk",      "FORENSICS",   "pacman -S binwalk"},
     {"stegseek",    "Stegseek",     "FORENSICS",   "pacman -S stegseek"},
-    {"ollama",      "Ollama",       "AI",          "curl -fsSL https://ollama.ai/install.sh | sh"},
+    {"ollama",      "Ollama",       "AI",          "pacman -S ollama"},
 };
 
 ArsenalPage::ArsenalPage(QWidget* parent) : QWidget(parent) {

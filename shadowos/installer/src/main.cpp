@@ -1,37 +1,35 @@
 #include <QApplication>
-#include <QProcess>
+#include <QFile>
+#include <QFont>
 #include <QMessageBox>
-#include <cstdlib>
 #include <unistd.h>
 #include "Installer.h"
-#include "theme.h"
 
 int main(int argc, char* argv[]) {
-    // Re-exec with pkexec if not root
-    if (geteuid() != 0) {
-        const QString self = QApplication::applicationFilePath();
-        // Construct absolute path from argv[0] if needed
-        char path[4096] = {};
-        ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
-        const QString exe = len > 0 ? QString::fromUtf8(path, len) : QString::fromUtf8(argv[0]);
-
-        QApplication tmpApp(argc, argv);
-        QMessageBox::critical(nullptr, "ShadowOS Installer",
-            "This installer must be run as root.\n\n"
-            "Re-launch with:\n  sudo shadowos-installer\nor use pkexec.");
-        return 1;
-    }
-
     QApplication app(argc, argv);
     app.setApplicationName("ShadowOS Installer");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion("2.0.0");
     app.setOrganizationName("ShadowCypher");
+    // The Wayland app id; the desktop's window rule and the tests match on it.
+    app.setDesktopFileName("shadowos-installer");
 
-    // Apply global font priority (JetBrains Mono is available on the live ISO)
     QFont defaultFont("Outfit");
     defaultFont.setStyleHint(QFont::SansSerif);
     defaultFont.setPixelSize(13);
     app.setFont(defaultFont);
+
+    if (geteuid() != 0) {
+        QMessageBox::critical(nullptr, "Install ShadowOS",
+            "The installer writes to disks, so it has to run as root.\n\n"
+            "Start it from the application menu (Install ShadowOS) or with:\n    shadowos-install");
+        return 1;
+    }
+    if (!QFile::exists("/etc/shadowos/live-iso")) {
+        QMessageBox::critical(nullptr, "Install ShadowOS",
+            "The installer runs from the ShadowOS live medium only. "
+            "This system is already installed.");
+        return 1;
+    }
 
     Installer win;
     win.show();

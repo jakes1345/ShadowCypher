@@ -1,4 +1,12 @@
+# pacman runs these with bash, as root, from /.
+
+# A system may have no pacman keyring yet. The ShadowOS image is put together
+# without one, and gets it when it is installed to a disk: pacman-key --init,
+# then --populate, which reads /usr/share/pacman/keyrings/shadowos.gpg and
+# shadowos-trusted like every other keyring there. Adding a key to a keyring
+# that does not exist fails, so this waits for one, as archlinux-keyring does.
 post_install() {
+    pacman-key --list-keys > /dev/null 2>&1 || return 0
     pacman-key --add /usr/share/pacman/keyrings/shadowos.gpg
     pacman-key --lsign-key 3ACC49288AC4F3BCBE1CDE98D9F1D18F1313F083
 }
@@ -8,5 +16,6 @@ post_upgrade() {
 }
 
 pre_remove() {
+    pacman-key --list-keys > /dev/null 2>&1 || return 0
     pacman-key --delete 3ACC49288AC4F3BCBE1CDE98D9F1D18F1313F083
 }

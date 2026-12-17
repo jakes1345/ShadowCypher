@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# shadowos-wallpaper — the desktop's background.
+#
+#   shadowos-wallpaper             start the background for this session
+#   shadowos-wallpaper live        the living background
+#   shadowos-wallpaper calm        the living background with nothing moving
+#   shadowos-wallpaper still       a still picture instead
+#   shadowos-wallpaper toggle      the living background off, or on again
+#   shadowos-wallpaper status      which is chosen, and what is drawing now
+#   shadowos-wallpaper <picture>   change the still picture
+#
+# The living background is shadowos-sky: what this machine is connected to,
+# drawn as it happens. It draws only when a connection changes or carries
+# something, needs no GPU, and stands down by itself in gaming mode. "calm"
+# keeps the picture and stops what moves in it: the beads that run along a
+# connection while it carries something. In a virtual machine it is always
+# calm, like the rest of the desktop there: without a graphics card every
+# frame is the processor's work. "still" turns it off and puts a picture
+# there. The choice is kept in ~/.config/shadowos/wallpaper and holds for
+# every session after.
+#
+# Where shadowos-sky cannot run (it is not installed, the compositor cannot
+# give it the background, or the kernel will not list connections), the still
+# picture is shown without anybody having to choose it.
+#
+# The still picture is drawn by hyprpaper, which draws through the GPU and
+# stops at once where it cannot get a buffer from one: every virtual machine
+# without 3D acceleration. There swaybg draws the same picture into shared
+# memory, which works anywhere.
+set -u
+
+SKY=/usr/local/bin/shadowos-sky
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf"
+CHOICE="${XDG_CONFIG_HOME:-$HOME/.config}/shadowos/wallpaper"
+# The still picture last asked for: by a mode, or by hand.
+LAST="${XDG_STATE_HOME:-$HOME/.local/state}/shadowos/wallpaper-picture"
+
+usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; }
+
+# "live", "calm" or "still": "live" where nothing was chosen.
+choice() {
+    local chosen=""
+    [[ -r $CHOICE ]] && read -r chosen _ < "$CHOICE"
+    case $chosen in
+        still|calm) echo "$chosen" ;;
+        *)          echo live ;;
+    esac
+}
+
+# What the living background is when it is on: "still calm" in the file is a
+# still picture now, and calm when the living background is turned on again.
+living() {
+    local chosen="" kind=""
+    [[ -r $CHOICE ]] && read -r chosen kind _ < "$CHOICE"
+    if [[ $chosen == calm || $kind == calm ]]; then echo calm; else echo live; fi
+}
+
+# The same question shadowos-session-start asks before it turns the desktop's
+# animations off.
+in_vm() { systemd-detect-virt --quiet 2> /dev/null; }
+
+# wants_calm <live|calm>
+wants_calm() { [[ $1 == calm ]] || in_vm; }
+
+# The one that is running was started calm.
+sky_is_calm() {
+    local pid
+    pid=$(pgrep -u "$(id -u)" -x shadowos-sky | head -n 1)
+    [[ -n $pid ]] && tr '\0' '\n' < "/proc/$pid/cmdline" 2> /dev/null | grep -qx -- --calm
+}
+
+# The picture hyprpaper.conf names: "path = <file>" in a wallpaper block, or
+# the older "wallpaper = <monitor>,<file>".
+configured_picture() {
+    [[ -r $CONF ]] || return 1
+    local picture
+    picture=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$CONF" | head -n 1)
+    if [[ -z $picture ]]; then
+        picture=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[^,]*,[[:space:]]*//p' "$CONF" | head -n 1)
+    fi
+    picture=${picture%"${picture##*[![:space:]]}"}
+    picture=${picture/#\~/$HOME}
+    [[ -n $picture ]] && printf '%s\n' "$picture"
+}
+
+# The picture last asked for, if there is one and it is still there.
+last_picture() {
+    local picture=""
+    [[ -r $LAST ]] && read -r picture < "$LAST"
+    [[ -n $picture && -r $picture ]] && printf '%s\n' "$picture"
+}
+
+running() { pgrep -u "$(id -u)" -x "$1" > /dev/null 2>&1; }
+
+# hyprctl finds the compositor through a variable sudo and pkexec drop.
+hypr() {
+    if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+        hyprctl "$@"
+    else
+        hyprctl -i 0 "$@"
+    fi
+}
+
+without_gpu() {
+    local picture=$1
+    command -v swaybg > /dev/null 2>&1 || return 1
+    [[ -r $picture ]] || return 1
+    pkill -u "$(id -u)" -x swaybg 2> /dev/null
+    setsid -f swaybg -m fill -i "$picture" > /dev/null 2>&1
+}
+
+# What shadowos-sky has to say goes to the journal: it speaks only when it
+# cannot run, and that is where somebody will look for why.
+to_journal() {
+    if command -v systemd-cat > /dev/null 2>&1; then
+        systemd-cat -t shadowos-sky -p notice
+    else
+        cat > /dev/null
+    fi
+}
+
+# Stopped on purpose: by this script, or by the session ending.
+was_stopped() { (( $1 == 0 || $1 == 130 || $1 == 143 )); }
+
+# The still picture, for as long as hyprpaper runs; swaybg takes over where it cannot.
+show_still() {
+    local last pid status socket picture
+    last=$(last_picture) || last=""
+
+    hyprpaper > /dev/null 2>&1 &
+    pid=$!
+    # hyprpaper starts with the picture its own file names. Once it answers,
+    # it is given the one that was asked for last.
+    if [[ -n $last ]]; then
+        (
+            for _ in {1..25}; do
+                sleep 0.2
+                kill -0 "$pid" 2> /dev/null || exit 0
+                for socket in "${XDG_RUNTIME_DIR:-/nonexistent}"/hypr/*/.hyprpaper.sock; do
+                    [[ -S $socket ]] || continue
+                    hypr hyprpaper wallpaper ",$last" > /dev/null 2>&1
+                    exit 0
+                done
+            done
+        ) &
+    fi
+    # 2> /dev/null: the shell would report a crash in its own words.
+    wait "$pid" 2> /dev/null
+    status=$?
+
+    # It only comes back when it was stopped or could not run.
+    was_stopped "$status" && return 0
+    picture=${last:-$(configured_picture)} || return "$status"
+    without_gpu "$picture"
+}
+
+# For this session: the living background if it is chosen and can run, the
+# still picture if not.
+start() {
+    local status chosen
+    local -a how=()
+    if running shadowos-sky || running hyprpaper || running swaybg; then
+        return 0
+    fi
+    chosen=$(choice)
+    if [[ $chosen != still && -x $SKY ]]; then
+        wants_calm "$chosen" && how+=(--calm)
+        "$SKY" "${how[@]}" > /dev/null 2> >(to_journal) &
+        wait $! 2> /dev/null
+        status=$?
+        was_stopped "$status" && return 0
+        echo "shadowos-sky ended with $status: showing the still picture instead" | to_journal
+    fi
+    show_still
+}
+
+stop_all() {
+    local name
+    for name in shadowos-sky hyprpaper swaybg; do
+        pkill -u "$(id -u)" -x "$name" 2> /dev/null
+    done
+    # Until they have gone: whatever starts next looks for them first.
+    for _ in {1..30}; do
+        running shadowos-sky || running hyprpaper || running swaybg || return 0
+        sleep 0.1
+    done
+}
+
+switch_to() {
+    local want=$1 keep=$1
+    # Turned off, it is remembered which of the two it was.
+    [[ $want == still && $(living) == calm ]] && keep="still calm"
+    mkdir -p "${CHOICE%/*}" && printf '%s\n' "$keep" > "$CHOICE" \
+        || { echo "shadowos-wallpaper: cannot write $CHOICE" >&2; exit 1; }
+    if [[ $want != still && ! -x $SKY ]]; then
+        echo "shadowos-wallpaper: shadowos-sky is not installed, so the still picture stays" >&2
+        exit 1
+    fi
+    # Nothing to do when what was asked for is already there.
+    if [[ $want != still ]]; then
+        if running shadowos-sky; then
+            if wants_calm "$want"; then sky_is_calm && return 0; else sky_is_calm || return 0; fi
+        fi
+    elif ! running shadowos-sky && { running hyprpaper || running swaybg; }; then
+        return 0
+    fi
+    stop_all
+    # As at the start of a session, and not tied to whatever ran this.
+    setsid -f "$0" > /dev/null 2>&1
+    if command -v notify-send > /dev/null 2>&1; then
+        if [[ $want == calm ]]; then
+            notify-send -t 3000 "ShadowOS" "Living background on, calm: nothing moves" 2> /dev/null
+        elif [[ $want == live ]] && in_vm; then
+            notify-send -t 3000 "ShadowOS" "Living background on, calm: this is a virtual machine" 2> /dev/null
+        elif [[ $want == live ]]; then
+            notify-send -t 3000 "ShadowOS" "Living background on" 2> /dev/null
+        else
+            notify-send -t 3000 "ShadowOS" "Living background off: a still picture" 2> /dev/null
+        fi
+    fi
+    return 0
+}
+
+case ${1:-} in
+    "")
+        start
+        ;;
+    live|calm|still)
+        switch_to "$1"
+        ;;
+    toggle)
+        if [[ $(choice) == still ]]; then switch_to "$(living)"; else switch_to still; fi
+        ;;
+    status)
+        echo "chosen: $(choice)"
+        if running shadowos-sky && sky_is_calm; then
+            echo "drawing: the living background, calm (shadowos-sky)"
+            [[ $(choice) == live ]] && echo "calm because this is a virtual machine"
+        elif running shadowos-sky; then
+            echo "drawing: the living background (shadowos-sky)"
+        elif running hyprpaper; then
+            echo "drawing: a still picture (hyprpaper)"
+        elif running swaybg; then
+            echo "drawing: a still picture (swaybg)"
+        else
+            echo "drawing: nothing"
+        fi
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        picture=$1
+        [[ -r $picture ]] || { echo "shadowos-wallpaper: cannot read $picture" >&2; exit 1; }
+        # Kept for when the still picture is next shown. The living
+        # background needs no telling: it follows the mode by itself.
+        mkdir -p "${LAST%/*}" && printf '%s\n' "$(realpath -- "$picture")" > "$LAST"
+        running shadowos-sky && exit 0
+        if running hyprpaper; then
+            hypr hyprpaper wallpaper ",$picture" > /dev/null 2>&1
+        else
+            without_gpu "$picture"
+        fi
+        ;;
+esac

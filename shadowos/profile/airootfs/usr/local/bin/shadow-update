@@ -6,7 +6,7 @@
 #   • pre-update snapshot of installed kernel version (warn on upgrade)
 #   • split output: ShadowOS-only upgrades shown first, then everything else
 #   • post-update tips (mode-aware reminders, kernel-reboot prompt)
-#   • flatpak update tail call (Heroic, Bottles, ProtonUp-Qt get refreshed too)
+#   • Flatpak apps are updated too, if you have installed Flatpak and any
 #   • security advisories: installed packages with open CVEs, from the Arch
 #     security tracker (security.archlinux.org) through arch-audit, and which of
 #     them this update fixes
@@ -194,8 +194,8 @@ fi
 
 # ── Flatpak refresh ─────────────────────────────────────────────────────────
 if [[ "$NO_FLATPAK" -eq 0 ]] && command -v flatpak >/dev/null; then
-    if flatpak remote-list 2>/dev/null | grep -q flathub; then
-        log "Refreshing Flatpak apps (Heroic, Bottles, …)…"
+    if flatpak remote-list 2>/dev/null | grep -q .; then
+        log "Refreshing Flatpak apps…"
         flatpak update -y --noninteractive 2>&1 | tail -5 || true
     fi
 fi

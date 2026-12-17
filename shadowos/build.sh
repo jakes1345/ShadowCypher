@@ -1,6 +1,34 @@
 #!/usr/bin/env bash
-# Build ShadowOS ISO via archiso.
-# Requires: sudo pacman -S archiso
+# Build the ShadowOS ISO.
+#
+#   sudo shadowos/build.sh
+#
+# On Arch, with: archiso base-devel git cmake ninja qt6-base qt6-websockets
+# qt6-wayland wayland wayland-protocols. The ISO is written to shadowos/out.
+#
+# The image is made of three things:
+#   - Arch's packages, the ones named in profile/packages.x86_64;
+#   - ShadowOS's own packages (packaging/arch), built here from this checkout.
+#     The image installs them like any other package, so a system installed
+#     from it gets their updates from the [shadowos] repository;
+#   - the files in profile/airootfs that no package installs: what is the
+#     live medium's alone, and system configuration that is the image's.
+#
+# Nothing is written into the checkout outside shadowos/work and shadowos/out.
+#
+#   SHADOWOS_BUILD_USER=<user>     who builds the packages. makepkg refuses to
+#                                  run as root; the default is whoever ran sudo.
+#   SHADOWOS_PUBLISHED_URL=<url>   the published [shadowos] repository. A package
+#                                  that is the published one is taken as
+#                                  published, version and all. One that
+#                                  differs is numbered just below the next
+#                                  release (1.0-8.1 where 1.0-8 is
+#                                  published), so a system installed from
+#                                  the image is offered that release when
+#                                  it comes, whatever the image held. Set
+#                                  it to nothing to build without looking:
+#                                  every package is then numbered below
+#                                  its PKGBUILD's first release.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -8,8 +36,12 @@ PROFILE="$HERE/profile"
 WORK="$HERE/work"
 OUT="$HERE/out"
 REPO_ROOT="$(cd "$HERE/.." && pwd)"
-ISO_OPT="$PROFILE/airootfs/opt/shadowcypher"
 BUILD_DATE="$(date +%Y.%m.%d)"
+
+PKG_REPO="$WORK/shadowos-repo"        # the [shadowos] packages the image is built from
+STAGED="$WORK/staged-profile"         # the profile mkarchiso is given
+INSTALLER_BUILD="$WORK/installer-build"
+PUBLISHED_URL="${SHADOWOS_PUBLISHED_URL-https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo}"
 
 if [[ $EUID -ne 0 ]]; then
   echo "Run as root: sudo $0" >&2
@@ -21,98 +53,104 @@ if ! command -v mkarchiso >/dev/null 2>&1; then
   exit 1
 fi
 
+BUILD_USER="${SHADOWOS_BUILD_USER:-${SUDO_USER:-}}"
+if [[ -z "$BUILD_USER" ]] || ! BUILD_UID="$(id -u "$BUILD_USER" 2>/dev/null)" || [[ "$BUILD_UID" -eq 0 ]]; then
+  echo "The packages are built with makepkg, which does not run as root." >&2
+  echo "Run this through sudo from a normal account, or name one: SHADOWOS_BUILD_USER=<user> $0" >&2
+  exit 1
+fi
+BUILD_HOME="$(getent passwd "$BUILD_USER" | cut -d: -f6)"
+
 mkdir -p "$WORK" "$OUT"
 
-# Copy releng base if profile is incomplete (first run helper)
-if [[ ! -f "$PROFILE/pacman.conf" ]]; then
-  echo "Seeding profile from /usr/share/archiso/configs/releng ..."
-  cp -rn /usr/share/archiso/configs/releng/. "$PROFILE/"
+# mkarchiso notes in $WORK what it has done and does not do it again. With an
+# earlier build's notes there it would install none of the packages built
+# below, and hand back that build's image as this one.
+if compgen -G "$WORK/base._*" > /dev/null || compgen -G "$WORK/iso._*" > /dev/null; then
+  echo "$WORK holds an earlier build, which mkarchiso would reuse instead of building this one." >&2
+  echo "Remove it first, after checking that nothing is mounted below it: sudo rm -rf $WORK" >&2
+  exit 1
 fi
 
+# ── ShadowOS's own packages ──────────────────────────────────────────────
+# The same script and the same PKGBUILDs that publish the [shadowos]
+# repository, so the image holds what a system later updates to. It checks
+# what it built before it writes anything: every dependency resolves, no file
+# is in two packages, every script a package starts is one a package installs.
+# UNPUBLISHED: this build's packages go into an image and not into the
+# repository, so none of them may take a release number the repository has
+# yet to give out.
+echo ">> Building the ShadowOS packages (packaging/arch) as $BUILD_USER"
+install -d -o "$BUILD_USER" "$PKG_REPO"
+runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME" USER="$BUILD_USER" LOGNAME="$BUILD_USER" \
+  PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
+  ${PUBLISHED_URL:+PUBLISHED_URL="$PUBLISHED_URL"} \
+  bash "$REPO_ROOT/packaging/arch/build-repo.sh" "$PKG_REPO"
+
+# ── The installer's window ───────────────────────────────────────────────
+# The installer is the only way the image gets onto a disk, so an image is
+# not built without it. It is the live medium's alone and is in no package.
+if ! command -v cmake >/dev/null 2>&1 || ! pkg-config --exists Qt6Widgets 2>/dev/null; then
+  echo "cmake and Qt6 are required: pacman -S cmake make gcc pkgconf qt6-base" >&2
+  exit 1
+fi
+echo ">> Building the installer (shadowos/installer)"
+cmake -S "$REPO_ROOT/shadowos/installer" -B "$INSTALLER_BUILD" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -Wno-dev
+cmake --build "$INSTALLER_BUILD" --parallel "$(nproc)"
+strip --strip-unneeded "$INSTALLER_BUILD/shadowos-installer"
+echo "   Built: shadowos-installer ($(du -sh "$INSTALLER_BUILD/shadowos-installer" | cut -f1))"
+
+# ── The profile mkarchiso is given ───────────────────────────────────────
+# A copy of profile/, without the files the packages above install: see
+# stage-profile.sh. The copy is this script's own and is made afresh.
+rm -rf "$STAGED"
+bash "$HERE/stage-profile.sh" "$PROFILE" "$PKG_REPO" "$STAGED" \
+  "$INSTALLER_BUILD/shadowos-installer=/usr/local/bin/shadowos-installer"
+
 # The ISO used to carry a snapshot of the old Python/GTK app in
-# /opt/shadowcypher. The desktop app is now Qt6 C++ (shadowcypher-qt), built
-# and installed into the image below; make sure no stale copy is left behind.
-rm -rf "$ISO_OPT"
+# /opt/shadowcypher. The desktop app is the package shadowcypher now; make
+# sure a copy left in a checkout does not get into the image.
+rm -rf "$STAGED/airootfs/opt/shadowcypher"
 
 # Stamp build metadata into os-release (visible in neofetch / welcome)
-OSR="$PROFILE/airootfs/etc/os-release"
+OSR="$STAGED/airootfs/etc/os-release"
 if [[ -f "$OSR" ]]; then
   sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"ShadowOS 0.3 (${BUILD_DATE})\"/" "$OSR"
   sed -i "s/^BUILD_ID=.*/BUILD_ID=${BUILD_DATE}/" "$OSR"
 fi
 
-# Stage GRUB theme into the ISO grub directory for live-boot display
+# The GRUB theme, for the ISO's own boot menu. The installed system gets it
+# from shadowos-branding; the ISO's GRUB looks in the profile's grub directory.
 GRUB_THEME_SRC="$PROFILE/airootfs/usr/share/grub/themes/shadowos"
-GRUB_THEME_DST="$PROFILE/grub/themes/shadowos"
+GRUB_THEME_DST="$STAGED/grub/themes/shadowos"
 if [[ -d "$GRUB_THEME_SRC" ]]; then
   mkdir -p "$GRUB_THEME_DST"
   cp -r "$GRUB_THEME_SRC/." "$GRUB_THEME_DST/"
-  echo ">> GRUB theme staged → profile/grub/themes/shadowos/"
+  echo ">> GRUB theme staged for the ISO's boot menu"
 fi
 
-# ── Build the Qt6 desktop app and install it into airootfs ───────────────
-# Installs /usr/bin/shadowcypher (+ shadowcypher-daemon, shadowcypher-runtime),
-# the Ghost mode root helper in /usr/libexec/shadowcypher, its polkit policy,
-# the menu entry and icon. The ISO is pointless without it, so a failed build
-# stops here instead of producing an image with no app.
-QT_APP_SRC="$REPO_ROOT/shadowcypher-qt"
-QT_APP_BUILD="$QT_APP_SRC/_build"
-AIROOTFS="$PROFILE/airootfs"
-
-if ! command -v cmake >/dev/null 2>&1 || ! pkg-config --exists Qt6Widgets 2>/dev/null; then
-  echo "cmake and Qt6 are required: pacman -S cmake make gcc pkgconf qt6-base qt6-websockets" >&2
-  exit 1
-fi
-echo ">> Building ShadowCypher desktop app (shadowcypher-qt)"
-cmake -S "$QT_APP_SRC" -B "$QT_APP_BUILD" \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr \
-  -DBUILD_TESTING=OFF \
-  -Wno-dev
-cmake --build "$QT_APP_BUILD" --parallel "$(nproc)"
-DESTDIR="$AIROOTFS" cmake --install "$QT_APP_BUILD" --strip
-for f in /usr/bin/shadowcypher /usr/bin/shadowcypher-daemon \
-         /usr/libexec/shadowcypher/shadowcypher-privacy-helper; do
-  [[ -x "$AIROOTFS$f" ]] || { echo "   missing after install: $f" >&2; exit 1; }
+# ── The image's packages ─────────────────────────────────────────────────
+# pacman takes a package from its cache when a file of that name is there.
+# A ShadowOS package built from another checkout can have the name of one
+# built here and not be the same file, and pacman would stop over it. So the
+# cache gives up its copies, and gets these.
+CACHE_DIR="$(pacman-conf --config "$STAGED/pacman.conf" CacheDir | head -n 1)"
+for package in "$PKG_REPO"/*.pkg.tar.zst; do
+  rm -f -- "${CACHE_DIR%/}/${package##*/}" "${CACHE_DIR%/}/${package##*/}.sig"
 done
-echo "   Installed into airootfs: shadowcypher, shadowcypher-daemon, privacy helper"
 
-# ── Build Qt6 installer binary and stage it into airootfs ──────────────────
-INSTALLER_SRC="$REPO_ROOT/shadowos/installer"
-INSTALLER_BIN="$PROFILE/airootfs/usr/local/bin/shadowos-installer"
-
-if [[ -d "$INSTALLER_SRC/src" ]]; then
-  echo ">> Compiling Qt6 installer..."
-  INSTALLER_BUILD="$INSTALLER_SRC/_build"
-  mkdir -p "$INSTALLER_BUILD"
-
-  if ! command -v cmake >/dev/null 2>&1; then
-    echo "   cmake not found — skipping installer build" >&2
-  elif ! pkg-config --exists Qt6Widgets 2>/dev/null; then
-    echo "   Qt6 not found — skipping installer build (install qt6-base)" >&2
-  else
-    cmake -S "$INSTALLER_SRC" -B "$INSTALLER_BUILD" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=/usr \
-      -Wno-dev -DCMAKE_VERBOSE_MAKEFILE=OFF 2>&1 | tail -5
-
-    make -C "$INSTALLER_BUILD" -j"$(nproc)" 2>&1 | tail -10
-
-    if [[ -f "$INSTALLER_BUILD/shadowos-installer" ]]; then
-      cp -f "$INSTALLER_BUILD/shadowos-installer" "$INSTALLER_BIN"
-      chmod +x "$INSTALLER_BIN"
-      strip --strip-unneeded "$INSTALLER_BIN" 2>/dev/null || true
-      echo "   Installer staged → $INSTALLER_BIN ($(du -sh "$INSTALLER_BIN" | cut -f1))"
-    else
-      echo "   WARNING: installer binary not produced — check cmake output" >&2
-    fi
-  fi
-else
-  echo "   Installer source not found at $INSTALLER_SRC — skipping" >&2
-fi
+# mkarchiso installs them all in one pacman transaction, and that transaction
+# is given up when one download in it fails. So they are fetched into pacman's
+# cache first, by a script that tries again when a mirror drops a connection.
+# mkarchiso then finds them there. The fetch checks every signature, as the
+# install does, against the keys of Arch's packagers in pacman's keyring.
+bash "$HERE/fetch-packages.sh" "$STAGED"
 
 echo ">> Building ShadowOS ISO (mkarchiso)"
-mkarchiso -v -w "$WORK" -o "$OUT" "$PROFILE"
+mkarchiso -v -w "$WORK" -o "$OUT" "$STAGED"
 
 echo ">> Done. ISO in: $OUT"
 ls -lh "$OUT"/*.iso 2>/dev/null || ls -lh "$OUT"

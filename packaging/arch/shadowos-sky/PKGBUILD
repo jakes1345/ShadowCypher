@@ -1,0 +1,33 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+# The living desktop background (Qt6 C++), built from shadowos/sky/ in this
+# checkout. shadowos-wallpaper, in shadowos-tools, starts it.
+pkgname=shadowos-sky
+pkgver=1.0.0
+pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
+pkgdesc="ShadowOS living background — draws what this machine is connected to, as it happens"
+arch=('x86_64')
+url="https://shadowcypher.site"
+license=('MIT')
+depends=(
+    'qt6-base'
+    'wayland'
+)
+makedepends=('cmake' 'ninja' 'wayland-protocols')
+optdepends=(
+    'ttf-jetbrains-mono-nerd: the font its labels are written in'
+)
+options=('!debug')
+source=()
+
+build() {
+    cmake -S "$startdir/../../../shadowos/sky" -B "$srcdir/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DBUILD_TESTING=OFF \
+        -Wno-dev
+    cmake --build "$srcdir/build"
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

@@ -20,6 +20,15 @@ optdepends=(
     'tor: Ghost mode routes traffic through Tor'
     'iptables: Ghost mode kill-switch'
     'ollama: local AI assistant'
+    'nmap: network scans'
+    'whois: WHOIS lookups on the OSINT page'
+    'bind: dig, for DNS lookups'
+    'iw: Wi-Fi scans'
+    'net-tools: arp, for the list of neighbours on the network'
+    'lynis: system audit'
+    'rkhunter: rootkit scan'
+    'perl-image-exiftool: metadata in files'
+    'binwalk: firmware and file analysis'
 )
 options=('!debug')
 source=()

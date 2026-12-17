@@ -1,0 +1,12 @@
+# The live system has no machine ID until it starts, so systemd takes every
+# start for a first boot, and on a first boot it switches on whatever its
+# presets list (/usr/lib/systemd/system-preset/90-systemd.preset): a second
+# network manager beside NetworkManager, whose wait for a network fails two
+# minutes into every boot; systemd-resolved, which answers LLMNR and mDNS
+# queries from the network; systemd-homed; and a dozen sockets nothing here
+# uses.
+#
+# This file sorts before that one, and the first line to match a unit decides.
+# What runs on ShadowOS is what the build switched on (customize_airootfs.sh),
+# as on an installed Arch system, where presets are never applied.
+disable *

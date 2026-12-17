@@ -1,6 +1,6 @@
 #pragma once
-#include <QWidget>
 #include <QLineEdit>
+#include <QWidget>
 #include "../InstallState.h"
 
 class UserPage : public QWidget {
@@ -9,6 +9,7 @@ public:
     explicit UserPage(InstallState* state, QWidget* parent = nullptr);
     bool validate();
     void save();
+    void forget();
 
 private:
     InstallState* m_state;

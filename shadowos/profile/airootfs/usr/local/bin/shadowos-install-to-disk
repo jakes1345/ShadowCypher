@@ -1,0 +1,789 @@
+#!/usr/bin/env bash
+# shadowos-install-to-disk — put the running live system on a disk. No network needed.
+#
+# What gets installed is the image on the live medium, file for file: the same
+# system that was just booted, with the live account, its password and the
+# automatic login taken out and your own account put in.
+#
+#   shadowos-install-to-disk --disk /dev/sdX --username NAME [options]
+#   shadowos-install-to-disk --list-disks
+#
+# Options:
+#   --disk DEVICE          The whole disk to install to. EVERYTHING ON IT IS ERASED.
+#   --username NAME        Your account. It can use sudo; root stays locked.
+#   --encrypt              Encrypt the system partition (LUKS2). The passphrase is
+#                          asked for at every boot.
+#   --hostname NAME        Default: shadowos
+#   --timezone AREA/CITY   Default: UTC
+#   --locale LOCALE        Default: en_US.UTF-8
+#   --keyboard LAYOUT[:VARIANT]
+#                          Keyboard layout, as XKB names it. Default: us
+#   --kernel-param PARAM   Add PARAM to the installed kernel command line
+#                          (nomodeset, for example). Can be given more than once.
+#   --yes                  Do not ask for the disk name again before erasing.
+#   --secrets-stdin        Read the passwords from standard input instead of asking:
+#                              user-password=...
+#                              disk-passphrase=...      (with --encrypt)
+#   --list-disks           List disks, one per line, tab separated: device, bytes,
+#                          model, connection, removable (0/1), and why the disk
+#                          cannot be used (empty if it can).
+#
+# Disk layout (GPT): 1 MiB for GRUB on BIOS machines, a 1 GiB EFI system
+# partition mounted at /boot, and the rest for the system (ext4, inside LUKS2
+# with --encrypt). The disk boots on BIOS and on UEFI machines.
+#
+# With --encrypt, /boot is the one thing left unencrypted: the kernel and the
+# initramfs have to be readable before the passphrase is typed.
+#
+# Lines on standard output that start with "::" are for a program reading along:
+#   ::step N/TOTAL Text      a new step has started
+#   ::percent N              how far the copy has come
+#   ::done                   finished, the disk is ready to boot
+#   ::error Text             what went wrong (the exit status is not 0)
+
+set -euo pipefail
+export LC_ALL=C
+
+LIVE_STAMP=/etc/shadowos/live-iso
+LIVE_PASSWORD_FILE=/etc/shadowos/live-password
+LIVE_USER=shadow
+LOG=/var/log/shadowos-install.log
+LOCK=/run/shadowos-install.lock
+MAPPER=root
+MIN_BYTES=$(( 16 * 1024 * 1024 * 1024 ))
+STEPS=9
+
+# What belongs to the live medium and must not reach the installed system.
+# The live account and the text of /etc/motd are handled in configure_system.
+LIVE_ONLY=(
+    /etc/shadowos/live-iso
+    /etc/shadowos/live-password
+    /etc/sddm.conf.d/live-autologin.conf
+    /etc/polkit-1/rules.d/48-shadowos-live.rules
+    /usr/share/polkit-1/actions/org.shadowcypher.installer.policy
+    /usr/share/applications/install-shadowos.desktop
+    /usr/local/bin/shadowos-install
+    /usr/local/bin/shadowos-installer
+    /usr/local/bin/shadowos-install-to-disk
+)
+
+DISK=""
+USERNAME=""
+ENCRYPT=0
+HOSTNAME_NEW="shadowos"
+TIMEZONE="UTC"
+LOCALE="en_US.UTF-8"
+KEYBOARD="us"
+KERNEL_PARAMS=()
+ASSUME_YES=0
+SECRETS_STDIN=0
+LIST_DISKS=0
+
+USER_PASSWORD=""
+DISK_PASSPHRASE=""
+
+MNT=""
+STEP=0
+FAILED_AT=""
+DIED=0
+TEE_PID=""
+AWAKE_PID=""
+
+say()  { printf '%s\n' "$*"; }
+step() { STEP=$(( STEP + 1 )); FAILED_AT=$1; printf '::step %d/%d %s\n' "$STEP" "$STEPS" "$1"; }
+die()  { DIED=1; printf '::error %s\n' "$*"; exit 1; }
+
+usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# Whether a line is among a command's output. The output is read to its end
+# first: under pipefail, a reader that stops at the first match leaves the
+# writer with a broken pipe, and that failure becomes the answer.
+has_line() {
+    local want=$1
+    shift
+    grep -qxF -- "$want" <<< "$("$@" 2> /dev/null)"
+}
+
+# ── Disks ────────────────────────────────────────────────────────────────────
+
+# The whole disks a device sits on: /dev/sdb1 → /dev/sdb, a LUKS or LVM volume →
+# the disks under it.
+disks_under() {
+    local dev=$1
+    [[ -b "$dev" ]] || return 0
+    lsblk -nrspo NAME,TYPE "$dev" 2>/dev/null | awk '$2 == "disk" || $2 == "rom" { print $1 }'
+}
+
+# The disks the live system itself runs from. With copytoram the medium is free
+# again and may be installed to.
+live_disks() {
+    local mp src
+    for mp in /run/archiso/bootmnt /run/archiso/cowspace; do
+        src=$(findmnt -no SOURCE "$mp" 2>/dev/null) || continue
+        disks_under "$src"
+    done
+    src=$(findmnt -no SOURCE /run/archiso/airootfs 2>/dev/null) || true
+    if [[ "$src" == /dev/loop* ]]; then
+        src=$(losetup -nO BACK-FILE "$src" 2>/dev/null) || true
+        if [[ -n "$src" && -e "$src" ]]; then
+            src=$(findmnt -no SOURCE --target "$src" 2>/dev/null) || true
+            [[ -n "$src" ]] && disks_under "$src"
+        fi
+    fi
+}
+
+candidate_disks() {
+    local name type
+    while read -r name type; do
+        [[ "$type" == disk ]] || continue
+        case "$name" in
+            /dev/zram*|/dev/loop*|/dev/ram*|/dev/fd*|/dev/sr*|/dev/nbd*) continue ;;
+            /dev/mmcblk*boot*|/dev/mmcblk*rpmb*) continue ;;
+        esac
+        echo "$name"
+    done < <(lsblk -dnrpo NAME,TYPE)
+}
+
+# Why a disk cannot be installed to. Prints nothing if it can.
+disk_problem() {
+    local disk=$1 bytes line name mounts type
+    [[ -b "$disk" ]] || { echo "not a disk"; return; }
+    [[ "$(lsblk -dnro TYPE "$disk" 2>/dev/null)" == disk ]] || { echo "not a whole disk"; return; }
+    if has_line "$disk" live_disks; then
+        echo "ShadowOS is running from this disk"; return
+    fi
+    if [[ "$(lsblk -dnro RO "$disk")" == 1 ]]; then
+        echo "read-only"; return
+    fi
+    bytes=$(blockdev --getsize64 "$disk" 2>/dev/null || echo 0)
+    if (( bytes < MIN_BYTES )); then
+        echo "too small (16 GB or more is needed)"; return
+    fi
+    while IFS= read -r line; do
+        name=${line%% *}
+        type=$(lsblk -dnro TYPE "$name" 2>/dev/null || true)
+        mounts=$(lsblk -dnro MOUNTPOINTS "$name" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
+        if [[ -n "$mounts" ]]; then
+            echo "in use: $name is mounted at $mounts"; return
+        fi
+        if [[ "$type" != disk && "$type" != part ]]; then
+            echo "in use: $name is an open $type volume"; return
+        fi
+    done < <(lsblk -nrpo NAME "$disk")
+}
+
+list_disks() {
+    local disk
+    while read -r disk; do
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$disk" \
+            "$(blockdev --getsize64 "$disk" 2>/dev/null || echo 0)" \
+            "$(lsblk -dnro MODEL "$disk" 2>/dev/null | sed 's/\\x20/ /g; s/[[:space:]]\+/ /g; s/^ //; s/ $//')" \
+            "$(lsblk -dnro TRAN "$disk" 2>/dev/null)" \
+            "$(lsblk -dnro RM "$disk" 2>/dev/null)" \
+            "$(disk_problem "$disk")"
+    done < <(candidate_disks)
+}
+
+# Partition N of the disk: /dev/sda2, /dev/nvme0n1p2, /dev/mmcblk0p2.
+partition() {
+    lsblk -nrpo NAME,PARTN "$DISK" | awk -v n="$1" '$2 == n { print $1 }'
+}
+
+# ── Input ────────────────────────────────────────────────────────────────────
+
+parse_args() {
+    while (( $# )); do
+        case "$1" in
+            --disk)         DISK=${2:?--disk needs a device}; shift 2 ;;
+            --username)     USERNAME=${2:?--username needs a name}; shift 2 ;;
+            --hostname)     HOSTNAME_NEW=${2:?--hostname needs a name}; shift 2 ;;
+            --timezone)     TIMEZONE=${2:?--timezone needs a zone}; shift 2 ;;
+            --locale)       LOCALE=${2:?--locale needs a locale}; shift 2 ;;
+            --keyboard)     KEYBOARD=${2:?--keyboard needs a layout}; shift 2 ;;
+            --kernel-param) KERNEL_PARAMS+=("${2:?--kernel-param needs a parameter}"); shift 2 ;;
+            --encrypt)      ENCRYPT=1; shift ;;
+            --yes)          ASSUME_YES=1; shift ;;
+            --secrets-stdin) SECRETS_STDIN=1; shift ;;
+            --list-disks)   LIST_DISKS=1; shift ;;
+            -h|--help)      usage; exit 0 ;;
+            *)              die "unknown option: $1 (see --help)" ;;
+        esac
+    done
+}
+
+read_secrets_stdin() {
+    local line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            user-password=*)   USER_PASSWORD=${line#user-password=} ;;
+            disk-passphrase=*) DISK_PASSPHRASE=${line#disk-passphrase=} ;;
+            '') ;;
+            *) die "standard input: expected user-password=... or disk-passphrase=..." ;;
+        esac
+    done
+}
+
+ask_secret() {
+    local prompt=$1 first second
+    while :; do
+        read -rsp "$prompt: " first < /dev/tty; echo > /dev/tty
+        read -rsp "Again: " second < /dev/tty; echo > /dev/tty
+        if [[ "$first" != "$second" ]]; then
+            echo "They are not the same. Try again." > /dev/tty
+        elif (( ${#first} < 8 )); then
+            echo "Use 8 characters or more." > /dev/tty
+        else
+            REPLY=$first
+            return 0
+        fi
+    done
+}
+
+read_secrets() {
+    if (( SECRETS_STDIN )); then
+        read_secrets_stdin
+    else
+        [[ -t 0 ]] || die "no terminal to ask for the passwords on; use --secrets-stdin"
+        ask_secret "Password for $USERNAME"; USER_PASSWORD=$REPLY
+        if (( ENCRYPT )); then
+            ask_secret "Passphrase for the disk"; DISK_PASSPHRASE=$REPLY
+        fi
+    fi
+    (( ${#USER_PASSWORD} >= 8 )) || die "the account password needs 8 characters or more"
+    if (( ENCRYPT )); then
+        (( ${#DISK_PASSPHRASE} >= 8 )) || die "the disk passphrase needs 8 characters or more"
+    fi
+    return 0
+}
+
+# The console keymap that goes with an XKB layout, from systemd's own table.
+console_keymap() {
+    local layout=$1 variant=${2:-} map=/usr/share/systemd/kbd-model-map found=""
+    if [[ -r "$map" ]]; then
+        found=$(awk -v l="$layout" -v v="${variant:--}" '
+            /^#/ || NF < 4 { next }
+            $2 == l && $4 == v && !exact { exact = $1 }
+            $2 == l && !any { any = $1 }
+            END { print (exact ? exact : any) }' "$map")
+    fi
+    if [[ -z "$found" ]] && has_line "$layout" localectl list-keymaps; then
+        found=$layout
+    fi
+    echo "${found:-us}"
+}
+
+validate() {
+    local problem param
+    [[ -n "$DISK" ]] || die "which disk? Use --disk (and --list-disks to see them)"
+    [[ -n "$USERNAME" ]] || die "which account name? Use --username"
+
+    [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] \
+        || die "the account name must start with a lowercase letter and use only a-z, 0-9, - and _"
+    if [[ "$USERNAME" != "$LIVE_USER" ]] && getent passwd "$USERNAME" > /dev/null; then
+        die "the name $USERNAME is taken by a system account; choose another"
+    fi
+    [[ "$HOSTNAME_NEW" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] \
+        || die "the hostname may use letters, digits and -, and cannot start or end with -"
+    [[ "$TIMEZONE" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/$TIMEZONE" ]] \
+        || die "unknown time zone: $TIMEZONE"
+    [[ "$LOCALE" =~ ^[a-z]{2,3}_[A-Z]{2}\.UTF-8(@[a-z]+)?$ ]] \
+        || die "the locale must look like en_US.UTF-8"
+    grep -qE "^#?${LOCALE//./\\.} UTF-8" /etc/locale.gen \
+        || die "unknown locale: $LOCALE"
+
+    KB_LAYOUT=${KEYBOARD%%:*}
+    KB_VARIANT=""
+    [[ "$KEYBOARD" == *:* ]] && KB_VARIANT=${KEYBOARD#*:}
+    [[ "$KB_LAYOUT" =~ ^[a-z0-9_]+$ ]] || die "unknown keyboard layout: $KB_LAYOUT"
+    has_line "$KB_LAYOUT" localectl list-x11-keymap-layouts \
+        || die "unknown keyboard layout: $KB_LAYOUT"
+    if [[ -n "$KB_VARIANT" ]]; then
+        has_line "$KB_VARIANT" localectl list-x11-keymap-variants "$KB_LAYOUT" \
+            || die "the keyboard layout $KB_LAYOUT has no variant $KB_VARIANT"
+    fi
+    KB_CONSOLE=$(console_keymap "$KB_LAYOUT" "$KB_VARIANT")
+
+    for param in "${KERNEL_PARAMS[@]}"; do
+        [[ "$param" =~ ^[A-Za-z0-9_.,:=/@+-]+$ ]] || die "not a kernel parameter: $param"
+    done
+
+    [[ -b "$DISK" ]] || die "$DISK is not a disk"
+    DISK=$(realpath "$DISK")
+    problem=$(disk_problem "$DISK")
+    [[ -z "$problem" ]] || die "$DISK cannot be used: $problem"
+    [[ ! -e "/dev/mapper/$MAPPER" ]] \
+        || die "an encrypted volume named $MAPPER is already open; close it first (cryptsetup close $MAPPER)"
+    return 0
+}
+
+confirm() {
+    (( ASSUME_YES )) && return 0
+    [[ -t 0 ]] || die "refusing to erase $DISK without --yes"
+    local answer
+    echo
+    lsblk -o NAME,SIZE,MODEL,FSTYPE,LABEL "$DISK" || true
+    echo
+    echo "Everything on $DISK will be erased."
+    read -rp "Type the disk name ($DISK) to go on: " answer
+    [[ "$answer" == "$DISK" ]] || die "not confirmed; nothing was changed"
+}
+
+# ── The image on the live medium ─────────────────────────────────────────────
+
+find_image() {
+    local loop
+    mountpoint -q /run/archiso/airootfs || die "the live system's image is not mounted at /run/archiso/airootfs"
+    loop=$(findmnt -no SOURCE /run/archiso/airootfs)
+    IMAGE=$(losetup -nO BACK-FILE "$loop" 2>/dev/null || true)
+    [[ -n "$IMAGE" && -f "$IMAGE" ]] || IMAGE=$loop
+}
+
+check_image() {
+    local sums
+    [[ -f "$IMAGE" ]] || { say "The image is held in memory; no checksum to compare it with."; return 0; }
+    sums="${IMAGE%.*}.sha512"
+    if [[ ! -f "$sums" ]]; then
+        say "No checksum next to the image; skipping the check."
+        return 0
+    fi
+    ( cd "$(dirname "$IMAGE")" && sha512sum --status -c "$(basename "$sums")" ) \
+        || die "the installation medium is damaged: $(basename "$IMAGE") does not match its checksum. Write the ISO to the medium again."
+    say "The image matches its checksum."
+}
+
+# ── Steps ────────────────────────────────────────────────────────────────────
+
+partition_disk() {
+    local part root_type
+    # Old signatures first, so nothing on the disk is picked up as a RAID
+    # member, an LVM volume or a filesystem later.
+    while read -r part; do
+        wipefs -af "$part" > /dev/null 2>&1 || true
+    done < <(lsblk -nrpo NAME "$DISK" | sort -r)
+    # On an SSD this also hands the old contents back to the drive. Disks that
+    # cannot do it just say so.
+    blkdiscard -f "$DISK" > /dev/null 2>&1 || true
+
+    if (( ENCRYPT )); then
+        root_type=CA7D7CCB-63ED-4C53-861C-1742536059CC   # LUKS
+    else
+        root_type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709   # Linux root, x86-64
+    fi
+    sfdisk --quiet --wipe always --wipe-partitions always "$DISK" <<EOF
+label: gpt
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name="BIOS boot"
+size=1GiB, type=C12A7328-F81E-11D2-BA4B-00A0C93EC93B, name="EFI system"
+type=$root_type, name="ShadowOS"
+EOF
+    partprobe "$DISK" 2>/dev/null || true
+    udevadm settle
+    PART_BOOT=$(partition 2)
+    PART_ROOT=$(partition 3)
+    [[ -b "$PART_BOOT" && -b "$PART_ROOT" ]] || die "the new partitions did not appear on $DISK"
+}
+
+format_disk() {
+    mkfs.fat -F 32 -n BOOT "$PART_BOOT" > /dev/null
+    if (( ENCRYPT )); then
+        say "Encrypting $PART_ROOT (LUKS2, AES-256-XTS, Argon2id)"
+        # printf is part of the shell, so the passphrase is never an argument
+        # of a program and never shows in a process list.
+        printf '%s' "$DISK_PASSPHRASE" | cryptsetup luksFormat --batch-mode --type luks2 \
+            --cipher aes-xts-plain64 --key-size 512 --pbkdf argon2id --key-file=- "$PART_ROOT"
+        printf '%s' "$DISK_PASSPHRASE" | cryptsetup open --key-file=- "$PART_ROOT" "$MAPPER"
+        ROOT_DEV=/dev/mapper/$MAPPER
+        LUKS_UUID=$(blkid -s UUID -o value "$PART_ROOT")
+    else
+        ROOT_DEV=$PART_ROOT
+    fi
+    mkfs.ext4 -q -F -L ShadowOS "$ROOT_DEV"
+    udevadm settle
+    ROOT_UUID=$(blkid -s UUID -o value "$ROOT_DEV")
+    BOOT_UUID=$(blkid -s UUID -o value "$PART_BOOT")
+    [[ -n "$ROOT_UUID" && -n "$BOOT_UUID" ]] || die "could not read the new filesystems' IDs"
+
+    MNT=$(mktemp -d /run/shadowos-install.XXXXXX)
+    mount "$ROOT_DEV" "$MNT"
+}
+
+copy_system() {
+    local line last=-1 status=""
+    # /boot is mounted afterwards: the image has an empty /boot, and unsquashfs
+    # would try to set its owner and mode on the FAT partition.
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^[0-9]+$ ]]; then
+            if (( line != last )); then
+                printf '::percent %d\n' "$line"
+                last=$line
+            fi
+        elif [[ "$line" == unsquashfs-exit=* ]]; then
+            status=${line#unsquashfs-exit=}
+        elif [[ -n "$line" ]]; then
+            say "$line"
+        fi
+    done < <(rc=0; unsquashfs -quiet -percentage -force -dest "$MNT" "$IMAGE" 2>&1 || rc=$?
+             echo; echo "unsquashfs-exit=$rc")
+    [[ "$status" == 0 && -f "$MNT/usr/lib/os-release" ]] \
+        || die "copying the system to the disk failed (unsquashfs: ${status:-no status})"
+
+    mount -o umask=0077 "$PART_BOOT" "$MNT/boot"
+}
+
+# NAME="value" in a shell-style configuration file, replacing the line if there is one.
+set_conf() {
+    local file=$1 key=$2 value=$3 tmp
+    tmp=$(mktemp)
+    awk -v k="$key" -v v="$value" '
+        $0 ~ "^#?[[:space:]]*" k "=" { if (!done) { print k "=\"" v "\""; done = 1 }; next }
+        { print }
+        END { if (!done) print k "=\"" v "\"" }' "$file" > "$tmp"
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+}
+
+remove_live_parts() {
+    local path live_password=""
+    [[ -r "$LIVE_PASSWORD_FILE" ]] && live_password=$(< "$LIVE_PASSWORD_FILE")
+
+    for path in "${LIVE_ONLY[@]}"; do
+        rm -f "$MNT$path"
+    done
+
+    if grep -q "^$LIVE_USER:" "$MNT/etc/passwd"; then
+        userdel --root "$MNT" --force --remove "$LIVE_USER" > /dev/null 2>&1 || true
+    fi
+    grep -q "^$LIVE_USER:" "$MNT/etc/passwd" "$MNT/etc/shadow" \
+        && die "the live account is still in the installed system"
+    [[ ! -e "$MNT/home/$LIVE_USER" ]] || die "the live account's home is still in the installed system"
+
+    # The login message of the live medium shows the live password.
+    if [[ -f "$MNT/etc/motd" ]]; then
+        sed -i -e 's/ — LIVE SESSION//' -e '/Password:/d' -e '/shadowos-install/d' "$MNT/etc/motd"
+    fi
+    if [[ -n "$live_password" ]] && grep -rqF -- "$live_password" "$MNT/etc" 2> /dev/null; then
+        die "the live password is still in the installed system's /etc"
+    fi
+    return 0
+}
+
+configure_system() {
+    local pkgbase dir
+
+    remove_live_parts
+
+    # Kernels. The image has none in /boot; they sit next to their modules.
+    for dir in "$MNT"/usr/lib/modules/*/; do
+        [[ -f "$dir/vmlinuz" && -f "$dir/pkgbase" ]] || continue
+        pkgbase=$(< "$dir/pkgbase")
+        install -m 0644 "$dir/vmlinuz" "$MNT/boot/vmlinuz-$pkgbase"
+    done
+    compgen -G "$MNT/boot/vmlinuz-*" > /dev/null || die "the image has no kernel"
+
+    cat > "$MNT/etc/fstab" <<EOF
+# Written by the ShadowOS installer.
+# <file system>  <dir>  <type>  <options>  <dump>  <pass>
+UUID=$ROOT_UUID  /      ext4  rw,noatime  0 1
+UUID=$BOOT_UUID  /boot  vfat  rw,noatime,fmask=0077,dmask=0077  0 2
+EOF
+
+    # Its own identity, not the image's and not the live session's.
+    tr -d '-' < /proc/sys/kernel/random/uuid > "$MNT/etc/machine-id"
+    chmod 0444 "$MNT/etc/machine-id"
+
+    echo "$HOSTNAME_NEW" > "$MNT/etc/hostname"
+    ln -sfn "/usr/share/zoneinfo/$TIMEZONE" "$MNT/etc/localtime"
+
+    sed -i "s/^#\(${LOCALE//./\\.} UTF-8\)/\1/" "$MNT/etc/locale.gen"
+    echo "LANG=$LOCALE" > "$MNT/etc/locale.conf"
+    if [[ "$LOCALE" != en_US.UTF-8 ]]; then
+        arch-chroot "$MNT" locale-gen > /dev/null
+    fi
+
+    # Keyboard: the console (and with it the passphrase prompt at boot), the
+    # login screen, and the desktop.
+    touch "$MNT/etc/vconsole.conf"
+    sed -i '/^\(KEYMAP\|XKBLAYOUT\|XKBVARIANT\)=/d' "$MNT/etc/vconsole.conf"
+    {
+        echo "KEYMAP=$KB_CONSOLE"
+        echo "XKBLAYOUT=$KB_LAYOUT"
+        [[ -n "$KB_VARIANT" ]] && echo "XKBVARIANT=$KB_VARIANT"
+    } >> "$MNT/etc/vconsole.conf"
+    mkdir -p "$MNT/etc/X11/xorg.conf.d"
+    {
+        echo '# Written by the ShadowOS installer; read by systemd-localed and Xorg.'
+        echo 'Section "InputClass"'
+        echo '        Identifier "system-keyboard"'
+        echo '        MatchIsKeyboard "on"'
+        echo "        Option \"XkbLayout\" \"$KB_LAYOUT\""
+        [[ -n "$KB_VARIANT" ]] && echo "        Option \"XkbVariant\" \"$KB_VARIANT\""
+        echo 'EndSection'
+    } > "$MNT/etc/X11/xorg.conf.d/00-keyboard.conf"
+
+    # The account.
+    useradd --root "$MNT" --create-home --user-group \
+        --groups wheel,audio,video,storage,network --shell /usr/bin/zsh "$USERNAME" \
+        || die "could not create the account $USERNAME"
+    printf '%s:%s\n' "$USERNAME" "$USER_PASSWORD" | chpasswd --root "$MNT" \
+        || die "could not set the password for $USERNAME"
+    grep -q "^$USERNAME:\\\$" "$MNT/etc/shadow" || die "the account $USERNAME has no password"
+
+    # pacman: the image has no keyring and no mirror switched on.
+    if ! grep -q '^Server' "$MNT/etc/pacman.d/mirrorlist" 2> /dev/null; then
+        sed -i '/^## Worldwide/,/^$/ s/^#Server/Server/' "$MNT/etc/pacman.d/mirrorlist"
+    fi
+}
+
+build_initramfs() {
+    local hooks="base systemd shadowos-credentials keyboard sd-vconsole plymouth microcode modconf kms block"
+    (( ENCRYPT )) && hooks+=" sd-encrypt"
+    hooks+=" filesystems fsck"
+    # dmi-sysfs: with it systemd can read, this early, what a hypervisor hands a
+    # virtual machine in its firmware tables (systemd credentials), such as the
+    # passphrase of an encrypted disk. A computer's own firmware holds none.
+    # systemd loads the module itself. It is named in a hook, and not under
+    # MODULES, for the question mark: one of the two kernels has it built in,
+    # and mkinitcpio would copy a name under MODULES, question mark and all, to
+    # the list of modules to load at every start, where no module answers to it.
+    install -d -m 0755 "$MNT/etc/initcpio/install"
+    cat > "$MNT/etc/initcpio/install/shadowos-credentials" << 'EOF'
+#!/bin/bash
+# Written by the ShadowOS installer.
+
+build() {
+    add_module 'dmi-sysfs?'
+}
+
+help() {
+    cat << HELPEOF
+Adds the module systemd reads a virtual machine's credentials with: what its
+hypervisor hands it in the firmware tables, such as a disk's passphrase.
+HELPEOF
+}
+EOF
+    chmod 0644 "$MNT/etc/initcpio/install/shadowos-credentials"
+    # No autodetect: the initramfs holds every storage and keyboard driver, as
+    # the live medium's does, so the disk also boots in another machine.
+    cat > "$MNT/etc/mkinitcpio.conf" <<EOF
+# Written by the ShadowOS installer.
+MODULES=()
+BINARIES=()
+FILES=()
+HOOKS=($hooks)
+EOF
+    # One image per kernel, built from the file above. An image made on
+    # archiso's own profile carries presets and a drop-in that build a boot
+    # image for the live medium; those must not decide what this disk gets.
+    # There is no second "fallback" image: without autodetect it would be the
+    # same one again, and /boot has room for one per kernel.
+    local kernel name
+    rm -f "$MNT"/etc/mkinitcpio.conf.d/archiso.conf
+    for kernel in "$MNT"/boot/vmlinuz-*; do
+        name=${kernel##*/vmlinuz-}
+        cat > "$MNT/etc/mkinitcpio.d/$name.preset" <<EOF
+# mkinitcpio preset file for the '$name' package, written by the ShadowOS installer
+
+ALL_kver="/boot/vmlinuz-$name"
+
+PRESETS=('default')
+
+default_image="/boot/initramfs-$name.img"
+EOF
+    done
+    # Built on the disk, not in memory: the files of one image come to most of
+    # a gigabyte before they are packed, and arch-chroot's /tmp is memory.
+    arch-chroot "$MNT" env TMPDIR=/var/tmp mkinitcpio -P
+    for kernel in "$MNT"/boot/vmlinuz-*; do
+        [[ -s "$MNT/boot/initramfs-${kernel##*/vmlinuz-}.img" ]] \
+            || die "no initramfs was built for ${kernel##*/}; see $LOG"
+    done
+}
+
+install_bootloader() {
+    local grub="$MNT/etc/default/grub" cmdline current
+
+    if (( ENCRYPT )); then
+        # Without the second parameter, systemd waits 90 seconds for the
+        # unlocked volume and then gives up on starting: anyone who takes
+        # longer than that over the passphrase lands in an emergency mode
+        # that, with root locked, offers nothing but Enter.
+        set_conf "$grub" GRUB_CMDLINE_LINUX \
+            "rd.luks.name=$LUKS_UUID=$MAPPER rootflags=x-systemd.device-timeout=0"
+    fi
+    if (( ${#KERNEL_PARAMS[@]} )); then
+        current=$(. "$grub"; printf '%s' "${GRUB_CMDLINE_LINUX_DEFAULT:-}")
+        cmdline="$current ${KERNEL_PARAMS[*]}"
+        set_conf "$grub" GRUB_CMDLINE_LINUX_DEFAULT "${cmdline# }"
+    fi
+    # GRUB's "recovery mode" entries start a root shell that asks for root's
+    # password. Root has none here, so they lead nowhere.
+    set_conf "$grub" GRUB_DISABLE_RECOVERY "true"
+    # The hardened kernel is the one that boots unless another is picked.
+    if [[ -f "$MNT/boot/vmlinuz-linux-hardened" ]]; then
+        set_conf "$grub" GRUB_TOP_LEVEL "/boot/vmlinuz-linux-hardened"
+    fi
+
+    if [[ -d "$MNT/usr/share/grub/themes/shadowos" ]]; then
+        mkdir -p "$MNT/boot/grub/themes"
+        cp -r "$MNT/usr/share/grub/themes/shadowos" "$MNT/boot/grub/themes/"
+    fi
+
+    # BIOS machines start GRUB from the disk's first sectors and the 1 MiB partition.
+    arch-chroot "$MNT" grub-install --target=i386-pc --boot-directory=/boot "$DISK"
+
+    # UEFI machines start it from the EFI system partition. The copy at
+    # EFI/BOOT is the one firmware looks for when it has no boot entry, which
+    # is the case after installing from a BIOS-booted medium or moving the disk.
+    arch-chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot \
+        --boot-directory=/boot --removable --no-nvram
+    if [[ -d /sys/firmware/efi/efivars ]]; then
+        arch-chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot \
+            --boot-directory=/boot --bootloader-id=ShadowOS \
+            || say "The firmware did not take a boot entry; the disk still boots through EFI/BOOT."
+    else
+        arch-chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot \
+            --boot-directory=/boot --bootloader-id=ShadowOS --no-nvram
+    fi
+
+    arch-chroot "$MNT" grub-mkconfig -o /boot/grub/grub.cfg
+    grep -q 'vmlinuz-linux' "$MNT/boot/grub/grub.cfg" || die "GRUB found no kernel to boot; see $LOG"
+}
+
+init_package_keys() {
+    # Without these pacman can verify nothing, so it installs and updates nothing.
+    arch-chroot "$MNT" pacman-key --init
+    arch-chroot "$MNT" pacman-key --populate
+}
+
+check_result() {
+    local file
+    for file in \
+        /boot/grub/grub.cfg \
+        /boot/grub/i386-pc/core.img \
+        /boot/EFI/BOOT/BOOTX64.EFI \
+        /boot/EFI/ShadowOS/grubx64.efi \
+        /etc/fstab /etc/machine-id \
+        "/home/$USERNAME/.zshrc"
+    do
+        [[ -s "$MNT$file" ]] || die "the installed system is missing $file"
+    done
+    for file in "${LIVE_ONLY[@]}"; do
+        [[ ! -e "$MNT$file" ]] || die "$file is still in the installed system"
+    done
+    return 0
+}
+
+unmount_target() {
+    [[ -n "$MNT" ]] || return 0
+    sync
+    if mountpoint -q "$MNT"; then
+        umount -R "$MNT" || { sleep 2; umount -R "$MNT"; }
+    fi
+    rmdir "$MNT" 2> /dev/null || true
+    MNT=""
+    if [[ -e "/dev/mapper/$MAPPER" ]] && (( ENCRYPT )); then
+        cryptsetup close "$MAPPER"
+    fi
+}
+
+# While the disk is being written the machine must not go to sleep, and the
+# live session must not lock itself: its password is one nobody chose. The
+# hold ends with this process.
+stay_awake() {
+    command -v systemd-inhibit > /dev/null || return 0
+    systemd-inhibit --what=idle:sleep:shutdown:handle-lid-switch --mode=block \
+        --who="ShadowOS installer" --why="Installing ShadowOS to $DISK" \
+        sleep infinity > /dev/null 2>&1 < /dev/null &
+    AWAKE_PID=$!
+}
+
+on_exit() {
+    local status=$?
+    trap - EXIT
+    if [[ -n "$AWAKE_PID" ]]; then
+        # The sleep it holds the machine awake for, then the holder itself.
+        pkill -P "$AWAKE_PID" 2> /dev/null || true
+        kill "$AWAKE_PID" 2> /dev/null || true
+    fi
+    if (( status != 0 )); then
+        if (( ! DIED )) && [[ -n "$FAILED_AT" ]]; then
+            printf '::error "%s" did not finish. The log is %s\n' "$FAILED_AT" "$LOG"
+        fi
+        set +e
+        if [[ -n "$MNT" ]]; then
+            mountpoint -q "$MNT" && umount -R "$MNT" 2> /dev/null
+            rmdir "$MNT" 2> /dev/null
+        fi
+        if (( ENCRYPT )) && [[ -n "${PART_ROOT:-}" && -e "/dev/mapper/$MAPPER" ]]; then
+            cryptsetup close "$MAPPER" 2> /dev/null
+        fi
+    fi
+    # Let the log writer take the last lines before this process is gone, so a
+    # program reading along does not lose them.
+    if [[ -n "$TEE_PID" ]]; then
+        exec >&- 2>&-
+        wait "$TEE_PID" 2> /dev/null
+    fi
+    exit "$status"
+}
+
+# ── Main ─────────────────────────────────────────────────────────────────────
+
+main() {
+    parse_args "$@"
+
+    if (( LIST_DISKS )); then
+        list_disks
+        exit 0
+    fi
+
+    (( EUID == 0 )) || die "this has to run as root"
+    [[ -e "$LIVE_STAMP" ]] || die "this runs from the ShadowOS live medium only"
+
+    validate
+    read_secrets
+    find_image
+    confirm
+
+    exec 9> "$LOCK"
+    flock -n 9 || die "an installation is already running"
+    exec > >(tee -a "$LOG") 2>&1
+    TEE_PID=$!
+    trap on_exit EXIT
+    stay_awake
+    say "ShadowOS installation to $DISK, started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+    step "Checking the installation medium"
+    check_image
+
+    step "Partitioning $DISK"
+    partition_disk
+
+    if (( ENCRYPT )); then step "Encrypting and formatting"; else step "Formatting"; fi
+    format_disk
+
+    step "Copying the system"
+    copy_system
+
+    step "Setting up the system and your account"
+    configure_system
+
+    step "Building the boot image"
+    build_initramfs
+
+    step "Installing the boot loader"
+    install_bootloader
+
+    step "Preparing package updates"
+    init_package_keys
+
+    step "Finishing"
+    check_result
+    say "Installed to $DISK, finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    install -m 0600 "$LOG" "$MNT/var/log/shadowos-install.log"
+    unmount_target
+    FAILED_AT=""
+    printf '::done\n'
+}
+
+main "$@"

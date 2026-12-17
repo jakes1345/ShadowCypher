@@ -31,7 +31,6 @@ required=(
   "$AIRFS/etc/os-release"
   "$AIRFS/etc/hostname"
   "$AIRFS/etc/sysctl.d/99-shadowos.conf"
-  "$AIRFS/etc/systemd/system/shadowos-firstboot.service"
   "$AIRFS/etc/systemd/system/shadowos-mac-randomize.service"
   "$AIRFS/etc/skel/.config/hypr/hyprland.lua"
   "$AIRFS/etc/skel/.config/hypr/hyprlock.conf"
@@ -84,7 +83,6 @@ section "3. JSON CONFIG VALIDATION"
 json_files=(
   "$AIRFS/etc/skel/.config/waybar/config.jsonc"
   "$AIRFS/etc/fastfetch/shadowos.jsonc"
-  "$AIRFS/etc/shadowos/install/archinstall.json"
 )
 for f in "${json_files[@]}"; do
   [[ -f "$f" ]] || continue
@@ -277,7 +275,7 @@ for b in "$AIRFS"/usr/local/bin/*; do
   if [[ -x "$b" ]] || head -1 "$b" 2>/dev/null | grep -q '^#!'; then
     pass "$(basename "$b")"
   else
-    warn "$(basename "$b") — not executable, but customize_airootfs.sh sets +x"
+    warn "$(basename "$b") — not executable, and no script: nothing can start it"
   fi
 done
 
@@ -345,7 +343,7 @@ if [[ -f "$ca" ]]; then
   for svc in $(grep -oE 'systemctl enable [a-z][a-zA-Z0-9_-]+\.service' "$ca" | awk '{print $3}'); do
     # Built-in package services
     case "$svc" in
-      NetworkManager.service|sddm.service|nftables.service|apparmor.service|fail2ban.service|systemd-timesyncd.service|bluetooth.service|sshd.service|dnscrypt-proxy.service|docker.service|udisks2.service|power-profiles-daemon.service|tlp.service|gamemoded.service|cpupower.service|usbguard.service|auditd.service|cups.service)
+      NetworkManager.service|sddm.service|nftables.service|apparmor.service|systemd-timesyncd.service|bluetooth.service|sshd.service|dnscrypt-proxy.service|docker.service|udisks2.service|power-profiles-daemon.service|tlp.service|gamemoded.service|cpupower.service|auditd.service|cups.service)
         pass "service enabled: $svc (provided by a listed package)" ;;
       *)
         if [[ -f "$AIRFS/etc/systemd/system/$svc" ]]; then
@@ -355,16 +353,17 @@ if [[ -f "$ca" ]]; then
         fi ;;
     esac
   done
+  # USBGuard is started by privacy and ghost mode. Enabled at boot it would
+  # block every USB device plugged into a normal desktop.
+  if grep -qE '^[[:space:]]*systemctl enable usbguard' "$ca"; then
+    fail "customize_airootfs.sh starts USBGuard at boot"
+  else
+    pass "USBGuard is not started at boot (privacy and ghost mode start it)"
+  fi
   if grep -qE 'chage -d 0 shadow' "$ca"; then
     fail "customize_airootfs.sh forces shadow password expiry (SDDM login breaks)"
   else
     pass "demo user shadow not forced to expire password at image build"
-  fi
-  if [[ -f "$AIRFS/usr/local/bin/shadowos-live-login-fix.sh" ]] && \
-     [[ -f "$AIRFS/etc/systemd/system/shadowos-live-login-fix.service" ]]; then
-    pass "live SDDM login fix shipped (shadowos-live-login-fix.service)"
-  else
-    warn "missing shadowos-live-login-fix (live ISO SDDM may fail if password expires)"
   fi
 fi
 
@@ -417,9 +416,22 @@ fi
 section "17. WALLPAPER UNIQUENESS"
 md5s=$(find "$AIRFS/usr/share/backgrounds/shadowos" -maxdepth 1 -name 'shadowos-*-1920x1080.png' -exec md5sum {} \; | awk '{print $1}' | sort | uniq -d)
 if [[ -z "$md5s" ]]; then
-  pass "all 12 desktop wallpapers are unique"
+  pass "all $(find "$AIRFS/usr/share/backgrounds/shadowos" -maxdepth 1 -name 'shadowos-*-1920x1080.png' | wc -l) desktop wallpapers are unique"
 else
   fail "duplicate wallpaper content detected: $md5s"
+fi
+# Every picture the desktop, the lock screen and the modes name has to be there.
+named=$({ grep -ohE '/usr/share/backgrounds/shadowos/[^"[:space:]]+\.png' \
+              "$AIRFS/etc/skel/.config/hypr/hyprpaper.conf" "$AIRFS/etc/skel/.config/hypr/hyprlock.conf"
+          grep -oE '"shadowos-[^"]+\.png"' "$AIRFS/usr/local/bin/shadow-mode" | tr -d '"' \
+              | sed 's|^|/usr/share/backgrounds/shadowos/|'; } | sort -u)
+missing=0
+while IFS= read -r picture; do
+  [[ -z "$picture" ]] && continue
+  [[ -f "$AIRFS$picture" ]] || { fail "named but not in the image: $picture"; ((missing++)); }
+done <<< "$named"
+if [[ "$missing" == 0 && -n "$named" ]]; then
+  pass "the $(wc -l <<< "$named") wallpapers the desktop, the lock screen and the modes name are in the image"
 fi
 
 # ── 18. CSS validation (waybar style + others) ─────────────────────────────
@@ -432,22 +444,27 @@ for css in "$AIRFS"/etc/skel/.config/waybar/style.css "$AIRFS"/etc/skel/.config/
   [[ "$open" == "$close" ]] && pass "$(basename "$css"): braces ($open/$close)" || fail "$(basename "$css"): unmatched braces"
 done
 
-# ── 19. Calamares config — required fields ────────────────────────────────
-section "19. CALAMARES CONFIG"
-cs="$AIRFS/etc/calamares/settings.conf"
-if [[ -f "$cs" ]]; then
-  for key in modules-search instances sequence branding; do
-    if grep -qE "^${key}:" "$cs"; then
-      pass "settings.conf has $key:"
-    else
-      warn "settings.conf missing $key:"
-    fi
-  done
-fi
-bd="$AIRFS/etc/calamares/branding/shadowos/branding.desc"
-if [[ -f "$bd" ]]; then
-  grep -qE 'componentName:.*shadowos' "$bd" && pass "branding.desc identifies as shadowos" || warn "branding.desc componentName unclear"
-fi
+# ── 19. Installer — its parts are all there ───────────────────────────────
+section "19. INSTALLER"
+for f in \
+  usr/local/bin/shadowos-install \
+  usr/local/bin/shadowos-install-to-disk \
+  usr/share/applications/install-shadowos.desktop \
+  usr/share/polkit-1/actions/org.shadowcypher.installer.policy \
+  etc/polkit-1/rules.d/48-shadowos-live.rules \
+  etc/sddm.conf.d/live-autologin.conf
+do
+  [[ -f "$AIRFS/$f" ]] && pass "$f" || fail "missing: $f"
+done
+# Each of these exists on the live medium only; the installer has to know.
+for f in \
+  /etc/sddm.conf.d/live-autologin.conf \
+  /etc/polkit-1/rules.d/48-shadowos-live.rules \
+  /usr/share/applications/install-shadowos.desktop
+do
+  grep -qxF "    $f" "$AIRFS/usr/local/bin/shadowos-install-to-disk" \
+    && pass "the installer leaves out $f" || fail "the installer would copy $f to the disk"
+done
 
 # ── 20. os-release identification ──────────────────────────────────────────
 section "20. OS IDENTITY"
@@ -514,7 +531,7 @@ declare -A categories=(
   [desktop]="hyprland waybar wofi sddm foot"
   [dev]="git neovim"
   [pentest]="nmap wireshark-qt"
-  [security]="tor nftables apparmor fail2ban"
+  [security]="tor nftables apparmor usbguard"
 )
 for cat_name in "${!categories[@]}"; do
   missing=""
@@ -530,11 +547,12 @@ for cat_name in "${!categories[@]}"; do
   fi
 done
 
-browser_firstboot="$AIRFS/usr/local/bin/shadowos-firstboot"
-if grep -Eq 'pacman -S .*librewolf|pacman -S .*chromium' "$browser_firstboot" 2>/dev/null; then
-  pass "browser bootstrap configured"
+# The browser is on the image, from Arch's repository like everything else.
+# Nothing installs it afterwards.
+if grep -qx 'librewolf' "$pl"; then
+  pass "the browser (librewolf) is on the image"
 else
-  fail "browser bootstrap missing from shadowos-firstboot"
+  fail "no browser on the image: librewolf is not in packages.x86_64"
 fi
 
 # ── 25. Hyprland: all bound binaries are realistic ────────────────────────
@@ -568,6 +586,41 @@ if [[ -f "$hp" ]]; then
     fi
   done
 fi
+
+# ── 26. The living background — its parts are all there ───────────────────
+section "26. LIVING BACKGROUND"
+sky_src="$HERE/sky"
+for f in CMakeLists.txt src/main.cpp protocol/wlr-layer-shell-unstable-v1.xml tests/tests.cpp; do
+  [[ -f "$sky_src/$f" ]] && pass "sky/$f" || fail "missing: sky/$f"
+done
+wpl="$AIRFS/usr/local/bin/shadowos-wallpaper"
+[[ -f "$wpl" ]] && pass "usr/local/bin/shadowos-wallpaper" || fail "missing: usr/local/bin/shadowos-wallpaper"
+# The package shadowos-sky installs it, in /usr/bin. The launcher names it
+# beside the scripts in /usr/local/bin, and the packages move every such path
+# to /usr/bin (packaging/arch/airootfs.sh): named anywhere else, it would not
+# be found on the image.
+sky_bin=$(sed -n 's/^SKY=//p' "$wpl" 2>/dev/null)
+[[ "$sky_bin" == /usr/local/bin/shadowos-sky ]] \
+  && pass "the launcher starts $sky_bin, which the packages make /usr/bin/shadowos-sky" \
+  || fail "shadowos-wallpaper has to start /usr/local/bin/shadowos-sky, and names: ${sky_bin:-nothing}"
+[[ -f "$HERE/../packaging/arch/shadowos-sky/PKGBUILD" ]] \
+  && pass "packaging/arch/shadowos-sky builds it" || fail "missing: packaging/arch/shadowos-sky/PKGBUILD"
+grep -qx 'shadowos-sky' "$PROFILE/packages.x86_64" \
+  && pass "the image installs shadowos-sky" || fail "shadowos-sky is not in the package list"
+# Where it cannot run, a still picture is drawn: by hyprpaper, or by swaybg
+# where there is no graphics card.
+for pkg in hyprpaper swaybg; do
+  grep -qx "$pkg" "$PROFILE/packages.x86_64" && pass "still picture: $pkg is in the package list" || fail "$pkg is not in the package list"
+done
+# It has to be possible to turn it off: from the keyboard, and for good.
+for lua in "$AIRFS/etc/skel/.config/hypr/hyprland.lua" "$AIRFS/etc/shadowos/desktop/hyprland.lua"; do
+  grep -qF '"/usr/local/bin/shadowos-wallpaper toggle"' "$lua" \
+    && pass "a key turns it off and on: ${lua#"$AIRFS"/}" || fail "no key for shadowos-wallpaper toggle in ${lua#"$AIRFS"/}"
+done
+for word in live calm still toggle status; do
+  grep -qE "^[[:space:]]*([a-z|]*\|)?${word}(\|[a-z|]*)?\)" "$wpl" \
+    && pass "shadowos-wallpaper $word" || fail "shadowos-wallpaper has no '$word'"
+done
 
 # ── Summary ────────────────────────────────────────────────────────────────
 echo

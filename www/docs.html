@@ -195,7 +195,7 @@ if (!constantTimeEqual(sig, expected)) throw new Error('invalid signature');</co
             <tr><td>POST /v1/teams/invite</td><td>Invite member by email (body: team_id, email)</td></tr>
             <tr><td>GET /v1/teams/invites</td><td>List pending invites for me</td></tr>
             <tr><td>POST /v1/teams/accept</td><td>Accept invite (body: team_id)</td></tr>
-            <tr><td>POST /v1/teams/leave</td><td>Leave team (body: team_id)</td></tr>
+            <tr><td>DELETE /v1/teams/leave</td><td>Leave team (body: team_id)</td></tr>
         </tbody>
     </table>
     <p>Members of an Operator team automatically inherit Operator-tier features.</p>

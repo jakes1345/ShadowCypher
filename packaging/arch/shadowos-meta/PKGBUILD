@@ -7,7 +7,10 @@ arch=('any')
 url="https://shadowcypher.site"
 license=('MIT')
 
-# Our own packages
+# What turns an Arch system into ShadowOS: ShadowOS's own packages, and the
+# programs from Arch's repositories they are set up around. Every name below
+# is also on the image (shadowos/profile/packages.x86_64); validate.sh checks
+# that, so this package cannot bring in something the image was not given.
 depends=(
     'shadowos-keyring'
     'shadowos-mirrorlist'
@@ -15,14 +18,11 @@ depends=(
     'shadowos-branding'
     'shadowos-tools'
     'shadowos-hyprland-config'
-    'shadowos-firefox-config'
     'shadowos-fastfetch'
     'shadowcypher'
+    'shadowos-sky'
 
-    # Core upstream (Arch core/extra/multilib/blackarch)
-    # — see shadowos/profile/packages.x86_64 for the full list; this meta
-    # picks the unconditional dependencies. ISO build will install meta + a
-    # few extras from packages.x86_64.
+    # System
     'linux-hardened'
     'linux-firmware'
     'plymouth'
@@ -32,18 +32,15 @@ depends=(
     'iwd'
     'tor'
     'apparmor'
-    'ufw'
-    'fail2ban'
     'macchanger'
 
-    # Desktop core
+    # Desktop
     'hyprland'
     'waybar'
     'wofi'
     'mako'
     'foot'
     'sddm'
-    'thunar'
     'ttf-jetbrains-mono-nerd'
 
     # Audio
@@ -52,31 +49,23 @@ depends=(
     'wireplumber'
 
     # Apps
-    'firefox'
+    'librewolf'
     'fastfetch'
     'zsh'
     'starship'
 
-    # Security tooling
+    # Network tools
     'nmap'
     'wireshark-qt'
-    'metasploit'
 
     # Updates
     'pacman-contrib'
 )
 
-# Optional: install gaming and dev stacks as separate meta-packages users opt into
 optdepends=(
-    'steam: gaming via Steam'
-    'lutris: gaming via Lutris'
-    'gamemode: per-process performance tuning'
-    'mangohud: in-game performance overlay'
+    'shadowos-firefox-config: the hardened browser profile, for Firefox instead of LibreWolf'
     'distrobox: run other distros as containers'
-    'code: VSCode editor'
-    'docker: containers'
-    'rustscan: faster nmap'
-    'ffuf: web fuzzer'
+    'docker: containers (dev mode starts it)'
 )
 
 package() {
