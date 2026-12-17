@@ -7,11 +7,24 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent WebSockets)
-find_package(OpenSSL REQUIRED)
+# The desktop app needs Widgets, WebSockets and OpenSSL. The network box
+# (ShadowCypher Guard, for a Raspberry Pi) needs only Qt Core and Network:
+# build it alone with -DSHADOWCYPHER_DESKTOP=OFF.
+option(SHADOWCYPHER_DESKTOP "Build the desktop app and its daemon" ON)
+option(SHADOWCYPHER_GUARD "Build shadowcypher-guard, the network box service" ${UNIX})
+
 include(CTest)
 include(GNUInstallDirs)
 add_subdirectory(core)
+if(SHADOWCYPHER_GUARD AND NOT APPLE)
+    add_subdirectory(guard)
+endif()
+if(NOT SHADOWCYPHER_DESKTOP)
+    return()
+endif()
+
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent WebSockets)
+find_package(OpenSSL REQUIRED)
 add_subdirectory(daemon)
 
 qt_add_executable(shadowcypher

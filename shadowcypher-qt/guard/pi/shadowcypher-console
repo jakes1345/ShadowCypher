@@ -1,0 +1,15 @@
+#!/bin/bash
+# Shows the guard's status page on the box's own screen: where the dashboard
+# is, the certificate fingerprint to check, and the setup code until a
+# password is set. Redrawn every few seconds, so it follows address changes.
+setterm --blank 0 --cursor off 2>/dev/null
+last=""
+while true; do
+    now="$(cat /run/shadowcypher/console.txt 2>/dev/null || printf '\n  ShadowCypher Guard is starting...\n')"
+    if [[ "$now" != "$last" ]]; then
+        clear
+        printf '%s\n' "$now"
+        last="$now"
+    fi
+    sleep 5
+done
