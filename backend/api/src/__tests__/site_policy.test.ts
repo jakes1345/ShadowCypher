@@ -53,6 +53,10 @@ function scriptsLoadedBySite(): { page: string; path: string }[] {
     for (const m of html.matchAll(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi)) found.push({ page, path: m[1] });
     for (const m of html.matchAll(/serviceWorker\s*\.\s*register\(\s*["']([^"']+)["']/g)) found.push({ page, path: m[1] });
   }
+  for (const name of readdirSync(join(WWW, "js")).filter((n) => n.endsWith(".js"))) {
+    const src = readFileSync(join(WWW, "js", name), "utf8");
+    for (const m of src.matchAll(/serviceWorker\s*\.\s*register\(\s*["']([^"']+)["']/g)) found.push({ page: `/js/${name}`, path: m[1] });
+  }
   return found;
 }
 
@@ -86,8 +90,94 @@ describe("the live site's script policy", () => {
     expect(sources).not.toContain(LIVE);
     expect(sources).not.toContain(`${LIVE}/`);
     expect(sources.filter((s) => s.startsWith("http") && !s.startsWith(`${LIVE}/`))).toEqual([]);
-    // The web app has inline scripts and loads WebAssembly, so both of these must stay.
-    expect(sources).toContain("'unsafe-inline'");
+    // The web app loads WebAssembly (Argon2), so this one must stay.
     expect(sources).toContain("'wasm-unsafe-eval'");
+    expect(sources).not.toContain("'unsafe-inline'");
+  });
+});
+
+/** Every Content-Security-Policy line in www/_headers. */
+function allPolicies(): string[] {
+  return readFileSync(join(WWW, "_headers"), "utf8")
+    .split("\n")
+    .map((l) => /^\s+Content-Security-Policy:\s*(.+)$/.exec(l)?.[1])
+    .filter((p): p is string => !!p);
+}
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/** Handler keys registered with ScOn.add in www/js/*-handlers.js. */
+function registeredHandlers(): Set<string> {
+  const keys = new Set<string>();
+  const dir = join(WWW, "js");
+  for (const name of readdirSync(dir).filter((n) => n.endsWith("-handlers.js"))) {
+    const src = readFileSync(join(dir, name), "utf8");
+    for (const m of src.matchAll(/^\s+("(?:[^"\\]|\\.)*"): function/gm)) keys.add(JSON.parse(m[1]));
+  }
+  return keys;
+}
+
+/** Every literal data-on-* value, in pages and in markup the scripts build. */
+function handlerAttributes(): { where: string; code: string }[] {
+  const found: { where: string; code: string }[] = [];
+  for (const file of htmlFiles(WWW)) {
+    const html = readFileSync(file, "utf8");
+    for (const m of html.matchAll(/\sdata-on-[a-z]+\s*=\s*(["'])(.*?)\1/gs)) {
+      found.push({ where: file.slice(WWW.length), code: decodeEntities(m[2]) });
+    }
+  }
+  const dir = join(WWW, "js");
+  for (const name of readdirSync(dir).filter((n) => n.endsWith(".js") && n !== "on.js")) {
+    const src = readFileSync(join(dir, name), "utf8");
+    for (const m of src.matchAll(/data-on-[a-z]+=(\\?")(.*?)\1/g)) {
+      found.push({ where: `/js/${name}`, code: m[2].replace(/\\'/g, "'") });
+    }
+  }
+  return found;
+}
+
+describe("no inline JavaScript", () => {
+  it("no policy allows inline scripts", () => {
+    for (const policy of allPolicies()) {
+      const scriptSrc = policy.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src ")) ?? "";
+      expect(scriptSrc, policy).not.toContain("'unsafe-inline'");
+    }
+  });
+
+  it("pages have no inline scripts or on* attributes", () => {
+    const offenders: string[] = [];
+    for (const file of htmlFiles(WWW)) {
+      const html = readFileSync(file, "utf8");
+      const page = file.slice(WWW.length);
+      for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+        if (/\ssrc\s*=/.test(m[1]) || /type\s*=\s*["']application\/ld\+json/.test(m[1])) continue;
+        if (m[2].trim()) offenders.push(`${page}: inline <script>`);
+      }
+      for (const m of html.matchAll(/<[a-z][^>]*?\son[a-z]+\s*=/gi)) offenders.push(`${page}: ${m[0].slice(0, 80)}`);
+    }
+    expect(offenders, "move it to a file in www/js/, or use data-on-* (see www/js/on.js)").toEqual([]);
+  });
+
+  it("scripts don't build markup with on* attributes", () => {
+    const dir = join(WWW, "js");
+    const offenders = readdirSync(dir)
+      .filter((n) => n.endsWith(".js") && n !== "on.js")
+      .flatMap((n) => [...readFileSync(join(dir, n), "utf8").matchAll(/(?<![\w-])on[a-z]+=\\?["']/g)].map(() => n));
+    expect(offenders, "use data-on-* (see www/js/on.js)").toEqual([]);
+  });
+
+  it("every data-on-* value has a registered handler", () => {
+    const keys = registeredHandlers();
+    const attrs = handlerAttributes();
+    expect(attrs.length).toBeGreaterThan(100);
+    const missing = attrs.filter((a) => !keys.has(a.code)).map((a) => `${a.where}: ${a.code}`);
+    expect(missing, "add it to the page's www/js/*-handlers.js").toEqual([]);
   });
 });

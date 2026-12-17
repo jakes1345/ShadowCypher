@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ShadowOS AI Setup — pulls and registers local models via Ollama
-# Called by shadowos-firstboot after network is confirmed up.
+# Run it yourself when you want local AI models: sudo shadowos-ai-setup
 set -u
 
 LOG=/var/log/shadowos-ai-setup.log
@@ -9,7 +9,7 @@ MODELS_DIR=/usr/share/shadowcypher/models
 
 mkdir -p "$(dirname "$STAMP")"
 
-# Log to file AND stdout (→ journald; watch with: journalctl -f -u shadowos-firstboot)
+# Log to file AND stdout
 exec > >(tee -a "$LOG") 2>&1
 
 # Never pull models on the live ISO — GB-scale downloads into RAM = OOM.

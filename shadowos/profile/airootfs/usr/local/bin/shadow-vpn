@@ -1,0 +1,1228 @@
+#!/usr/bin/env bash
+# shadow-vpn — which VPN providers ShadowOS will set up, and tunnels that cannot leak.
+#
+#   shadow-vpn list                   every provider on record, by verdict
+#   shadow-vpn why <provider>         what is on record about one, with sources
+#   shadow-vpn criteria               how the verdicts are reached
+#   shadow-vpn check <file>           whose configuration a file is, and the verdict
+#   shadow-vpn import <file> [name]   check a WireGuard configuration, then install it
+#   shadow-vpn forget <name>          remove one that was installed
+#   shadow-vpn up [name] [--lan]      connect; nothing leaves except through the tunnel
+#   shadow-vpn down                   disconnect
+#   shadow-vpn status                 what is installed, connected and locked
+#   shadow-vpn lock on|off            stay closed while no tunnel is up, restarts included
+#
+# A VPN does not make you anonymous. It moves what your internet provider
+# could see to the VPN company instead, and "we keep no logs" is that
+# company's promise about itself. Some have kept it when police took their
+# servers. Others handed over the logs they said they did not have, sold what
+# their users did, or left it all in an open database.
+#
+# The record of each is in /usr/share/shadowos/vpn/providers.json, every entry
+# with the date and a source. There are three verdicts:
+#
+#   vetted    the evidence backs the promise
+#   caution   no record of betraying users, but something you should know first
+#   avoid     on record for logging, selling, leaking, or hiding who owns them
+#
+# "import" takes the WireGuard file a provider gives you and installs it for
+# "up". It will not install one from a provider marked avoid, and it removes
+# any commands the file would have run as root.
+#
+# "up" connects and locks: from then on the only things that leave this
+# machine are what goes through the tunnel and the tunnel's own packets to its
+# server. IPv6 the tunnel does not carry, name lookups sent to the local
+# network, and anything a program sends after the tunnel has dropped are
+# refused, not sent in the clear. "down" disconnects and opens up again.
+# "lock on" keeps the machine closed between tunnels too, from boot.
+#
+# --lan also lets you reach the network you are plugged into (printers, a
+# NAS) and virtual machines on this machine. Name lookups stay refused there.
+#
+# For anonymity, use privacy or ghost mode, which send everything through
+# Tor. A VPN is for the other modes: in those two the tunnel is taken down.
+
+set -uo pipefail
+
+DATA=${SHADOW_VPN_DATA:-/usr/share/shadowos/vpn/providers.json}
+WGDIR=${SHADOW_VPN_DIR:-/etc/wireguard}
+# Where each tunnel's servers were last found. On disk, because after a
+# restart with the lock on there is no way to look them up.
+PINS=${SHADOW_VPN_STATE:-/var/lib/shadowos/vpn}
+# What is connected and whether the lock is held: gone after a restart, as the
+# tunnel is.
+RUN=${SHADOW_VPN_RUN:-/run/shadowos/vpn}
+TABLE=shadow_vpn
+# Empty means: leave systemd alone (the tests do).
+UNIT=${SHADOW_VPN_UNIT-shadowos-vpn-killswitch.service}
+
+GREEN='\033[38;2;0;224;164m'
+AMBER='\033[38;2;255;176;32m'
+RED='\033[38;2;230;57;70m'
+DIM='\033[2m'
+BOLD='\033[1m'
+RESET='\033[0m'
+# No colour codes into a pipe or a file.
+[[ -t 1 ]] || { GREEN="" AMBER="" RED="" DIM="" BOLD="" RESET=""; }
+
+say()  { printf '%b\n' "$*"; }
+fail() { printf '%b\n' "${RED}✗${RESET} $*" >&2; exit 1; }
+usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; }
+need_root() { [[ $EUID -eq 0 ]] || fail "That needs root: sudo shadow-vpn $*"; }
+
+have_data() {
+    command -v jq > /dev/null 2>&1 && [[ -r $DATA ]] && jq -e '.providers | length > 0' "$DATA" > /dev/null 2>&1
+}
+need_data() {
+    command -v jq > /dev/null 2>&1 || fail "jq is not installed."
+    [[ -r $DATA ]] || fail "The record of providers is missing: $DATA"
+    have_data || fail "The record of providers cannot be read: $DATA"
+}
+# field <id> <name>: one field of a provider's entry.
+field() { jq -r --arg id "$1" --arg f "$2" '.providers[] | select(.id == $id) | .[$f] // empty' "$DATA" 2> /dev/null; }
+
+colour_of() {
+    case $1 in
+        vetted)  printf '%s' "$GREEN" ;;
+        caution) printf '%s' "$AMBER" ;;
+        avoid)   printf '%s' "$RED" ;;
+    esac
+}
+
+# ── The record ───────────────────────────────────────────────────────────────
+show_list() {
+    local verdict heading
+    need_data
+    for verdict in vetted caution avoid; do
+        case $verdict in
+            vetted)  heading="Vetted: the evidence backs the promise" ;;
+            caution) heading="Caution: no record of betraying users, but read why first" ;;
+            avoid)   heading="Avoid: on record for logging, selling, leaking, or hiding who owns them" ;;
+        esac
+        say "$(colour_of "$verdict")${BOLD}$heading${RESET}"
+        jq -r --arg v "$verdict" '.providers[] | select(.verdict == $v) | [.id, .name, .summary] | @tsv' "$DATA" \
+            | sort -f \
+            | while IFS=$'\t' read -r id name summary; do
+                printf '  %-18s %b%s%b\n' "$id" "$BOLD" "$name" "$RESET"
+                printf '%s\n' "$summary" | fold -s -w 74 | sed 's/^/                     /'
+            done
+        echo
+    done
+    say "${DIM}Reviewed $(jq -r '.reviewed' "$DATA"). The record and its sources: shadow-vpn why <provider>${RESET}"
+    say "${DIM}A provider that is not listed has not been looked at; that is not a verdict.${RESET}"
+}
+
+show_criteria() {
+    need_data
+    jq -r '.criteria[] | "\(.verdict)\t\(.means)"' "$DATA" | while IFS=$'\t' read -r verdict means; do
+        say "$(colour_of "$verdict")${BOLD}$verdict${RESET}"
+        printf '%s\n\n' "$means" | fold -s -w 76 | sed 's/^/  /'
+    done
+    jq -r '.notes[]?' "$DATA" | while IFS= read -r note; do
+        printf '%s\n\n' "$note" | fold -s -w 78
+    done
+}
+
+# find_provider <words>: the id of the one provider the words name.
+find_provider() {
+    local query=$1 found count
+    found=$(jq -r --arg q "$query" '
+        ($q | ascii_downcase | gsub("[^a-z0-9]"; "")) as $want
+        | [.providers[] | select(.id == ($q | ascii_downcase))] as $exact
+        | if ($exact | length) > 0 then $exact[].id
+          else .providers[]
+               | select(([.name, .id] + (.also // []))
+                        | map(ascii_downcase | gsub("[^a-z0-9]"; "") | contains($want)) | any)
+               | .id
+          end' "$DATA")
+    count=$(grep -c . <<< "$found" || true)
+    if (( count == 0 )) || [[ -z ${query//[^A-Za-z0-9]/} ]]; then
+        return 1
+    elif (( count > 1 )); then
+        echo "More than one provider matches \"$query\": $(paste -sd' ' <<< "$found")" >&2
+        return 2
+    fi
+    echo "$found"
+}
+
+show_provider() {
+    local id=$1 verdict
+    verdict=$(field "$id" verdict)
+    jq -r --arg id "$id" '.providers[] | select(.id == $id) | [.name, .owner, (.also // [] | join(", "))] | @tsv' "$DATA" \
+        | while IFS=$'\t' read -r name owner also; do
+            say "${BOLD}$name${RESET}  $(colour_of "$verdict")$verdict${RESET}"
+            say "  ${DIM}run by${RESET}  $owner"
+            [[ -n $also ]] && say "  ${DIM}also${RESET}    $also"
+        done
+    echo
+    field "$id" summary | fold -s -w 76 | sed 's/^/  /'
+    echo
+    jq -r --arg id "$id" '.providers[] | select(.id == $id) | .evidence[] | [.when, .what, .source] | @tsv' "$DATA" \
+        | while IFS=$'\t' read -r when what source; do
+            printf '  %b%s%b\n' "$BOLD" "$when" "$RESET"
+            printf '%s\n' "$what" | fold -s -w 72 | sed 's/^/      /'
+            printf '      %b%s%b\n' "$DIM" "$source" "$RESET"
+        done
+    field "$id" configs | while IFS= read -r configs; do
+        echo
+        printf '%s\n' "On Linux: $configs" | fold -s -w 76 | sed 's/^/  /'
+    done
+}
+
+why() {
+    local id rc
+    need_data
+    [[ -n ${1:-} ]] || fail "Which provider?  shadow-vpn why <provider>      (shadow-vpn list shows them)"
+    id=$(find_provider "$*") || {
+        rc=$?
+        (( rc == 2 )) && exit 1
+        fail "That one is not on record. That is not a verdict: it has not been looked at.\n  shadow-vpn list shows who has; shadow-vpn criteria says what to look for."
+    }
+    show_provider "$id"
+}
+
+# ── Whose configuration is this? ─────────────────────────────────────────────
+# Everything these read comes from a file somebody else wrote. Hosts are cut
+# down to the characters a host name or an address can have before they are
+# shown or handed on.
+
+# endpoints_of <file>: "host port" for each server a WireGuard configuration
+# names, lower case.
+endpoints_of() {
+    awk '
+        { sub(/\r$/, "") }
+        tolower($0) ~ /^[[:space:]]*endpoint[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, "")
+            port = $0; sub(/^.*:/, "", port)
+            host = tolower($0); sub(/:[0-9]+$/, "", host); gsub(/[][]/, "", host)
+            if (port ~ /^[0-9]+$/ && port + 0 > 0 && port + 0 < 65536 && host ~ /^[a-z0-9.:-]+$/) print host, port + 0
+        }' "$1"
+}
+# servers <file>: the hosts a WireGuard or OpenVPN configuration connects to.
+servers() {
+    {
+        endpoints_of "$1" | awk '{ print $1 }'
+        awk '{ sub(/\r$/, "") } tolower($1) == "remote" && NF >= 2 { print tolower($2) }' "$1" | grep -E '^[a-z0-9.:-]+$'
+    } | sort -u
+}
+# tunnel_dns <file>: the DNS servers a WireGuard configuration sets.
+tunnel_dns() {
+    awk '
+        { sub(/\r$/, "") }
+        tolower($0) ~ /^[[:space:]]*dns[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, "")
+            n = split($0, part, /[[:space:]]*,[[:space:]]*/)
+            for (i = 1; i <= n; i++) if (part[i] ~ /^[A-Za-z0-9.:-]+$/) print tolower(part[i])
+        }' "$1" | sort -u
+}
+# routes_of <file>: what the tunnel carries (AllowedIPs), one range per line.
+routes_of() {
+    awk '
+        { sub(/\r$/, "") }
+        tolower($0) ~ /^[[:space:]]*allowedips[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, "")
+            n = split($0, part, /[[:space:]]*,[[:space:]]*/)
+            for (i = 1; i <= n; i++) if (part[i] ~ /^[0-9A-Fa-f.:\/]+$/) print tolower(part[i])
+        }' "$1" | sort -u
+}
+# identify <file>: "<id> host" if a server's name belongs to a provider on
+# record, "<id> dns" if only the tunnel's DNS address points to one, nothing
+# if neither.
+identify() {
+    local hosts dns
+    hosts=$(servers "$1" | jq -R . | jq -cs .)
+    dns=$(tunnel_dns "$1" | jq -R . | jq -cs .)
+    jq -r --argjson hosts "$hosts" --argjson dns "$dns" '
+        [ .providers[] | . as $p
+          | if any($p.hosts[]?; . as $s | any($hosts[]; . == $s or endswith("." + $s))) then "\($p.id) host"
+            elif any($p.dns[]?; . as $d | any($dns[]; . == $d)) then "\($p.id) dns"
+            else empty end ]
+        | (map(select(endswith(" host"))) + map(select(endswith(" dns")))) | first // empty' "$DATA"
+}
+# kind_of <file>: wireguard, openvpn, or nothing.
+kind_of() {
+    if grep -qiE '^[[:space:]]*\[Interface\]' "$1" && grep -qiE '^[[:space:]]*\[Peer\]' "$1"; then
+        echo wireguard
+    elif grep -qiE '^[[:space:]]*remote[[:space:]]+[^[:space:]]+' "$1"; then
+        echo openvpn
+    fi
+}
+
+# judge <file>: whose the file is, without saying anything. Sets found_id,
+# found_by (host or dns) and found_verdict. All three are empty when nothing
+# on record matches, and when the record itself cannot be read: the lock has
+# to load on a machine whose record is broken too.
+judge() {
+    local match=""
+    found_id="" found_by="" found_verdict=""
+    have_data && match=$(identify "$1" 2> /dev/null)
+    [[ -n $match ]] || return 0
+    found_id=${match% *} found_by=${match#* }
+    found_verdict=$(field "$found_id" verdict)
+}
+
+# verdict_on <file>: judge it and say what was found.
+verdict_on() {
+    local file=$1 where
+    judge "$file"
+    where=$(servers "$file" | head -n 3 | paste -sd' ')
+    if [[ -z $found_id ]]; then
+        say "Whose this is cannot be told from the file${where:+ (it connects to $where)}."
+        say "  Nothing on record matches. That is not a verdict. Before you trust it:"
+        say "  shadow-vpn criteria"
+        return 0
+    fi
+    if [[ $found_by == host ]]; then
+        say "This is a ${BOLD}$(field "$found_id" name)${RESET} configuration (it connects to $where)."
+    else
+        say "This looks like a ${BOLD}$(field "$found_id" name)${RESET} configuration: it uses the DNS address their tunnels use."
+        say "  The file names its server only by number, so that is a hint and not proof."
+    fi
+    say "  verdict: $(colour_of "$found_verdict")${BOLD}$found_verdict${RESET}  $(field "$found_id" summary)"
+    say "  ${DIM}the record: shadow-vpn why $found_id${RESET}"
+}
+
+# What wg-quick would run as root, or write back into the file. A provider's
+# file has no business doing either. wg-quick takes the key up to the "=",
+# whatever its case, and a line with no "=" at all as a key too.
+HOOKS='^[[:space:]]*(PreUp|PostUp|PreDown|PostDown|SaveConfig)[[:space:]]*(=|#|$)'
+
+# remarks_on <file>: what else a reader should know about a WireGuard file.
+remarks_on() {
+    local file=$1 routes hooks v4=0 v6=0
+    routes=$(routes_of "$file")
+    grep -qxE '0\.0\.0\.0/0' <<< "$routes" && v4=1
+    { grep -qxF '0.0.0.0/1' <<< "$routes" && grep -qxF '128.0.0.0/1' <<< "$routes"; } && v4=1
+    grep -qxE '::/0' <<< "$routes" && v6=1
+    { grep -qxF '::/1' <<< "$routes" && grep -qxF '8000::/1' <<< "$routes"; } && v6=1
+    if (( v4 && ! v6 )); then
+        say "  It carries IPv4 only. With plain wg-quick, IPv6 would go around the tunnel;"
+        say "  shadow-vpn up refuses IPv6 while it is connected."
+    elif (( ! v4 && v6 )); then
+        say "  It carries IPv6 only. With plain wg-quick, IPv4 would go around the tunnel;"
+        say "  shadow-vpn up refuses IPv4 while it is connected."
+    elif (( ! v4 && ! v6 )); then
+        say "  It carries only $(paste -sd' ' <<< "$routes" | cut -c1-60). With plain wg-quick everything else"
+        say "  would go around the tunnel; shadow-vpn up refuses the rest while it is connected."
+    fi
+    hooks=$(grep -ciE "$HOOKS" "$file" || true)
+    if (( hooks )); then
+        say "  It has $hooks line$( (( hooks == 1 )) || echo s) that would run commands as root or rewrite the file"
+        say "  (PreUp, PostUp, PreDown, PostDown, SaveConfig). import leaves them out."
+    fi
+}
+
+check() {
+    local file=${1:-} kind
+    need_data
+    [[ -n $file ]] || fail "Which file?  shadow-vpn check <file>"
+    [[ -f $file && -r $file ]] || fail "Cannot read that file."
+    kind=$(kind_of "$file")
+    [[ -n $kind ]] || fail "That is neither a WireGuard nor an OpenVPN configuration."
+    verdict_on "$file"
+    [[ $kind == wireguard ]] && remarks_on "$file"
+    [[ $found_verdict != avoid ]]
+}
+
+# ── Installing one ───────────────────────────────────────────────────────────
+# The name is the network interface's as well: 15 characters at most.
+valid_name() { [[ $1 =~ ^[A-Za-z0-9_=+.-]{1,15}$ && $1 != . && $1 != .. ]]; }
+
+# installed: the names of the tunnels in $WGDIR.
+installed() {
+    local file name
+    for file in "$WGDIR"/*.conf; do
+        [[ -f $file ]] || continue
+        name=$(basename "$file" .conf)
+        valid_name "$name" && echo "$name"
+    done
+}
+
+import() {
+    local file=${1:-} name=${2:-} target new removed
+    need_data
+    [[ -n $file ]] || fail "Which file?  shadow-vpn import <file> [name]"
+    [[ -f $file && -r $file ]] || fail "Cannot read that file."
+    case $(kind_of "$file") in
+        wireguard) ;;
+        openvpn) fail "That is an OpenVPN configuration. import installs WireGuard ones; ask the provider for\n  a WireGuard file, which every vetted provider has. shadow-vpn check still tells you whose it is." ;;
+        *) fail "That is not a WireGuard configuration." ;;
+    esac
+    grep -qiE '^[[:space:]]*PrivateKey[[:space:]]*=' "$file" || fail "The file has no PrivateKey: it is not a complete configuration."
+    [[ -n $(endpoints_of "$file") ]] || fail "The file names no server (Endpoint)."
+
+    verdict_on "$file"
+    if [[ $found_verdict == avoid ]]; then
+        echo
+        fail "Not installed. ShadowOS does not set up providers with that record."
+    fi
+    remarks_on "$file"
+
+    if [[ -z $name ]]; then
+        name=$(basename "$file")
+        name=${name%.conf}
+        name=$(tr -c 'A-Za-z0-9_=+.-' '-' <<< "$name" | sed 's/-*$//')
+        name=${name:0:15}
+    fi
+    valid_name "$name" \
+        || fail "That will not do as a name: up to 15 letters, digits and _ = + . -\n  Give one: shadow-vpn import <file> <name>"
+
+    need_root "import <file> [name]"
+    target=$WGDIR/$name.conf
+    [[ ! -e $target ]] || fail "$target is there already. Remove it first: shadow-vpn forget $name"
+
+    install -d -m 700 "$WGDIR" || fail "Cannot make $WGDIR"
+    new=$(mktemp "$WGDIR/.$name.XXXXXX") || fail "Cannot write in $WGDIR"
+    chmod 600 "$new"
+    removed=$(grep -ciE "$HOOKS" "$file" || true)
+    # Without the lines that run commands, and with Unix line ends.
+    grep -viE "$HOOKS" "$file" | sed 's/\r$//' > "$new" || { rm -f "$new"; fail "Could not write $target"; }
+    mv "$new" "$target" || { rm -f "$new"; fail "Could not write $target"; }
+    # Servers an earlier tunnel of this name had are not this one's.
+    rm -f "$PINS/$name"
+    # A lock that is on has to learn the new tunnel's name and server.
+    lock_is_up && lock_load "$(lan_flag)"
+
+    echo
+    say "${GREEN}✓${RESET} Installed as ${BOLD}$name${RESET} ($target, readable by root only)"
+    (( removed )) && say "  The $removed line$( (( removed == 1 )) || echo s) that would have run commands $( (( removed == 1 )) && echo was || echo were) left out."
+    [[ -n $found_id ]] || say "  Whose server this is could not be told. It is installed on your word."
+    say "  Connect:     sudo shadow-vpn up $name"
+    say "  Disconnect:  sudo shadow-vpn down"
+    say "  ${DIM}Your copy of the file holds the key to the account. Delete it when you are done.${RESET}"
+}
+
+forget() {
+    local name=${1:-} target
+    valid_name "$name" || fail "Which one?  shadow-vpn forget <name>"
+    target=$WGDIR/$name.conf
+    need_root "forget $name"
+    [[ -f $target ]] || fail "There is no $target"
+    if [[ $(connected) == "$name" ]] || { command -v wg > /dev/null 2>&1 && wg show "$name" > /dev/null 2>&1; }; then
+        fail "$name is connected. Disconnect first: sudo shadow-vpn down"
+    fi
+    rm -f "$target" "$PINS/$name" || fail "Could not remove $target"
+    lock_is_up && lock_load "$(lan_flag)"
+    say "${GREEN}✓${RESET} Removed $target"
+}
+
+# ── The lock ─────────────────────────────────────────────────────────────────
+# One nftables table of its own, so nothing else on the machine is touched.
+# While it is loaded, a packet leaves only if it
+#   - stays on this machine (loopback),
+#   - goes into an installed tunnel whose provider is not marked avoid,
+#   - is such a tunnel's own packet to its server (address and port), or
+#   - is what a network needs before there can be a tunnel at all: asking for
+#     an address (DHCP) and finding the neighbours (IPv6's neighbour discovery).
+# Everything else is refused, with an answer, so programs fail at once instead
+# of hanging. There is no "established connections may continue": what was
+# open outside the tunnel is cut off when the lock goes on.
+
+torwall_is_up() { nft list table inet shadow_privacy > /dev/null 2>&1; }
+lock_is_up()    { nft list table inet "$TABLE" > /dev/null 2>&1; }
+lock_is_held()  { [[ -e $RUN/held ]]; }
+# connected: the tunnel shadow-vpn brought up, by its record.
+connected() { [[ -r $RUN/up ]] && awk '{ print $1; exit }' "$RUN/up"; }
+# lan_flag: whether the connected tunnel was brought up with --lan.
+lan_flag() { [[ -r $RUN/up ]] && awk '{ print ($2 == 1) ? 1 : 0; exit }' "$RUN/up" || echo 0; }
+# route_table: the routing table the connected tunnel was given, if any.
+route_table() { [[ -r $RUN/up ]] && awk '$3 ~ /^[0-9]+$/ { print $3; exit }' "$RUN/up"; }
+# dns_flag: 1 if the connected tunnel's DNS setting was handed to resolvconf.
+dns_flag() { [[ -r $RUN/up ]] && awk '{ print ($4 == 1) ? 1 : 0; exit }' "$RUN/up" || echo 0; }
+tunnel_exists() { ip link show dev "$1" > /dev/null 2>&1; }
+
+is_address() { [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || ( $1 == *:* && $1 =~ ^[0-9a-f:.]+$ ) ]]; }
+
+# lock_tunnels: the installed tunnels the lock opens for.
+lock_tunnels() {
+    local name
+    while read -r name; do
+        judge "$WGDIR/$name.conf"
+        [[ $found_verdict == avoid ]] || echo "$name"
+    done < <(installed)
+}
+# lock_servers <name>: "address port" for each place the tunnel's own packets
+# go: the addresses its file gives, and for servers it names, where they were
+# last found.
+lock_servers() {
+    local name=$1 host port
+    while read -r host port; do
+        if is_address "$host"; then
+            echo "$host $port"
+        elif [[ -r $PINS/$name ]]; then
+            awk -v h="$host" -v p="$port" '$1 == h && $3 == p { print $2, $3 }' "$PINS/$name"
+        fi
+    done < <(endpoints_of "$WGDIR/$name.conf")
+}
+
+# lock_load [lan]: load the lock, or replace the one that is loaded, in one
+# step: there is no moment in which the old rules are gone and the new ones
+# are not there yet.
+lock_load() {
+    local lan=${1:-0} name addr port tunnels=() v4=() v6=() lan_rules=""
+    while read -r name; do
+        tunnels+=("\"$name\"")
+        while read -r addr port; do
+            is_address "$addr" && [[ $port =~ ^[0-9]+$ ]] || continue
+            if [[ $addr == *:* ]]; then v6+=("$addr . $port"); else v4+=("$addr . $port"); fi
+        done < <(lock_servers "$name")
+    done < <(lock_tunnels)
+    members() { (( $# )) && printf 'elements = { %s }' "$(printf '%s\n' "$@" | sort -u | paste -sd, | sed 's/,/, /g')"; }
+    if (( lan )); then
+        lan_rules='ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } jump nearby
+        ip6 daddr { fc00::/7, fe80::/10 } jump nearby'
+    fi
+    nft -f - << EOF
+table inet $TABLE
+delete table inet $TABLE
+table inet $TABLE {
+    set tunnels {
+        type ifname
+        $(members "${tunnels[@]}")
+    }
+    set servers4 {
+        type ipv4_addr . inet_service
+        $(members "${v4[@]}")
+    }
+    set servers6 {
+        type ipv6_addr . inet_service
+        $(members "${v6[@]}")
+    }
+    chain out {
+        type filter hook output priority filter; policy drop;
+        oifname "lo" accept
+        oifname @tunnels accept
+        ip daddr . udp dport @servers4 accept
+        ip6 daddr . udp dport @servers6 accept
+        udp sport 68 udp dport 67 accept
+        udp sport 546 udp dport 547 accept
+        icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld2-listener-report } accept
+        $lan_rules
+        meta l4proto tcp reject with tcp reset
+        reject with icmpx admin-prohibited
+    }
+    # Only with --lan: the network this machine is plugged into, except for
+    # name lookups. A resolver on the local network would see every name.
+    chain nearby {
+        meta l4proto { tcp, udp } th dport { 53, 853 } return
+        accept
+    }
+    # What this machine passes on for others (virtual machines, containers)
+    # may go into a tunnel and come back out of one, nowhere else.
+    chain through {
+        type filter hook forward priority filter; policy drop;
+        oifname @tunnels accept
+        iifname @tunnels ct state established,related accept
+        reject with icmpx admin-prohibited
+    }
+}
+EOF
+}
+lock_unload() { nft delete table inet "$TABLE" 2> /dev/null || true; }
+
+# lock_hold / lock_release: what "lock on" and "lock off" come down to, and
+# what the systemd unit runs at boot and when it is stopped. While the Tor
+# firewall of privacy or ghost mode is up the table is not loaded: that
+# firewall lets out less than this one, and Tor could not get past both.
+lock_hold() {
+    install -d -m 700 "$RUN" && : > "$RUN/held" || return 1
+    torwall_is_up || lock_load "$(lan_flag)"
+}
+lock_release() {
+    rm -f "$RUN/held"
+    # A connected tunnel keeps its lock until it is taken down.
+    [[ -n $(connected) ]] || lock_unload
+}
+have_unit() { [[ -n $UNIT && -d /run/systemd/system ]] && systemctl cat "$UNIT" > /dev/null 2>&1; }
+
+lock() {
+    case ${1:-} in
+        on)
+            need_root "lock on"
+            command -v nft > /dev/null 2>&1 || fail "nftables is not installed."
+            lock_hold || fail "The lock could not be loaded."
+            if have_unit && systemctl enable "$UNIT" > /dev/null 2>&1; then
+                say "${GREEN}✓${RESET} Locked, from now on and after every restart."
+            else
+                say "${GREEN}✓${RESET} Locked until the next restart. (The unit that would load it at boot, $UNIT, is not here.)"
+            fi
+            if torwall_is_up; then
+                say "  This mode already lets out nothing but Tor. The lock takes over when you leave it."
+            elif [[ -z $(lock_tunnels) ]]; then
+                say "  No tunnel is installed, so nothing at all can leave: shadow-vpn import <file>"
+            else
+                say "  Nothing leaves this machine except through a tunnel: sudo shadow-vpn up"
+            fi
+            ;;
+        off)
+            need_root "lock off"
+            have_unit && systemctl disable "$UNIT" > /dev/null 2>&1
+            lock_release
+            if [[ -n $(connected) ]]; then
+                say "${GREEN}✓${RESET} The lock will go when you disconnect. Until then $(connected) stays locked."
+            else
+                say "${GREEN}✓${RESET} Unlocked. Traffic leaves this machine directly again."
+            fi
+            ;;
+        # The three below are for the units, not for people.
+        load)    need_root "lock load"; lock_hold ;;
+        unload)  need_root "lock unload"; lock_release ;;
+        restore)
+            # After nftables.service, whose rule file may start with "flush
+            # ruleset" and take this table with everything else.
+            need_root "lock restore"
+            torwall_is_up && return 0
+            if { lock_is_held || [[ -n $(connected) ]]; } && ! lock_is_up; then
+                echo "shadow-vpn: the VPN lock was not loaded; loading it"
+                lock_load "$(lan_flag)"
+            fi
+            ;;
+        *) fail "shadow-vpn lock on   or   shadow-vpn lock off" ;;
+    esac
+}
+
+# ── Connecting ───────────────────────────────────────────────────────────────
+# lookup <host>: its address. IPv4 first: a server that has both is reachable
+# from more networks that way.
+lookup() {
+    local addr
+    addr=$(timeout 8 getent ahostsv4 "$1" 2> /dev/null | awk '{ print $1; exit }')
+    [[ -n $addr ]] || addr=$(timeout 8 getent ahostsv6 "$1" 2> /dev/null | awk '{ print $1; exit }')
+    is_address "${addr:-}" && echo "$addr"
+}
+
+# find_servers <name>: where the tunnel's servers are, written to $PINS/<name>
+# as "host address port" lines. A name that cannot be looked up keeps the
+# address it had last time: with the lock on and no tunnel up, nothing can be
+# looked up, and the last address is how the tunnel comes back. Prints the
+# host and returns 1 if a name has never been found.
+find_servers() {
+    local name=$1 host port addr new
+    install -d -m 700 "$PINS" || return 1
+    new=$(mktemp "$PINS/.$name.XXXXXX") || return 1
+    while read -r host port; do
+        if is_address "$host"; then
+            addr=$host
+        else
+            addr=$(lookup "$host")
+            [[ -n $addr ]] || addr=$(awk -v h="$host" -v p="$port" '$1 == h && $3 == p { print $2; exit }' "$PINS/$name" 2> /dev/null)
+            [[ -n $addr ]] || { rm -f "$new"; echo "$host"; return 1; }
+        fi
+        echo "$host $addr $port" >> "$new"
+    done < <(endpoints_of "$WGDIR/$name.conf")
+    mv "$new" "$PINS/$name"
+}
+
+# ── Bringing a tunnel up, and taking one down ────────────────────────────────
+# shadow-vpn does what wg-quick(8) does, itself, and does not call it.
+#
+# ShadowOS runs AppArmor, and its profiles for wg-quick and wg let them open
+# tunnel files in /etc/wireguard and nowhere else. wg-quick could not be given
+# a file in which each server's name is already replaced by its address, which
+# is what connecting behind a lock takes. So no such file is written: the
+# settings go to wg through a pipe, which those profiles allow, and the key
+# stays in the one file that was installed. It also means that nothing in a
+# tunnel's file is ever run as a command, whoever put the file there.
+
+MARKS=shadow_vpn_marks
+
+# interface_values <file> <key>: what a key of the [Interface] section is set
+# to, one value per line. A list is several values.
+interface_values() {
+    awk -v want="$2" '
+        { sub(/\r$/, ""); sub(/#.*$/, "") }
+        /^[[:space:]]*\[/ { section = tolower($0); gsub(/[[:space:]]/, "", section); next }
+        section == "[interface]" && tolower($0) ~ ("^[[:space:]]*" want "[[:space:]]*=") {
+            sub(/^[^=]*=[[:space:]]*/, ""); gsub(/,/, " ")
+            n = split($0, part, /[[:space:]]+/)
+            for (i = 1; i <= n; i++) if (part[i] != "") print part[i]
+        }' "$1"
+}
+
+# wg_settings <name>: the tunnel's file as wg(8) takes it. The lines that are
+# for wg-quick are left out (addresses, DNS, routing, commands to run), and
+# each server's name is replaced by the address it was found at, so that
+# nothing has to be looked up once the lock is on.
+wg_settings() {
+    local name=$1 host addr port script=""
+    while read -r host addr port; do
+        [[ $host == "$addr" ]] && continue
+        [[ $addr == *:* ]] && addr="[$addr]"
+        script+="s|^([[:space:]]*Endpoint[[:space:]]*=[[:space:]]*)${host//./\\.}:$port|\\1$addr:$port|I;"
+    done < "$PINS/$name"
+    sed -E "$script" "$WGDIR/$name.conf" | awk '
+        { sub(/\r$/, "") }
+        {
+            key = $0; sub(/#.*$/, "", key); sub(/=.*$/, "", key)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); key = tolower(key)
+            if (key ~ /^\[/) section = key
+            if (section == "[interface]" && key ~ /^(address|mtu|dns|table|preup|postup|predown|postdown|saveconfig)$/) next
+            print
+        }'
+}
+
+# add_device <name>: the WireGuard interface. The kernel's, or on a machine
+# whose kernel has none, a userspace one if there is one, named the way
+# wg-quick has it named.
+add_device() {
+    local name=$1 userspace=${WG_QUICK_USERSPACE_IMPLEMENTATION:-wireguard-go}
+    ip link add "$name" type wireguard 2> /dev/null && return 0
+    if [[ ! -e /sys/module/wireguard ]] && command -v "$userspace" > /dev/null 2>&1; then
+        "$userspace" "$name" > /dev/null 2>&1 && return 0
+    fi
+    # Once more, for the kernel's own words on why not.
+    ip link add "$name" type wireguard
+}
+
+# mtu_in <a line from ip route>: the packet size it gives, or its interface's.
+mtu_in() {
+    if [[ $1 =~ mtu\ ([0-9]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    elif [[ $1 =~ dev\ ([^ ]+) && $(ip link show dev "${BASH_REMATCH[1]}" 2> /dev/null) =~ mtu\ ([0-9]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    fi
+}
+# set_mtu_up <name> [mtu]: switch the interface on, with the packet size the
+# file gives. Without one: the largest the way to a server takes, or failing
+# that the way out of this machine, less the 80 bytes WireGuard adds.
+set_mtu_up() {
+    local name=$1 mtu=${2:-} best=0 found endpoint
+    if [[ -z $mtu ]]; then
+        while read -r _ endpoint; do
+            [[ $endpoint =~ ^\[?([a-z0-9:.]+)\]?:[0-9]+$ ]] || continue
+            found=$(mtu_in "$(ip route get "${BASH_REMATCH[1]}" 2> /dev/null)")
+            [[ -n $found ]] && (( found > best )) && best=$found
+        done < <(wg show "$name" endpoints 2> /dev/null)
+        if (( best == 0 )); then
+            found=$(mtu_in "$(ip route show default 2> /dev/null | head -n 1)")
+            [[ -n $found ]] && best=$found
+        fi
+        (( best > 0 )) || best=1500
+        mtu=$((best - 80))
+    fi
+    ip link set mtu "$mtu" up dev "$name"
+}
+
+# resolvconf_name <name>: what resolvconf knows the tunnel's setting by.
+# Debian's resolvconf ranks settings by the name's prefix; openresolv, which
+# ShadowOS has, takes the plain name.
+resolvconf_name() {
+    local name=$1 entry
+    if [[ -f /etc/resolvconf/interface-order ]]; then
+        while read -r entry; do
+            [[ $entry =~ ^([A-Za-z0-9-]+)\*$ ]] && { echo "${BASH_REMATCH[1]}.$name"; return; }
+        done < /etc/resolvconf/interface-order
+    fi
+    echo "$name"
+}
+# set_dns <name>: hand the DNS setting of the tunnel's file to resolvconf. A
+# tunnel is not given up for this: without it, names are looked up the way
+# they were, and the lock sees to it that that goes through the tunnel or
+# nowhere. Sets dns_set, and dns_left_out with dns_refusal when it is not.
+set_dns() {
+    local name=$1 value servers=() search=()
+    dns_set=0 dns_refusal=""
+    while read -r value; do
+        [[ $value =~ ^[A-Za-z0-9.:-]+$ ]] || continue
+        if is_address "${value,,}"; then servers+=("$value"); else search+=("$value"); fi
+    done < <(interface_values "$WGDIR/$name.conf" dns)
+    (( ${#servers[@]} )) || return 0
+    if ! command -v resolvconf > /dev/null 2>&1; then
+        dns_left_out=1
+        return 0
+    fi
+    if dns_refusal=$({
+            printf 'nameserver %s\n' "${servers[@]}"
+            if (( ${#search[@]} )); then printf 'search %s\n' "${search[*]}"; fi
+        } | resolvconf -a "$(resolvconf_name "$name")" -m 0 -x 2>&1 > /dev/null); then
+        dns_set=1 dns_refusal=""
+    else
+        dns_left_out=2
+        dns_refusal=$(head -n 1 <<< "$dns_refusal" | tr -cd '[:print:]' | cut -c1-120)
+    fi
+}
+
+# free_table: a routing table with nothing in it, from 51820 up.
+free_table() {
+    local table=51820
+    while [[ -n $(ip -4 route show table "$table" 2> /dev/null) || -n $(ip -6 route show table "$table" 2> /dev/null) ]]; do
+        table=$((table + 1))
+    done
+    echo "$table"
+}
+
+# mark_tunnel <name>: the mark the tunnel's own packets to its server carry,
+# which is also the number of the routing table that everything else is
+# routed by: the one the file gives (FwMark), or a table nothing uses yet.
+# Sets tunnel_table.
+mark_tunnel() {
+    local name=$1 mark
+    mark=$(wg show "$name" fwmark 2> /dev/null)
+    if [[ $mark =~ ^0x[0-9a-f]+$ ]]; then
+        tunnel_table=$((mark))
+    else
+        tunnel_table=$(free_table)
+        wg set "$name" fwmark "$tunnel_table"
+    fi
+}
+
+# carry_everything <name> <range>: send a whole address family into the
+# tunnel. The tunnel's own packets carry the mark and are routed as they were
+# before; everything unmarked is routed by a table that holds nothing but the
+# tunnel. What the main table knows a narrower way to (the local network)
+# still goes that way first, and the lock decides whether it may.
+carry_everything() {
+    local name=$1 range=$2 family=-4
+    [[ $range == *:* ]] && family=-6
+    # A machine that checks the way back of every packet (rp_filter, which
+    # ShadowOS has on) is to go by the mark when it does.
+    if [[ $family == -4 ]]; then
+        echo 1 > /proc/sys/net/ipv4/conf/all/src_valid_mark || return 1
+    fi
+    ip "$family" rule add not fwmark "$tunnel_table" table "$tunnel_table" || return 1
+    ip "$family" rule add table main suppress_prefixlength 0 || return 1
+    ip "$family" route add "$range" dev "$name" table "$tunnel_table"
+}
+
+# add_route <name> <range> <table>: one range the tunnel carries. The table is
+# the file's Table setting: nothing or auto for the usual, off for no routes
+# at all, or the number of a table to put them in.
+add_route() {
+    local name=$1 range=$2 table=$3 family=-4
+    [[ $range == *:* ]] && family=-6
+    case $table in
+        off) ;;
+        "" | auto)
+            if [[ $range == */0 ]]; then
+                carry_everything "$name" "$range"
+            elif [[ -z $(ip "$family" route show dev "$name" match "$range" 2> /dev/null) ]]; then
+                ip "$family" route add "$range" dev "$name"
+            fi
+            ;;
+        *) ip "$family" route add "$range" dev "$name" table "$table" ;;
+    esac
+}
+
+# load_marks <name>: what goes with carry_everything's rules. A packet for one
+# of the tunnel's own addresses is dropped unless it came out of the tunnel.
+# And the server's answers are given the mark the tunnel's packets went out
+# with, so that they are let back in the way those went.
+load_marks() {
+    local name=$1 line own=""
+    while read -r line; do
+        if [[ $line =~ inet6\ ([0-9a-f:.]+)/ ]]; then
+            own+="        iifname != \"$name\" ip6 daddr ${BASH_REMATCH[1]} fib saddr type != local drop"$'\n'
+        elif [[ $line =~ inet\ ([0-9.]+)/ ]]; then
+            own+="        iifname != \"$name\" ip daddr ${BASH_REMATCH[1]} fib saddr type != local drop"$'\n'
+        fi
+    done < <(ip -o addr show dev "$name" 2> /dev/null)
+    nft -f - << EOF
+table inet $MARKS
+delete table inet $MARKS
+table inet $MARKS {
+    chain preraw {
+        type filter hook prerouting priority raw; policy accept;
+$own
+    }
+    chain premangle {
+        type filter hook prerouting priority mangle; policy accept;
+        meta l4proto udp meta mark set ct mark
+    }
+    chain postmangle {
+        type filter hook postrouting priority mangle; policy accept;
+        meta l4proto udp meta mark $tunnel_table ct mark set meta mark
+    }
+}
+EOF
+}
+
+# set_up <name>: every step of bringing a tunnel up, stopping at the first
+# that fails. bring_up is the one to call.
+set_up() {
+    local name=$1 file=$WGDIR/$1.conf table mtu value range addresses=() ranges=()
+    table=$(interface_values "$file" table | tail -n 1)
+    table=${table,,}
+    if [[ -n $table && $table != auto && $table != off && ! $table =~ ^[0-9]{1,9}$ ]]; then
+        echo "The file says Table = ${table//[^a-z0-9_.-]/?}. shadow-vpn sets up auto, off or a table's number." >&2
+        return 1
+    fi
+    mtu=$(interface_values "$file" mtu | tail -n 1)
+    if [[ -n $mtu && ! $mtu =~ ^[0-9]{3,5}$ ]]; then
+        echo "The file's MTU is not a packet size." >&2
+        return 1
+    fi
+    while read -r value; do
+        if [[ ! $value =~ ^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$ ]]; then
+            echo "The file gives the tunnel an Address that is not one." >&2
+            return 1
+        fi
+        addresses+=("$value")
+    done < <(interface_values "$file" address)
+
+    add_device "$name" || return 1
+    tunnel_made=1
+    wg_settings "$name" | wg setconf "$name" /dev/stdin || return 1
+    for value in "${addresses[@]}"; do
+        if [[ $value == *:* ]]; then
+            ip -6 address add "$value" dev "$name" || return 1
+        else
+            ip -4 address add "$value" dev "$name" || return 1
+        fi
+    done
+    set_mtu_up "$name" "$mtu" || return 1
+    set_dns "$name"
+    mapfile -t ranges < <(wg show "$name" allowed-ips \
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[0-9a-f:.]+\/[0-9]+$/) print $i }' \
+        | sort -t / -k 2 -nr)
+    # For a tunnel that carries everything, the mark and what goes with it
+    # come first and the routes last: from the first packet that can go into
+    # the tunnel, the server's answers are let back in. The other way round,
+    # the answer to the first handshake could be dropped, and WireGuard waits
+    # five seconds before it tries again.
+    if [[ -z $table || $table == auto ]]; then
+        for range in "${ranges[@]}"; do
+            [[ $range == */0 ]] || continue
+            mark_tunnel "$name" || return 1
+            load_marks "$name" || return 1
+            break
+        done
+    fi
+    for range in "${ranges[@]}"; do
+        add_route "$name" "$range" "$table" || return 1
+    done
+}
+
+# bring_up <name>: the tunnel, its addresses, its DNS setting and its routes.
+# Sets tunnel_table (the routing table, which is also the mark of the tunnel's
+# own packets, if the tunnel carries everything) and what set_dns sets.
+# Returns 1 with nothing left behind if a step fails; the step has said why.
+bring_up() {
+    local name=$1
+    tunnel_table="" dns_set=0 tunnel_made=0
+    set_up "$name" && return 0
+    # Only an interface that was made here is taken away again.
+    (( tunnel_made )) && ip link delete dev "$name" 2> /dev/null
+    sweep "$name" "$tunnel_table" "$dns_set"
+    tunnel_table="" dns_set=0
+    return 1
+}
+
+# sweep <name> <table> <dns>: what was set up around a tunnel and does not go
+# away with its interface: the routing rules, the marks and, if one was set,
+# the DNS setting. Left behind, the rules would send everything into a tunnel
+# that is no longer there.
+sweep() {
+    local name=$1 table=${2:-} dns=${3:-0} family
+    if [[ $table =~ ^[0-9]+$ ]]; then
+        for family in -4 -6; do
+            while [[ $(ip "$family" rule show 2> /dev/null) == *"lookup $table"* ]]; do
+                ip "$family" rule delete table "$table" 2> /dev/null || break
+            done
+            while [[ $(ip "$family" rule show 2> /dev/null) == *"from all lookup main suppress_prefixlength 0"* ]]; do
+                ip "$family" rule delete table main suppress_prefixlength 0 2> /dev/null || break
+            done
+        done
+    fi
+    nft delete table inet "$MARKS" 2> /dev/null
+    [[ $dns == 1 ]] && command -v resolvconf > /dev/null 2>&1 && resolvconf -d "$(resolvconf_name "$name")" -f 2> /dev/null
+    return 0
+}
+
+# take_down <name>: remove the tunnel and its record. The lock is the
+# caller's business.
+take_down() {
+    local name=$1 table="" dns=0
+    [[ $(connected) == "$name" ]] && { table=$(route_table); dns=$(dns_flag); }
+    ip link delete dev "$name" 2> /dev/null
+    sweep "$name" "$table" "$dns"
+    rm -f "$RUN/up"
+}
+
+# answered <name>: has the server completed a handshake?
+answered() { wg show "$1" latest-handshakes 2> /dev/null | awk '$2 > 0 { found = 1 } END { exit !found }'; }
+
+# stranded_resolvers <name>: the name servers this machine asks, if the lock
+# lets it reach none of them: each is neither on this machine nor at the far
+# end of the tunnel. Prints nothing if at least one can be reached.
+stranded_resolvers() {
+    local name=$1 addr dev all=0 out=()
+    while read -r addr; do
+        addr=${addr%%%*}
+        is_address "$addr" || continue
+        all=$((all + 1))
+        dev=$(ip -o route get "$addr" 2> /dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
+        [[ $dev == lo || $dev == "$name" ]] || out+=("$addr")
+    done < <(awk '$1 == "nameserver" { print tolower($2) }' /etc/resolv.conf 2> /dev/null)
+    (( all > 0 && ${#out[@]} == all )) && echo "${out[*]}"
+}
+
+up() {
+    local name="" lan=0 arg file current missing target i stranded
+    dns_left_out=0 dns_set=0 dns_refusal="" tunnel_table=""
+    for arg; do
+        case $arg in
+            --lan) lan=1 ;;
+            -*) fail "shadow-vpn up [name] [--lan]" ;;
+            *) [[ -z $name ]] || fail "One tunnel at a time: shadow-vpn up [name] [--lan]"; name=$arg ;;
+        esac
+    done
+    if [[ -z $name ]]; then
+        [[ $EUID -eq 0 ]] || fail "That needs root: sudo shadow-vpn up [name]"
+        mapfile -t arg < <(installed)
+        case ${#arg[@]} in
+            0) fail "No tunnel is installed. Get a WireGuard file from a provider, then: sudo shadow-vpn import <file>\n  shadow-vpn list shows which providers hold up." ;;
+            1) name=${arg[0]} ;;
+            *) fail "Which one?  sudo shadow-vpn up <name>      installed: ${arg[*]}" ;;
+        esac
+    fi
+    valid_name "$name" || fail "There is no tunnel of that name. shadow-vpn status shows what is installed."
+    need_root "up $name"
+    file=$WGDIR/$name.conf
+    [[ -f $file ]] || fail "There is no tunnel called $name. shadow-vpn status shows what is installed."
+    command -v wg > /dev/null 2>&1 || fail "wireguard-tools is not installed."
+    command -v nft > /dev/null 2>&1 || fail "nftables is not installed."
+
+    judge "$file"
+    if [[ $found_verdict == avoid ]]; then
+        fail "$name is a $(field "$found_id" name) tunnel, and they are marked avoid: shadow-vpn why $found_id\n  Not connected. ShadowOS does not set up providers with that record."
+    fi
+    if torwall_is_up; then
+        fail "This mode sends everything through Tor, and a VPN has no part in it.\n  For a VPN: shadow-mode normal   To hide Tor from the network instead: shadow-bridges"
+    fi
+
+    current=$(connected)
+    if [[ $current == "$name" ]] && tunnel_exists "$name"; then
+        echo "$name $lan $(route_table) $(dns_flag)" > "$RUN/up"
+        lock_load "$lan" || fail "The lock could not be loaded."
+        say "${GREEN}✓${RESET} $name is connected already.$( (( lan )) && echo " The local network is within reach.")"
+        return 0
+    fi
+    if [[ -z $current || $current != "$name" ]] && tunnel_exists "$name"; then
+        fail "$name is up already, started outside shadow-vpn. Take it down the way it was brought up\n  (sudo wg-quick down $name, if that was wg-quick), then connect."
+    fi
+
+    # Where the server is. With another tunnel up, the lookup goes through it.
+    missing=$(find_servers "$name") || {
+        if lock_is_up; then
+            fail "Cannot look up ${missing:-the server}: the lock is on, and this tunnel's server has never been found.\n  shadow-vpn lock off, connect once, and lock again."
+        fi
+        fail "Cannot look up ${missing:-the server}. Is this machine online?"
+    }
+    install -d -m 700 "$RUN" || fail "Cannot write in $RUN"
+
+    # Lock first, tunnel second: there is no moment with a route out and no lock.
+    lock_load "$lan" || fail "The lock could not be loaded. Not connected."
+    if [[ $current == "$name" ]]; then
+        # On record, but its tunnel is gone. What it left behind goes first.
+        sweep "$name" "$(route_table)" "$(dns_flag)"
+    elif [[ -n $current ]]; then
+        take_down "$current"
+    fi
+    bring_up "$name" || {
+        # A machine that was behind a tunnel or a lock when this began is not
+        # opened by a tunnel that would not come up.
+        if lock_is_held || [[ -n $current ]]; then
+            fail "$name could not be brought up. The lock stays on: nothing leaves this machine.\n  To open up: sudo shadow-vpn down$(lock_is_held && echo ", then sudo shadow-vpn lock off")"
+        fi
+        lock_unload
+        fail "$name could not be brought up. Nothing was connected before, and nothing is now."
+    }
+    echo "$name $lan ${tunnel_table:--} $dns_set" > "$RUN/up"
+
+    # WireGuard says nothing until there is something to send. One datagram
+    # into the tunnel starts the handshake; where the tunnel carries
+    # everything it goes to an address set aside for documentation.
+    target=$(routes_of "$file" | head -n 1)
+    case $target in
+        0.0.0.0/*) target=192.0.2.1 ;;
+        ::/*) target=2001:db8::1 ;;
+        *) target=${target%/*} ;;
+    esac
+    [[ -n $target ]] && (exec 3<> "/dev/udp/$target/9" && printf . >&3) 2> /dev/null
+    for (( i = 0; i < 20; i++ )); do
+        answered "$name" && break
+        sleep 0.5
+    done
+
+    target=$(awk '{ print $2 ":" $3 }' "$PINS/$name" | paste -sd' ')
+    if answered "$name"; then
+        say "${GREEN}✓${RESET} Connected: ${BOLD}$name${RESET}${found_id:+ ($(field "$found_id" name), $found_verdict)}, server $target"
+    else
+        say "${AMBER}!${RESET} ${BOLD}$name${RESET} is set up, but its server ($target) has not answered in 10 seconds."
+        say "  The usual reasons: the key is no longer valid with the provider, this network"
+        say "  blocks WireGuard, or the server is gone. It connects by itself if that changes."
+    fi
+    say "  Locked: nothing leaves this machine except through the tunnel."
+    (( lan )) && say "  The local network is within reach (--lan), except for name lookups."
+    case $dns_left_out in
+        1) say "  The tunnel's own DNS setting was left out: resolvconf, which would apply it, is not installed." ;;
+        2) say "  The tunnel's own DNS setting was left out: resolvconf would not apply it.${dns_refusal:+ It said: $dns_refusal}" ;;
+    esac
+    stranded=$(stranded_resolvers "$name")
+    if [[ -n $stranded ]]; then
+        say "  ${AMBER}!${RESET} Names cannot be looked up. This machine asks $stranded for them, which is"
+        say "    not through the tunnel, and a resolver there would see every name you look up."
+        say "    Ask one on this machine instead (ShadowOS runs dnscrypt-proxy: nameserver 127.0.0.1"
+        say "    in /etc/resolv.conf)$( (( dns_left_out == 1 )) && echo ", or install openresolv so that the tunnel's own is used")."
+    elif (( dns_left_out )); then
+        say "  Names are looked up the way they were, and that goes through the tunnel now."
+    fi
+    [[ -n $found_id ]] || say "  ${DIM}Whose server this is could not be told from the file.${RESET}"
+    say "  Disconnect: sudo shadow-vpn down"
+    answered "$name" || exit 2
+}
+
+down() {
+    local name
+    need_root "down"
+    name=$(connected)
+    if [[ -n $name ]] && torwall_is_up; then
+        # Privacy or ghost mode took the tunnel down and kept its name, so as
+        # to come out closed. This says not to.
+        take_down "$name"
+        say "${GREEN}✓${RESET} $name will not be waited for when this mode ends."
+        return 0
+    fi
+    if [[ -z $name ]]; then
+        if lock_is_held; then
+            say "Nothing is connected. The lock is on: nothing leaves this machine."
+        else
+            lock_unload
+            say "Nothing is connected."
+        fi
+        return 0
+    fi
+    # With the lock held, it is loaded again first, without --lan's opening;
+    # only then does the tunnel go.
+    if lock_is_held; then
+        torwall_is_up || lock_load 0
+        take_down "$name"
+        say "${GREEN}✓${RESET} Disconnected. The lock stays on: nothing leaves until you connect again."
+        say "  ${DIM}To open up: sudo shadow-vpn lock off${RESET}"
+    else
+        take_down "$name"
+        lock_unload
+        say "${GREEN}✓${RESET} Disconnected. Traffic leaves this machine directly again."
+    fi
+}
+
+# What privacy and ghost mode call (modes/_torwall.sh). In those modes
+# everything goes through Tor: the tunnel is taken down and the lock with it,
+# once the Tor firewall is up. On the way out the lock is loaded before that
+# firewall goes, so there is no moment with neither, if it was held or if a
+# tunnel was connected when the mode began. That tunnel stays on record: a
+# machine that was behind a VPN before privacy mode does not come out of it
+# talking in the clear. It comes out closed, until "up" or "down" says which.
+tor_on() {
+    local name lan
+    need_root "tor-on"
+    name=$(connected)
+    if [[ -n $name ]]; then
+        lan=$(lan_flag)
+        if tunnel_exists "$name"; then
+            echo "shadow-vpn: $name disconnected: in this mode everything goes through Tor"
+        fi
+        take_down "$name"
+        echo "$name $lan - 0" > "$RUN/up"
+    fi
+    lock_unload
+}
+tor_off() {
+    local name
+    need_root "tor-off"
+    # Called whenever a mode makes sure that firewall is gone, which normal
+    # and dev mode do even when it was never up. Then there is nothing to
+    # hand over, and a connected tunnel is left exactly as it is.
+    torwall_is_up || return 0
+    name=$(connected)
+    lock_is_held || [[ -n $name ]] || return 0
+    lock_load 0
+    if [[ -n $name ]]; then
+        echo "shadow-vpn: $name was connected before this mode. Nothing leaves this machine until it is back:"
+        echo "  sudo shadow-vpn up $name      or, to go without a VPN: sudo shadow-vpn down"
+    fi
+    return 0
+}
+
+# ── Status ───────────────────────────────────────────────────────────────────
+status() {
+    local name current names line whose age other
+    need_root "status"
+    current=$(connected)
+    if torwall_is_up; then
+        say "lock        the Tor firewall of this mode is in force; a VPN has no part in it"
+    elif lock_is_up; then
+        if lock_is_held; then
+            say "lock        ${GREEN}on${RESET}$(have_unit && systemctl is-enabled --quiet "$UNIT" 2> /dev/null && echo ", restarts included")"
+        else
+            say "lock        ${GREEN}on${RESET} while connected"
+        fi
+    elif lock_is_held || [[ -n $current ]]; then
+        say "lock        ${RED}not loaded, though it should be${RESET}: sudo shadow-vpn lock restore"
+    else
+        say "lock        off"
+    fi
+
+    if [[ -n $current ]] && torwall_is_up; then
+        say "connected   no. $current was when this mode began; when the mode ends, nothing"
+        say "            leaves until it is back (sudo shadow-vpn up $current) or dropped (sudo shadow-vpn down)"
+    elif [[ -z $current ]]; then
+        say "connected   no"
+    elif ! tunnel_exists "$current"; then
+        say "connected   ${RED}$current is on record but its tunnel is gone${RESET}; nothing can leave."
+        say "            sudo shadow-vpn up $current   or   sudo shadow-vpn down"
+    else
+        age=$(wg show "$current" latest-handshakes 2> /dev/null | awk -v now="$(date +%s)" '$2 > 0 { print now - $2; exit }')
+        say "connected   ${BOLD}$current${RESET}, server $(wg show "$current" endpoints 2> /dev/null | awk '{ print $2 }' | paste -sd' ')"
+        if [[ -n $age ]]; then
+            say "            last answer from the server ${age}s ago$( (( $(lan_flag) )) && echo "; the local network is within reach")"
+        else
+            say "            ${AMBER}the server has not answered yet${RESET}"
+        fi
+    fi
+
+    mapfile -t names < <(installed)
+    echo
+    if (( ${#names[@]} == 0 )); then
+        say "No tunnel is installed. shadow-vpn list shows which providers hold up;"
+        say "then: sudo shadow-vpn import <the WireGuard file they give you>"
+        return 0
+    fi
+    say "${DIM}installed${RESET}"
+    for name in "${names[@]}"; do
+        judge "$WGDIR/$name.conf"
+        if [[ -z $found_id ]]; then
+            whose="not on record"
+        else
+            whose="$(field "$found_id" name)$([[ $found_by == dns ]] && echo "?")  $(colour_of "$found_verdict")$found_verdict${RESET}"
+        fi
+        line=""
+        [[ $name == "$current" ]] && line="  connected"
+        [[ $found_verdict == avoid ]] && line="  ${RED}will not be connected, and the lock does not open for it${RESET}"
+        printf '  %-16s %b%b\n' "$name" "$whose" "$line"
+    done
+
+    # WireGuard tunnels somebody brought up some other way.
+    other=$(wg show interfaces 2> /dev/null | tr ' ' '\n' | grep -vxF "${current:-/}" | grep . | paste -sd' ')
+    if [[ -n $other ]]; then
+        echo
+        say "Up, but not through shadow-vpn: $other"
+    fi
+}
+
+case "${1:-list}" in
+    list)      show_list ;;
+    why)       shift; why "$@" ;;
+    criteria)  show_criteria ;;
+    check)     shift; check "$@" ;;
+    import)    shift; import "$@" ;;
+    forget)    shift; forget "$@" ;;
+    up)        shift; up "$@" ;;
+    down)      down ;;
+    status)    status ;;
+    lock)      shift; lock "$@" ;;
+    tor-on)    tor_on ;;
+    tor-off)   tor_off ;;
+    -h | --help | help) usage ;;
+    *)         usage; exit 1 ;;
+esac

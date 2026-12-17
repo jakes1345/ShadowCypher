@@ -10,6 +10,7 @@ add_library(shadow_runtime STATIC
     Blocklist.cpp Blocklist.h
     BlocklistStore.cpp BlocklistStore.h
     CveEnrichment.cpp CveEnrichment.h
+    CveStore.cpp CveStore.h
     DhcpProbe.cpp DhcpProbe.h
     DnsFilter.cpp DnsFilter.h
     DnsMessage.cpp DnsMessage.h

@@ -1,4 +1,5 @@
 #include "CveFeedPage.h"
+#include <QDateTime>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QSplitter>
@@ -238,11 +239,17 @@ QWidget* CveFeedPage::buildRecentTab() {
         QPushButton:hover { background: rgba(0,212,255,0.2); }
         QPushButton:disabled { color: #334155; border-color: #334155; background: transparent; }
     )");
+    m_syncBtn = new QPushButton("SAVE OFFLINE COPY");
+    m_syncBtn->setToolTip("Download the last 30 days of CVEs so lookups work with no internet");
+    m_syncBtn->setStyleSheet(m_fetchBtn->styleSheet());
+    m_syncTimer = new QTimer(this);
+    m_syncTimer->setInterval(5000);
     m_recentStatusLbl = new QLabel("Ready");
     m_recentStatusLbl->setStyleSheet("color: #334155; font-family: 'JetBrains Mono'; font-size: 11px;");
     bar->addWidget(dayLbl);
     bar->addWidget(m_daysBox);
     bar->addWidget(m_fetchBtn);
+    bar->addWidget(m_syncBtn);
     bar->addWidget(m_recentStatusLbl);
     bar->addStretch();
     lay->addLayout(bar);
@@ -268,6 +275,8 @@ QWidget* CveFeedPage::buildRecentTab() {
     lay->addWidget(splitter);
 
     connect(m_fetchBtn, &QPushButton::clicked, this, &CveFeedPage::fetchRecent);
+    connect(m_syncBtn, &QPushButton::clicked, this, &CveFeedPage::startSync);
+    connect(m_syncTimer, &QTimer::timeout, this, &CveFeedPage::pollSync);
     return w;
 }
 
@@ -479,6 +488,21 @@ void CveFeedPage::fetchRecent() {
     m_recentReqId = m_ipc->call("cve_feed_recent", {{"days", m_daysBox->value()}});
 }
 
+void CveFeedPage::startSync() {
+    if (!m_ipc->isConnected()) {
+        m_recentStatusLbl->setText("Daemon offline");
+        return;
+    }
+    m_syncBtn->setEnabled(false);
+    m_recentStatusLbl->setText("Saving offline copy…");
+    m_syncReqId = m_ipc->call("cve_feed_sync", {{"days", 30}});
+}
+
+void CveFeedPage::pollSync() {
+    if (m_syncPollId == -1 && m_ipc->isConnected())
+        m_syncPollId = m_ipc->call("cve_feed_status", {});
+}
+
 void CveFeedPage::startScan() {
     if (m_scanning) return;
     QString target = m_targetInput->text().trimmed();
@@ -519,6 +543,13 @@ void CveFeedPage::doSearch() {
     m_searchReqId = m_ipc->call("cve_feed_search", {{"keyword", kw}});
 }
 
+static QString offlineNote(const QJsonObject& result, const QString& base) {
+    if (!result["offline"].toBool()) return base;
+    const qint64 ms = static_cast<qint64>(result["cache_updated_ms"].toDouble());
+    return base + " — offline, saved copy from "
+           + QDateTime::fromMSecsSinceEpoch(ms).toString("yyyy-MM-dd HH:mm");
+}
+
 void CveFeedPage::onIpcResult(int id, QJsonObject result) {
     if (id == m_recentReqId) {
         m_recentReqId = -1;
@@ -529,7 +560,7 @@ void CveFeedPage::onIpcResult(int id, QJsonObject result) {
         }
         QJsonArray cves = result["cves"].toArray();
         populateTable(m_recentTable, cves, false);
-        m_recentStatusLbl->setText(QString("%1 CVEs").arg(cves.size()));
+        m_recentStatusLbl->setText(offlineNote(result, QString("%1 CVEs").arg(cves.size())));
 
     } else if (id == m_searchReqId) {
         m_searchReqId = -1;
@@ -540,7 +571,30 @@ void CveFeedPage::onIpcResult(int id, QJsonObject result) {
         }
         QJsonArray cves = result["cves"].toArray();
         populateTable(m_searchTable, cves, false);
-        m_searchStatusLbl->setText(QString("%1 results").arg(cves.size()));
+        m_searchStatusLbl->setText(offlineNote(result, QString("%1 results").arg(cves.size())));
+
+    } else if (id == m_syncReqId) {
+        m_syncReqId = -1;
+        if (result.contains("error")) {
+            m_syncBtn->setEnabled(true);
+            m_recentStatusLbl->setText("Error: " + result["error"].toString());
+            return;
+        }
+        m_syncTimer->start();
+        pollSync();
+
+    } else if (id == m_syncPollId) {
+        m_syncPollId = -1;
+        if (result["syncing"].toBool()) {
+            m_recentStatusLbl->setText(QString("Saving offline copy… %1 so far").arg(result["fetched"].toInt()));
+            return;
+        }
+        m_syncTimer->stop();
+        m_syncBtn->setEnabled(true);
+        const QString err = result["error"].toString();
+        m_recentStatusLbl->setText(err.isEmpty()
+            ? QString("Offline copy: %1 CVEs saved").arg(result["cached"].toInt())
+            : QString("Offline copy stopped (%1 CVEs saved): %2").arg(result["cached"].toInt()).arg(err));
 
     } else if (id == m_scanReqId) {
         QString output = result["output"].toString();

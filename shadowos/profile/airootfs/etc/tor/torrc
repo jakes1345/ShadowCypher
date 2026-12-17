@@ -1,25 +1,35 @@
 ## ShadowOS Tor configuration
-## AnonSurf appends TransPort + DNSPort when activated.
 
-# SOCKS proxy for direct application use (browser, curl, etc.)
+# Tor runs as its own user. Privacy and ghost mode's firewall tells Tor's
+# connections from everything else by that user.
+User tor
+
+# SOCKS proxy for applications that are pointed at Tor themselves.
 SocksPort 9050
 SocksPolicy accept 127.0.0.0/8
 
-# Control port for torsocks, arm, Tor Browser (cookie auth — no plaintext password)
+# Tor Browser's port in privacy and ghost mode (shadow-torbrowser), set up the
+# way the browser sets up its own Tor: each site gets circuits of its own.
+# Streams that arrive here share no circuits with the rest of the system's.
+SocksPort 127.0.0.1:9152 IPv6Traffic PreferIPv6 KeepAliveIsolateSOCKSAuth
+
+# Where privacy and ghost mode's firewall hands every other connection and
+# every DNS query (/etc/shadowos/modes/privacy/tor.nft). Local only.
+TransPort 127.0.0.1:9040
+DNSPort 127.0.0.1:5353
+# .onion names looked up through the DNS port get a stand-in address from
+# this range, which Tor then recognises when the connection arrives. It is
+# Tor's default, a corner of loopback: no network you join can be using it.
+# The firewall reads the range from here.
+AutomapHostsOnResolve 1
+VirtualAddrNetworkIPv4 127.192.0.0/10
+
+# Control port for Tor-aware applications (cookie authentication, no password).
 ControlPort 9051
 CookieAuthentication 1
 
-# Logging — file only, no stdout noise
-Log notice file /var/log/tor/notices.log
+# To the system log. Privacy mode reads Tor's progress from there, and ghost
+# mode keeps that log in memory.
+Log notice syslog
 
-# Persistent data directory
 DataDirectory /var/lib/tor
-
-# Entry guard rotation (milliseconds): 60 days is Tor's recommended default
-# GuardLifetime 60 days
-
-# Disable connection padding when bandwidth is limited (can re-enable for paranoid mode)
-# ConnectionPadding 0
-
-# Enforce strict key pinning for guard nodes
-# EnforceDistinctSubnets 1

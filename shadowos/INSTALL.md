@@ -1,6 +1,6 @@
 # Installing ShadowOS
 
-ShadowOS ships as a bootable ISO that doubles as a **live system** (try it without installing) and an **installer** (Calamares) for a permanent install.
+ShadowOS ships as a bootable ISO that doubles as a **live system** (try it without installing) and an **installer** for a permanent install.
 
 ## Quick install
 
@@ -33,26 +33,34 @@ On Windows, use **Rufus** or **balenaEtcher**. Pick "DD mode" if asked.
 - Reboot
 - Hit your BIOS/UEFI boot menu key (F12 / F11 / Esc / F2 — varies)
 - Pick the USB drive
-- ShadowOS loads to the GRUB menu — pick **ShadowOS (hardened)**
+- ShadowOS loads to its boot menu. The first entry, the hardened kernel, starts by itself after a few seconds
 
-You're now in the **live system**. Default user `shadow` / password `shadow`.
+If the firmware refuses to start the USB drive, switch Secure Boot off in the firmware's settings.
+
+You're now in the **live system**, logged in as `shadow` without being asked.
 
 ### 4. Install to disk (optional)
 
-Open the dock → click the **Install ShadowOS** icon (or run `shadowos-install` from a terminal). Calamares walks you through it with these install profiles:
+Open the launcher (**Super + D**) and pick **Install ShadowOS**, or run `shadowos-install` in a terminal. No network connection is needed: the installer puts the system you are running onto the disk.
 
-| Profile | Installed size | What's included |
-|---------|---------------|-----------------|
-| **Minimal** | ~2 GB | Base + Hyprland + LibreWolf. Add anything else later via `pacman -S`. |
-| **Security Pro** | ~5 GB | + nmap, metasploit, wireshark, rustscan, impacket, ffuf, the full pentest arsenal |
-| **Everything** | ~10 GB | + Steam, Lutris, Heroic, VSCode, Docker, GIMP, Blender, Krita, full dev/creator/gaming stack |
+It asks for four things:
+
+1. **Keyboard, language and time zone.** The keyboard layout takes effect right away, so the passwords you type next come out the same on the installed system. The time zone stays UTC unless you choose another.
+2. **The disk.** Everything on the disk you choose is erased. ShadowOS takes the whole disk: it does not install next to another system. Copy anything you need off it first.
+3. **Encryption.** On unless you switch it off. You choose a passphrase and type it every time the computer starts. Nobody can recover it for you, so write it down somewhere safe.
+4. **Your account** and a name for the computer. This account can use `sudo`.
+
+Then it shows what it is about to do and waits for you to press **Erase the disk and install**. The installer shows each step as it goes. When it is done, restart and take the USB drive out.
+
+The disk needs to be 16 GB or larger. The installed system starts on BIOS and on UEFI machines.
 
 ## Update later
 
 Once installed, `pacman -Syu` pulls updates from:
-- **Arch core/extra/multilib** — kernel, drivers, base packages
-- **BlackArch** — pentest tools
+- **Arch core/extra** — kernel, drivers, base packages
 - **ShadowOS** — our branding, scripts, configs, ShadowCypher app
+
+The second is new with images built from ShadowOS's own packages: older images had those files copied in, and get Arch's updates only. The system settings the image puts under `/etc` (the firewall, AppArmor, the audit rules, SSH, Tor, the resolver) are files of that installation, and updates leave them as they are.
 
 Or use the friendly wrapper:
 ```bash
@@ -73,21 +81,19 @@ This adds the `[shadowos]` repo to pacman and installs `shadowos-meta` which pul
 
 ## Default credentials
 
-Live ISO ships with:
-- User: `shadow` / `shadow`
-- Root: `shadow`
+The live system's user is `shadow`. Its password is made up at random when the ISO is built, so no two builds share one. `cat /etc/motd` shows it: you need it for `sudo`, and to unlock the screen if it locks. Root has no password and cannot log in.
 
-These are reset during install — the installer makes you set a real password.
+None of this reaches an installed system. The installer leaves the live account behind and creates the account you choose, with the password you choose.
 
 ## Modes
 
 Once installed, switch the OS's security posture instantly:
 
 ```bash
-shadow-mode pentest    # firewall opens, raw sockets for nmap, no Tor
-shadow-mode privacy    # all egress via Tor, MAC randomized, browsers in firejail
-shadow-mode ghost      # Tor only, every other app blocked
+shadow-mode privacy    # everything through Tor or not at all, MAC randomized, browsers in firejail
+shadow-mode ghost      # privacy, plus a home directory and system log in memory, USB locked
 shadow-mode dev        # docker daemon up, normal firewall
+shadow-mode gaming     # performance CPU governor, GameMode
 shadow-mode normal     # daily driver (default)
 ```
 
@@ -97,7 +103,7 @@ Or open the wofi picker: **Super + M**
 
 - 64-bit x86 CPU (KVM/AMD-V helpful but not required)
 - 4 GB RAM minimum, 8 GB recommended
-- 10 GB disk minimum (more if Everything profile)
+- A disk of 16 GB or more to install to
 - UEFI or BIOS boot — both supported
 - Most laptops and desktops work; bleeding-edge GPUs may need linux-firmware updates
 
@@ -109,7 +115,7 @@ Or open the wofi picker: **Super + M**
 
 **Hyprland is black after login:** older Intel GPUs need `WLR_RENDERER=pixman`. Add `hl.env("WLR_RENDERER", "pixman")` to `~/.config/hypr/user.lua`.
 
-**Tor doesn't start in privacy mode:** run `sudo systemctl status tor` — usually a transient bridge issue. `shadow-mode normal && shadow-mode privacy` re-applies cleanly.
+**No network in privacy mode:** nothing leaves the machine until Tor has connected, which can take a minute. `shadow-mode status` says whether the firewall holds and `journalctl -fu tor` shows Tor's progress. A network that blocks Tor, or one with a login page, will not work in this mode: `shadow-mode normal` opens the network again.
 
 ## Where to get help
 

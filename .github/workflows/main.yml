@@ -23,6 +23,22 @@ jobs:
     - name: Test native runtime
       run: ctest --test-dir "$RUNNER_TEMP/shadowcypher-native" --output-on-failure
 
+  shadowos-sky:
+    name: ShadowOS living background
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install Qt6 and Wayland build dependencies
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y cmake ninja-build qt6-base-dev libwayland-dev wayland-protocols
+    - name: Build
+      run: |
+        cmake -S shadowos/sky -B "$RUNNER_TEMP/shadowos-sky" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        cmake --build "$RUNNER_TEMP/shadowos-sky" --parallel 2
+    - name: Test
+      run: ctest --test-dir "$RUNNER_TEMP/shadowos-sky" --output-on-failure
+
   workers-api:
     name: Workers API — typecheck & tests
     runs-on: ubuntu-latest

@@ -1,12 +1,20 @@
 [Unit]
-Description=ShadowOS VPN Kill Switch
-After=network.target openvpn@.service
+Description=ShadowOS VPN lock: nothing leaves this machine except through a VPN tunnel
+# Switched on and off with "shadow-vpn lock on" and "shadow-vpn lock off".
+# Before the network comes up, so there is no moment after a restart in which
+# the machine is online and not yet locked. After the machine's own rules,
+# whose file may start with "flush ruleset", and after privacy or ghost mode
+# is put back: while one of those is on, its Tor firewall is in force instead
+# and this lock waits for the mode to end.
+After=nftables.service shadowos-mode-restore.service
+Wants=network-pre.target
+Before=network-pre.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/bin/shadowos-vpn-killswitch enable
-ExecStop=/usr/local/bin/shadowos-vpn-killswitch disable
+ExecStart=/usr/local/bin/shadow-vpn lock load
+ExecStop=/usr/local/bin/shadow-vpn lock unload
 
 [Install]
 WantedBy=multi-user.target

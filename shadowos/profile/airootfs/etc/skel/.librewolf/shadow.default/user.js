@@ -64,9 +64,12 @@ user_pref("privacy.resistFingerprinting.letterboxing", true);
 user_pref("webgl.disabled", true);
 user_pref("media.navigator.enabled", false);
 
-// === DNS over HTTPS to local dnscrypt-proxy ===
-user_pref("network.trr.mode", 3);
-user_pref("network.trr.uri", "https://127.0.0.1:8443/dns-query");
+// === Names are looked up the way the rest of the machine does ===
+// That is dnscrypt-proxy on 127.0.0.1, which sends them on encrypted, and Tor
+// in privacy and ghost mode. The browser's own DNS over HTTPS is off (5): set
+// to a resolver of its own it would go around both, and set to use only that
+// resolver (3) it finds no name at all when that resolver is not there.
+user_pref("network.trr.mode", 5);
 
 // === HTTPS-only mode ===
 user_pref("dom.security.https_only_mode", true);

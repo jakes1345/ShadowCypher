@@ -1,4 +1,5 @@
 #include "CveEnrichment.h"
+#include "CveStore.h"
 #include "HardwareWatch.h"
 #include "NativeTools.h"
 #include "MissionRunner.h"
@@ -266,6 +267,72 @@ private slots:
         status = 200; response = "not JSON";
         QVERIFY_EXCEPTION_THROWN(NativeTools::request(url), Error);
         QVERIFY_EXCEPTION_THROWN(NativeTools::request(QUrl("http://example.com"), {}, false, "secret"), Error);
+    }
+    // ── Offline CVE store ───────────────────────────────────────────────────
+    static QJsonObject cveRow(const QString& id, const QString& published, const QString& desc) {
+        return QJsonObject{{"cve_id", id}, {"published", published}, {"description", desc},
+                           {"score", 9.8}, {"epss_score", 0.5}, {"kev_exploited", true},
+                           {"references", QJsonArray{"a", "b", "c", "d", "e", "f", "g"}}};
+    }
+    void cveStorePersistsAndReloads() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const QString path = dir.filePath("cve.json");
+        CveStore a(path);
+        QVERIFY(a.upsert(QJsonArray{cveRow("CVE-2024-0001", "2024-05-01T10:00:00.000", "Apache httpd overflow")}, 1000));
+        CveStore b(path); b.load();
+        QCOMPARE(b.size(), 1);
+        QCOMPARE(b.lastUpdatedMs(), qint64(1000));
+        const auto row = b.search("apache")[0].toObject();
+        QCOMPARE(row["epss_score"].toDouble(), 0.5);
+        QVERIFY(row["kev_exploited"].toBool());
+        QCOMPARE(row["references"].toArray().size(), CveStore::kMaxRefs);
+        QCOMPARE(row["cached_ms"].toDouble(), 1000.0);
+    }
+    void cveStoreRecentIsNewestFirstAndWindowed() {
+        QTemporaryDir dir;
+        CveStore s(dir.filePath("cve.json"));
+        const qint64 now = QDateTime(QDate(2024, 6, 10), QTime(0, 0), Qt::UTC).toMSecsSinceEpoch();
+        s.upsert(QJsonArray{cveRow("CVE-A", "2024-06-09T00:00:00.000", "x"),
+                            cveRow("CVE-B", "2024-06-05T00:00:00.000", "x"),
+                            cveRow("CVE-C", "2024-05-01T00:00:00.000", "x")}, now);
+        const auto r = s.recent(7, now);
+        QCOMPARE(r.size(), 2);
+        QCOMPARE(r[0].toObject()["cve_id"].toString(), "CVE-A");
+        QCOMPARE(r[1].toObject()["cve_id"].toString(), "CVE-B");
+        QCOMPARE(s.recent(7, now, 1).size(), 1);
+    }
+    void cveStoreSearchMatchesAllWordsCaseInsensitively() {
+        QTemporaryDir dir;
+        CveStore s(dir.filePath("cve.json"));
+        s.upsert(QJsonArray{cveRow("CVE-1", "2024-01-01T00:00:00.000", "OpenSSL heap overflow"),
+                            cveRow("CVE-2", "2024-01-02T00:00:00.000", "OpenSSH auth bypass")}, 1);
+        QCOMPARE(s.search("openssl OVERFLOW").size(), 1);
+        QCOMPARE(s.search("open").size(), 2);
+        QCOMPARE(s.search("cve-2").size(), 1);
+        QCOMPARE(s.search("nginx").size(), 0);
+        QCOMPARE(s.search("   ").size(), 0);
+    }
+    void cveStoreUpsertReplacesAndEvictsOldest() {
+        QTemporaryDir dir;
+        CveStore s(dir.filePath("cve.json"), 2);
+        s.upsert(QJsonArray{cveRow("CVE-1", "2024-01-01T00:00:00.000", "old")}, 1);
+        s.upsert(QJsonArray{cveRow("CVE-1", "2024-01-01T00:00:00.000", "new")}, 2);
+        QCOMPARE(s.size(), 1);
+        QCOMPARE(s.search("new").size(), 1);
+        s.upsert(QJsonArray{cveRow("CVE-2", "2024-03-01T00:00:00.000", "b"),
+                            cveRow("CVE-3", "2024-02-01T00:00:00.000", "c")}, 3);
+        QCOMPARE(s.size(), 2);
+        QCOMPARE(s.search("cve-1").size(), 0);
+    }
+    void cveStoreStartsEmptyOnMissingOrCorruptFile() {
+        QTemporaryDir dir;
+        CveStore missing(dir.filePath("none.json")); missing.load();
+        QCOMPARE(missing.size(), 0);
+        const QString bad = dir.filePath("bad.json");
+        QFile f(bad); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("{not json"); f.close();
+        CveStore corrupt(bad); corrupt.load();
+        QCOMPARE(corrupt.size(), 0);
+        QVERIFY(corrupt.upsert(QJsonArray{cveRow("CVE-1", "2024-01-01T00:00:00.000", "x")}, 5));
     }
     // ── CVE enrichment (EPSS + CISA KEV) ────────────────────────────────────
     void cveEnrichmentAppliesEpssAndKev() {

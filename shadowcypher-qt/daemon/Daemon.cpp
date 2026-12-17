@@ -53,6 +53,7 @@ Daemon::Daemon(QObject* parent) : QObject(parent) {
     m_stateDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
                  + QStringLiteral("/daemon");
     QDir().mkpath(m_stateDir);
+    m_cveStore.load();
     m_statePath = m_stateDir + QStringLiteral("/state.json");
     loadState();
 
@@ -245,6 +246,8 @@ QJsonValue Daemon::dispatch(const QString& method, const QJsonObject& params) {
     if (method == QStringLiteral("cve_feed_recent"))         return handleCveFeedRecent(params);
     if (method == QStringLiteral("cve_feed_search"))         return handleCveFeedSearch(params);
     if (method == QStringLiteral("cve_feed_scan"))           return handleCveFeedScan(params);
+    if (method == QStringLiteral("cve_feed_sync"))           return handleCveFeedSync(params);
+    if (method == QStringLiteral("cve_feed_status"))         return handleCveFeedStatus();
     if (method == QStringLiteral("counter_intel_full_scan")) return handleCounterIntelScan();
     if (method == QStringLiteral("counter_intel_status"))    return handleCounterIntelStatus();
     if (method == QStringLiteral("get_counter_intel_status"))return handleCounterIntelStatus();
@@ -429,15 +432,26 @@ QJsonArray Daemon::parseCveResponse(const QJsonObject& nvdResp) {
     return out;
 }
 
+QJsonObject Daemon::cachedCves(const QJsonArray& cves) const {
+    QJsonObject obj;
+    obj[QStringLiteral("cves")] = cves;
+    obj[QStringLiteral("offline")] = true;
+    obj[QStringLiteral("cache_updated_ms")] = static_cast<double>(m_cveStore.lastUpdatedMs());
+    return obj;
+}
+
 QJsonValue Daemon::handleCveFeedRecent(const QJsonObject& p) {
     const int days = p.value(QStringLiteral("days")).toInt(7);
     try {
         QJsonArray cves = parseCveResponse(nvdSearch(QString(), days));
         m_enricher.enrich(cves);
+        m_cveStore.upsert(cves, QDateTime::currentMSecsSinceEpoch());
         QJsonObject obj;
         obj[QStringLiteral("cves")] = cves;
         return obj;
     } catch (const std::exception& e) {
+        if (m_cveStore.size() > 0)
+            return cachedCves(m_cveStore.recent(days, QDateTime::currentMSecsSinceEpoch()));
         throw shadow::Error(QStringLiteral("NVD fetch failed: ") + QString::fromUtf8(e.what()));
     }
 }
@@ -449,12 +463,69 @@ QJsonValue Daemon::handleCveFeedSearch(const QJsonObject& p) {
     try {
         QJsonArray cves = parseCveResponse(nvdSearch(keyword));
         m_enricher.enrich(cves);
+        m_cveStore.upsert(cves, QDateTime::currentMSecsSinceEpoch());
         QJsonObject obj;
         obj[QStringLiteral("cves")] = cves;
         return obj;
     } catch (const std::exception& e) {
+        if (m_cveStore.size() > 0)
+            return cachedCves(m_cveStore.search(keyword));
         throw shadow::Error(QStringLiteral("NVD fetch failed: ") + QString::fromUtf8(e.what()));
     }
+}
+
+QJsonValue Daemon::handleCveFeedSync(const QJsonObject& p) {
+    const int days = qBound(1, p.value(QStringLiteral("days")).toInt(30), 120);  // NVD caps a date range at 120 days
+    QJsonObject obj;
+    if (m_cveSyncing.exchange(true)) {
+        obj[QStringLiteral("started")] = false;
+        obj[QStringLiteral("syncing")] = true;
+        return obj;
+    }
+    m_cveSyncFetched = 0;
+    { QMutexLocker lock(&m_mutex); m_cveSyncError.clear(); }
+    QtConcurrent::run([this, days]() { runCveSync(days); });
+    obj[QStringLiteral("started")] = true;
+    obj[QStringLiteral("syncing")] = true;
+    return obj;
+}
+
+void Daemon::runCveSync(int days) {
+    // The public NVD API allows 5 requests per 30 seconds without a key.
+    constexpr int kPageSize = 2000, kMaxPages = 5, kPauseMs = 6500;
+    const QString end   = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    const QString start = QDateTime::currentDateTimeUtc().addDays(-days).toString(Qt::ISODate);
+    try {
+        int index = 0, total = 0;
+        for (int page = 0; page < kMaxPages; ++page) {
+            if (page > 0) QThread::msleep(kPauseMs);
+            const QUrl url(QStringLiteral("https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=%1&startIndex=%2&pubStartDate=%3&pubEndDate=%4")
+                               .arg(kPageSize).arg(index).arg(start, end));
+            const QJsonObject resp = shadow::NativeTools::request(url, {}, false, {}, {}, 60000);
+            QJsonArray cves = parseCveResponse(resp);
+            m_enricher.enrich(cves);
+            m_cveStore.upsert(cves, QDateTime::currentMSecsSinceEpoch());
+            m_cveSyncFetched += static_cast<int>(cves.size());
+            total = resp.value(QStringLiteral("totalResults")).toInt();
+            index += kPageSize;
+            if (index >= total) break;
+        }
+    } catch (const std::exception& e) {
+        QMutexLocker lock(&m_mutex);
+        m_cveSyncError = QString::fromUtf8(e.what());
+    }
+    m_cveSyncing = false;
+}
+
+QJsonValue Daemon::handleCveFeedStatus() {
+    QJsonObject obj;
+    obj[QStringLiteral("cached")]     = m_cveStore.size();
+    obj[QStringLiteral("updated_ms")] = static_cast<double>(m_cveStore.lastUpdatedMs());
+    obj[QStringLiteral("syncing")]    = m_cveSyncing.load();
+    obj[QStringLiteral("fetched")]    = m_cveSyncFetched.load();
+    QMutexLocker lock(&m_mutex);
+    obj[QStringLiteral("error")]      = m_cveSyncError;
+    return obj;
 }
 
 QJsonValue Daemon::handleCveFeedScan(const QJsonObject& p) {
@@ -490,19 +561,28 @@ QJsonValue Daemon::handleCveFeedScan(const QJsonObject& p) {
 
         QJsonArray allCves;
         QSet<QString> seen;
+        bool offline = false;
         for (const QString& svc : services) {
             const QString query = svc.section(' ', 0, 0); // service name only
+            QJsonArray found;
             try {
-                for (const QJsonValue& cv : parseCveResponse(nvdSearch(query))) {
-                    const QString id = cv.toObject().value(QStringLiteral("cve_id")).toString();
-                    if (!seen.contains(id)) { seen.insert(id); allCves.append(cv); }
-                }
-            } catch (...) {}
+                found = parseCveResponse(nvdSearch(query));
+                m_enricher.enrich(found);
+                m_cveStore.upsert(found, QDateTime::currentMSecsSinceEpoch());
+            } catch (...) {
+                found = m_cveStore.search(query);
+                if (!found.isEmpty()) offline = true;
+            }
+            for (const QJsonValue& cv : found) {
+                const QString id = cv.toObject().value(QStringLiteral("cve_id")).toString();
+                if (!seen.contains(id)) { seen.insert(id); allCves.append(cv); }
+            }
         }
 
         m_enricher.enrich(allCves);
         QJsonObject obj;
         obj[QStringLiteral("cves")]    = allCves;
+        obj[QStringLiteral("offline")] = offline;
         obj[QStringLiteral("output")]  = QString::fromUtf8(res.out).left(4096);
         obj[QStringLiteral("complete")] = true;
         return obj;
