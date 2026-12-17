@@ -1,34 +1,53 @@
 # ShadowOS
 
-An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with Calamares. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories, and from Chaotic-AUR once the first-boot setup has added it.
+An Arch-based live ISO built with archiso. It boots into Hyprland with the ShadowCypher desktop app installed, and it can be installed to disk with its own installer, without a network connection. The goal is a small, privacy-focused daily driver with a curated set of network-monitoring and hardening tools. Anything else can be installed from the Arch repositories.
 
 **Status: in development.** ShadowOS isn't ready for daily use yet. Expect things here to change as it comes together.
 
 ## What's in the image
 
-The full list is in `profile/packages.x86_64` (about 170 packages).
+The full list is in `profile/packages.x86_64` (about 175 packages).
 
 | Area | What ships |
 |---|---|
 | Kernel | `linux-hardened` (default boot entry) and `linux` (fallback entry), sysctl hardening in `etc/sysctl.d/99-shadowos.conf` |
 | Boot | GRUB for UEFI and syslinux for BIOS, both themed, with a Plymouth splash |
-| Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, Hyprpaper |
+| Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, and a background that draws what the machine is connected to (see "The living background"), with Hyprpaper for a still picture instead |
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
-| Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, fail2ban, rkhunter, Lynis, KeePassXC, VeraCrypt |
-| Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard, OpenVPN |
-| ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, built from `shadowcypher-qt/` during the ISO build |
+| Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, rkhunter, Lynis, KeePassXC, VeraCrypt |
+| Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN, and what the app runs for its lookups: whois, dig, iw, arp |
+| Files | ExifTool (the metadata in a file) and binwalk, which the app runs too |
+| ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, from the `shadowcypher` package, which the ISO build makes from `shadowcypher-qt/` |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
 | Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (no models until `shadowos-ai-setup`) |
-| Other | Flatpak with Flathub added, PipeWire, Bluetooth, zram |
-| Installer | Calamares, started with `shadowos-install`, and archinstall |
+| Other | PipeWire, Bluetooth, zram |
+| Installer | ShadowOS's own, started with `shadowos-install`: it copies the live system to a disk, needs no network, and encrypts the disk unless you say no (see "Install to disk") |
 
-LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB). archinstall is there for the Qt6 installer in `installer/` (`shadowos-installer`), but the installer's archinstall config has not been checked against a current archinstall release.
+LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB).
+
+ShadowOS's own parts are in the image as packages: its scripts and units, the desktop's settings, the branding, the living background, the Tor transport and ShadowCypher. They are the packages `shadowcypher.site/arch` serves, built from the recipes in `packaging/arch/`. An installed system has that repository and the key its packages are signed with, so `pacman -Syu` and `shadow-update` bring ShadowOS's updates along with Arch's. The image's system settings under `/etc` (the firewall, AppArmor, the audit rules, SSH, Tor, the resolver) are copied in as files, and do not update that way.
+
+## Where the software comes from
+
+ShadowOS is mostly other people's software: ShadowCypher does not write kernels, browsers or desktops. So what goes on the image is held to four questions. `validate.sh` checks the first two before a build, and the boot and install tests check them again on the running system.
+
+- **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key taken from a keyserver. Tor Browser is the one thing fetched another way, when you ask for it, and `shadow-torbrowser` checks it against the Tor Project's signing key.
+- **Does it keep quiet?** Nothing on the image downloads anything by itself, and nothing listens for other machines. No account trusts anybody's SSH key.
+- **Does it earn its place?** A program is on the image because it serves privacy, anonymity or security, or because the system or the ShadowCypher app needs it to run. That cuts both ways: what the app runs for its scans and lookups is on the image, and `validate.sh` fails when the app starts running something the boot test does not look for.
+- **Is somebody looking after it?** Two tools on the image have had no upstream release in years, and are there because parts of ShadowOS use them: macchanger (the random hardware addresses) and rkhunter (one of the app's scans). Arch still packages both.
+
+The local AI models are the one place where this is your call rather than the image's. `shadowos-ai-setup` downloads three open-weight models through Ollama: DeepSeek R1 (DeepSeek), Qwen 2.5 Coder (Alibaba) and Mistral 7B (Mistral AI). They run on your machine, and Ollama listens on `127.0.0.1` only, so nothing leaves the machine when you use them. The download itself goes to Ollama's registry over whatever connection you have at the time.
 
 ## Privacy defaults
 
-- Every package repository must be signed, and the build stops on an unsigned package. Two packages come from BlackArch (Calamares and secure-delete); the installed system does not have that repository enabled.
+- Every package is checked against its packager's signature, and the build stops on one that is not signed (see "Where the software comes from").
+- Nothing is downloaded until you ask for it: there is no first-boot setup, and the AI models come when you run `shadowos-ai-setup`.
+- Memory is zeroed the moment it is released (`init_on_free=1` on every boot entry, live and installed), in every mode. What a closed program held does not stay in RAM, and at shutdown every program is closed.
+- No account trusts an SSH key, and the SSH server is off.
 - NetworkManager does not run its connectivity check, so joining a network contacts nothing on its own. It does not send the hostname to DHCP servers and uses temporary IPv6 addresses.
-- DNS goes through dnscrypt-proxy to resolvers that publish a no-logging policy and do not filter (Quad9 unfiltered and Mullvad).
+- DNS goes through dnscrypt-proxy on `127.0.0.1` to Quad9's resolver without blocking, which validates DNSSEC and publishes a no-logging policy, over DNSCrypt and over HTTPS. `/etc/resolv.conf` names `127.0.0.1` only, and NetworkManager leaves it alone, so the resolver a network hands out is never asked. dnscrypt-proxy carries Quad9's addresses and keys in its own file: it downloads no list of resolvers, looks nothing up unencrypted to find one, and starts without a network. LibreWolf's own DNS over HTTPS is off, so the browser looks names up the same way. A VPN tunnel that names a resolver of its own has that one asked first, through the tunnel, for as long as it is up, with `127.0.0.1` behind it. (Mullvad's public resolver was the second one until Mullvad announced its end for 2 November 2026 and pointed its users to Quad9.)
+- The live system's time zone is UTC, which says nothing about where you are, and nothing asks for one before the desktop.
+- What runs is what the build switched on. systemd's own list of services to start on a first boot, which every start of a live system counts as, is turned off: it would add a second network manager and systemd-resolved, which answers name queries from the local network.
 - MAC addresses are randomized at boot.
 - Bluetooth is off until you turn it on. SSH is off.
 
@@ -37,15 +56,15 @@ LibreWolf is the browser. Ollama is installed but holds no models until you run 
 ```
 shadowos/
 ├── profile/                              archiso profile
-│   ├── packages.x86_64                   package list
-│   ├── pacman.conf                       core, extra, multilib, blackarch, chaotic-aur (signatures required)
+│   ├── packages.x86_64                   package list: Arch's packages, and ShadowOS's own
+│   ├── pacman.conf                       where the build takes packages from: core and extra, signatures required
 │   ├── profiledef.sh                     ISO name, boot modes, file permissions
-│   ├── airootfs/                         copied into the live root filesystem
+│   ├── airootfs/                         ShadowOS's files; the packages are made from them, the rest is copied into the image
 │   │   ├── etc/skel/.config/             default dotfiles (hypr, waybar, wofi, mako, foot, ghostty, ...)
 │   │   ├── etc/shadowos/modes/           apply/revert scripts for each mode
 │   │   ├── etc/sysctl.d/99-shadowos.conf kernel hardening
-│   │   ├── etc/systemd/system/           MAC randomizer, first boot, VPN kill-switch units
-│   │   ├── usr/local/bin/                shadow-mode, shadow-update, shadow-help-me, shadow-torbrowser, shadow-bridges, shadowos-* scripts
+│   │   ├── etc/systemd/system/           MAC randomizer, VPN lock units
+│   │   ├── usr/local/bin/                shadow-mode, shadow-update, shadow-help-me, shadow-torbrowser, shadow-bridges, shadow-vpn, shadowos-* scripts
 │   │   ├── usr/share/backgrounds/        12 wallpapers in 1080p and 4K, 3 login variants
 │   │   ├── usr/share/plymouth/themes/    boot splash
 │   │   ├── usr/share/sddm/themes/        login screen
@@ -53,13 +72,15 @@ shadowos/
 │   │   └── root/customize_airootfs.sh    runs inside the image during the build
 │   ├── grub/grub.cfg                     live GRUB menu
 │   └── syslinux/                         BIOS boot
-├── installer/                            Qt6 installer (archinstall front end)
+├── installer/                            the installer's window (Qt6); `shadowos-install-to-disk` does the work
+├── sky/                                  the living background (Qt6); `shadowos-wallpaper` starts it
 ├── branding/                             wallpaper sources and desktop mock-ups
-├── build.sh                              native build, wraps mkarchiso
-├── import-blackarch-keyring.sh           verifies and imports the keys for the two BlackArch packages
-├── fetch-tor-transports.sh              downloads and verifies the Tor Project's lyrebird for the bridges
+├── build.sh                              native build: builds the packages, stages the profile, runs mkarchiso
+├── stage-profile.sh                      copies the profile without the files the packages install
+├── fetch-packages.sh                     downloads the image's packages before mkarchiso, and tries again when a download fails
 ├── build-docker.sh                       same build inside an Arch container
 ├── Dockerfile                            archlinux:latest with archiso
+├── tests/                                what CI measures: the Tor firewall, the VPN lock, the DNS resolver, the package download, the profile staging, and a boot of the built ISO
 ├── qemu-test.sh                          boots the newest ISO in QEMU
 └── flash-usb.sh                          writes the ISO to a USB stick
 ```
@@ -69,12 +90,20 @@ shadowos/
 On an Arch host:
 
 ```bash
-sudo pacman -S archiso cmake qt6-base qt6-websockets
+sudo pacman -S archiso base-devel git cmake ninja qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 cd shadowos
 sudo ./build.sh
 ```
 
-`build.sh` must run as root. It builds the desktop app and the installer with CMake, installs them into `airootfs`, downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key; the build stops if either is wrong), then runs `mkarchiso`. It stops if the desktop app fails to build, so you never get an image without it. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
+`build.sh` must run as root, through `sudo` from a normal account: the packages are built with `makepkg`, which refuses to run as root, so that part runs as the account that called `sudo` (or the one named in `SHADOWOS_BUILD_USER`). The build has three steps.
+
+1. It builds ShadowOS's own packages with `packaging/arch/build-repo.sh`, the script that publishes the `[shadowos]` repository, into `work/shadowos-repo`. That compiles the desktop app and the living background, and downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key). Each package is compared with the published one: the same contents are taken as published, and a package that differs is numbered just below the next release, so a system installed from the image is offered that release when it comes (`packaging/arch/README.md`, "Versions"); `SHADOWOS_PUBLISHED_URL=` builds without looking. The build stops if a package fails to build, a dependency does not resolve, or two packages hold the same file.
+2. `stage-profile.sh` copies the profile to `work/staged-profile` without the files those packages install, and adds the repository from step 1 to the copy's `pacman.conf`. Every file it leaves out is first compared with the packaged one, and it stops on a difference, so the image cannot hold a file that is not the one in this checkout. The installer's window is compiled and put into the copy; it stays on the medium and is in no package. Nothing is written into the checkout outside `work/` and `out/`.
+3. It fetches the image's packages into pacman's cache with `fetch-packages.sh`, then runs `mkarchiso` on the staged profile.
+
+A second build needs `work/` removed first, and `build.sh` says so: `mkarchiso` does not redo what it finds done there, and would hand back the earlier image.
+
+The image is some 750 packages, and `mkarchiso` installs them in one go: one download that fails ends it. `fetch-packages.sh` therefore downloads them first and, when a mirror drops a connection, tries again, up to five times, keeping what it already has. `mkarchiso` then finds every package in the cache. Anything else that stops pacman, such as a package that does not exist or a signature that does not check, ends the build at once. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`.
 
 On any other host with Docker:
 
@@ -91,6 +120,28 @@ bash qemu-test.sh
 
 This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF), and creates a 32 GB `test-disk.qcow2` the first time so you can try an install.
 
+```bash
+sudo tests/boot-test.sh out/shadowos-*.iso
+```
+
+This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that ShadowOS's own programs are there as packages, each file as its package installed it, with nothing copied in beside them; that every other package was installed on an Arch packager's signature, pacman reads no repository but Arch's two and ShadowOS's, no account trusts an SSH key, and what was taken off the image has not come back as a dependency; that the kernel zeroes memory as it is released; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor; and that a USB keyboard plugged into the machine works, is blocked when it is plugged in while privacy mode is on, and is still blocked when the mode is switched off and on again. The test's machine has a USB controller for that, and `boot-test.sh` plugs a keyboard in each time the script inside asks for one. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
+
+```bash
+sudo tests/install-test.sh out/shadowos-*.iso
+```
+
+This installs from the ISO and starts what it installed, again with nobody at the keyboard. A first machine boots the ISO from a USB stick, with a blank disk and a disk that is too small beside it. There the installer has to offer the blank drive and nothing else, refuse the stick it runs from, open its window from the desktop without asking for a password, and install with no network (`tests/install-test-medium.sh`). A second machine starts the disk alone and checks the installed system from the inside (`tests/install-test-installed.sh`): that it starts on the hardened kernel through the boot entry the installer added; that the disk is laid out and encrypted as chosen; that the live account, its password, the automatic login and the installer are gone; that the account, computer name, time zone, language and keyboard are the ones chosen; that the hardening came along, the wipe of freed memory included, for both kernels; that pacman has its keys and a mirror, reads ShadowOS's own repository and trusts the key its packages are signed with, and reads no repository beyond that one and Arch's; that no account trusts an SSH key and nothing is set to download software at the first start; and that the chosen account gets in at the login screen, with its password typed at the machine's keyboard on the chosen layout. The blank disk is an NVMe drive. `INSTALL_TEST_FIRMWARE=bios` installs and starts through a BIOS, on a SATA disk, and `INSTALL_TEST_ENCRYPT=no` leaves the disk unencrypted. The encrypted disk is unlocked with the passphrase handed to the machine as a systemd credential, which is how a virtual machine is unlocked without a keyboard. With KVM a run takes about ten minutes, and it needs 12 GB of free disk space.
+
+CI runs both on every ISO it builds: the boot test from UEFI and from BIOS, the install test from UEFI with encryption and from BIOS without. An ISO that fails either is not uploaded. Before the build CI also runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again. And it runs `tests/fetch-packages-test.sh`, which has `fetch-packages.sh` fetch a small repository of the test's own through a mirror that drops connections: every package has to arrive, none twice, and with the mirror gone for good the script has to give up.
+
+The living background has tests of its own, which need no screen and no root. One of them makes a real connection and has the kernel report it. CI runs them on every push.
+
+```bash
+cmake -S sky -B sky/_build -DBUILD_TESTING=ON
+cmake --build sky/_build
+ctest --test-dir sky/_build --output-on-failure
+```
+
 ## Write to USB
 
 ```bash
@@ -98,6 +149,32 @@ This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF
 ```
 
 The script lists removable drives, asks which one to use and refuses non-removable disks. If there's a `.sha256` file next to the ISO it checks it first, and after writing it reads back the first 1 GB to verify.
+
+## Install to disk
+
+Start "Install ShadowOS" from the launcher, or run `shadowos-install` in a terminal. The live session's user gets in without a password.
+
+The installer puts the system you just booted onto a disk, file for file. It needs no network, and what it installs is what the ISO was tested with. It asks for:
+
+- **Keyboard, language and time zone.** The keyboard layout takes effect at once, so the passwords you type in the installer come out the same on the installed system. The time zone is UTC unless you choose one.
+- **The disk. All of it is erased**: there is no dual boot and no keeping of partitions. The disk the live system runs from is not offered, and neither is one under 16 GB.
+- **Encryption.** On unless you switch it off: LUKS2 with AES-256-XTS, the passphrase stretched with Argon2id. You type the passphrase at every start. There is no way back in without it.
+- **Your account and the computer's name.** The account may use `sudo`. Root stays locked.
+
+The live account, its password, the automatic login and the installer stay behind on the medium.
+
+The disk gets a GPT partition table with a 1 MiB partition for GRUB on BIOS machines, a 1 GiB EFI system partition mounted at `/boot`, and the rest as ext4 for the system. It starts on BIOS and on UEFI machines. It also starts in another machine: its boot image holds every storage driver, not only the ones this machine needs. With encryption on, `/boot` is the one part left unencrypted, because the kernel has to be readable before the passphrase is typed. `shadowos-secureboot` (below) signs GRUB and the kernels there with your own keys.
+
+With Secure Boot switched on, the firmware refuses the first start of the installed system, as it refuses the ISO. Leave it off until `shadowos-secureboot enable` has run.
+
+Without the window, as root on the live system:
+
+```bash
+shadowos-install-to-disk --list-disks
+shadowos-install-to-disk --disk /dev/nvme0n1 --username you --encrypt
+```
+
+`shadowos-install-to-disk --help` lists the other options. The log of an installation is `/var/log/shadowos-install.log`, on the live system and on the installed one.
 
 ## Hardening on an installed system
 
@@ -108,7 +185,7 @@ The script lists removable drives, asks which one to use and refuses non-removab
 | `sudo shadowos-secureboot enable` | With the firmware in Setup Mode: creates your own keys, enrolls them (with Microsoft's, unless `--no-microsoft`), reinstalls GRUB to run without shim, signs GRUB and the kernels. sbctl's pacman hook re-signs kernels on updates. `--dry-run` prints the steps. |
 | `sudo ausearch -k <key> -i` | Reads the audit trail. `auditd` loads `/etc/audit/rules.d/shadowos.rules`, which watches accounts, sudoers, SSH, systemd units, cron, the boot chain, kernel modules and clock changes. |
 
-Disk encryption: tick "Encrypt system" on the installer's partition page. The installed system gets the `encrypt` initramfs hook when its root is on LUKS.
+Disk encryption is chosen in the installer and is on by default (see "Install to disk").
 
 ## Modes
 
@@ -117,8 +194,8 @@ Disk encryption: tick "Encrypt system" on the installer's partition page. The in
 | Mode | What it does |
 |---|---|
 | `normal` | Removes the Tor firewall, stops Tor if a mode started it, and reloads the base nftables rules (inbound dropped except rate-limited SSH) |
-| `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, runs LibreWolf, Firefox and Chromium inside firejail, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on |
-| `ghost` | Everything in `privacy`, plus: a home directory and a system log that live in memory, USBGuard allowing only the devices connected at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, a random hostname, and a RAM wipe at shutdown |
+| `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, runs LibreWolf, Firefox and Chromium inside firejail, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on (below) |
+| `ghost` | Everything in `privacy`, plus: a home directory and a system log that live in memory, USBGuard allowing only the devices in use at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, and a random hostname |
 | `dev` | `normal` networking, performance CPU governor, starts Docker and the Podman socket if installed, opens ports 3000, 8080, 8443 and 9000, and 5432 and 6379 on loopback only |
 | `gaming` | Performance CPU governor and Feral GameMode if installed |
 
@@ -152,6 +229,18 @@ sudo tests/tor-first-stream-test.sh
 ```
 
 What these modes do not do: isolate applications from each other the way separate virtual machines do, or stop a program from telling a website who you are. A browser that is not Tor Browser is recognisable as itself even through Tor, so use Tor Browser for the web (below). The network you are on can see that you are using Tor unless you set up bridges (below). Signing in to a Wi-Fi network's login page has to be done in `normal` mode.
+
+### USB devices
+
+With no mode on, USB is not restricted: USBGuard is installed but not running, and is not started at boot. `privacy` and `ghost` start it, and stop it when they end.
+
+- In `privacy` mode, what is connected when the mode is switched on carries on working. Anything plugged in after that is blocked, keyboards and mice included, since a stick that types announces itself as a keyboard. A hub is let in, and what is plugged into it is judged in its own right. A device that is unplugged and plugged in again counts as new.
+- In `ghost` mode the devices in use at that moment are written down, and only those are allowed. One of them can be unplugged and plugged back in where it was; nothing else is let in, a hub included.
+- To let one device in while a mode is on, `usbguard list-devices --blocked` shows what was blocked and `usbguard allow-device <number>` lets it in until it is unplugged. The live user and members of `wheel` can do this without `sudo`.
+- A device that was blocked stays blocked when the mode ends, and `shadow-mode` says how many there are. It does not start working at a moment nobody chose: unplug it and plug it in again. For the same reason, switching a mode on does not let in a device that an earlier one blocked.
+- Leaving the mode puts the USB controllers back as they were. USBGuard leaves them holding new devices back when it stops, so that a daemon that dies does not open the machine; the mode undoes that when it stops the daemon itself.
+
+The policy is `/etc/usbguard/rules.conf`, and the daemon's settings are in `usbguard-daemon.conf` beside it. USBGuard refuses to start unless both are readable by root alone, so the image ships them that way. If you enable `usbguard.service` yourself, it is yours: the modes use it as they find it and leave it running.
 
 ### Tor Browser
 
@@ -190,9 +279,134 @@ A bridge is a way into the Tor network that is not on the public list of relays,
 - **Set them before you switch the mode on.** Until bridges are set, the system's Tor connects to the public relays directly, and that first attempt is what shows a network that this machine uses Tor. Tor is not running in `normal` mode, and the setting holds in every mode, so on a network where Tor must not be seen: `sudo shadow-bridges use ...` first, `shadow-mode privacy` after.
 - **Only obfs4 bridges and plain ones are taken.** snowflake, meek, webtunnel and conjure bridges first look up a name or talk UDP outside Tor, and the firewall of `privacy` and `ghost` mode lets Tor's user make TCP connections and nothing else. `shadow-bridges` refuses them and says why. obfs2, obfs3 and scramblesuit are refused because they no longer hide anything.
 - **What it changes.** A block in `/etc/tor/torrc` between two marker lines, and nothing outside it. The file is replaced only by one that `tor --verify-config` accepts, and a running Tor is restarted; the firewall stays up meanwhile, so nothing leaves while Tor is down. The setting holds in every mode and after a reboot. If your `torrc` already has bridge settings of its own, the command leaves the file alone and says so.
-- **The transport** is lyrebird, the Tor Project's own build, taken from their signed Tor Expert Bundle when the image or the `shadowos-tor-transports` package is built. Arch has no package of it. Tor starts it as a child, as the `tor` user, which is how its connections pass the firewall.
+- **The transport** is lyrebird, the Tor Project's own build, taken from their signed Tor Expert Bundle when the `shadowos-tor-transports` package is built, which the image build does too. Arch has no package of it. Tor starts it as a child, as the `tor` user, which is how its connections pass the firewall.
 - **Tor Browser in `normal` mode** runs its own Tor and does not see these bridges. Set them in the browser there.
 - **What a bridge does not do.** The bridge's operator sees your address, as the operator of any first relay does. obfs4 hides what the traffic is, not that there is traffic, how much, or when. Someone who gets the address of a bridge can check that it is one.
+
+### VPN
+
+`shadow-vpn` does two things. It keeps a record of which VPN providers have kept their promises, with a source for every line, and will not set up one that has not. And it connects a WireGuard tunnel so that nothing leaves the machine around it.
+
+A VPN does not make you anonymous. It moves what your internet provider could see to the VPN company, and "we keep no logs" is that company's promise about itself. For anonymity use `privacy` or `ghost` mode, which send everything through Tor. A VPN is for the other modes.
+
+| Command | What it does |
+|---|---|
+| `shadow-vpn list` | Every provider on record, by verdict |
+| `shadow-vpn why <provider>` | What is on record about one, with dates and sources |
+| `shadow-vpn criteria` | How the verdicts are reached |
+| `shadow-vpn check <file>` | Whose configuration a file is, and the verdict on them |
+| `sudo shadow-vpn import <file> [name]` | Checks a WireGuard file, then installs it |
+| `sudo shadow-vpn up [name] [--lan]` | Connects, and locks the machine to the tunnel |
+| `sudo shadow-vpn down` | Disconnects and opens up again |
+| `shadow-vpn status` | What is installed, connected and locked |
+| `sudo shadow-vpn lock on` / `lock off` | Stays closed while no tunnel is up, restarts included |
+| `sudo shadow-vpn forget <name>` | Removes a tunnel that was installed |
+
+- **The record** is `/usr/share/shadowos/vpn/providers.json`: 50 providers, each with who owns it, a verdict, and the evidence for it, one dated claim and one source at a time. It carries the day it was last reviewed.
+  - `vetted`: who owns and runs it is public, an independent firm has examined it and anyone can read the report, its apps are open source, it gives you a plain WireGuard file, and where its promise met a real test (a search, a seizure, a court) nothing that identifies customers came out. Four at the last review: Mullvad, Proton VPN, IVPN and Windscribe.
+  - `caution`: nothing below is on record against the service itself, but there is something you should know first, and the entry says what: no public audit, a serious security incident, an owner whose other products are on the avoid list, or no way to use it on Linux without its own app.
+  - `avoid`: on record, with a source, for handing over or leaking logs it said it did not keep, for selling or sharing what its users did, for reading or altering their traffic or reselling their connections, for hiding who runs it, for enforcing state censorship where others refused, or for being malware or a service run for criminals. Most of this list is free VPN apps.
+  - A provider that is not listed has not been looked at. That is not a verdict in either direction. Where a company disputes a finding, or settled charges without admitting them, the entry says so.
+- **`import`** takes the WireGuard file a provider gives you. It tells whose it is from the name of the server the file connects to (or, as a hint only, from the tunnel's DNS address), refuses a provider marked `avoid`, leaves out any line that would run a command as root (`PreUp`, `PostUp`, `PreDown`, `PostDown`, `SaveConfig`), and installs the rest as `/etc/wireguard/<name>.conf`, readable by root only. A file whose owner cannot be told is installed on your word, and the command says so. `check` recognises OpenVPN files too; `import` installs WireGuard ones only.
+- **What `up` guarantees.** From then on the only things that leave the machine are what goes into the tunnel and the tunnel's own packets to its server's address and port, plus DHCP and IPv6 neighbour discovery so that the link stays up. Everything else is refused, and the program that tried is told at once:
+  - anything sent after the tunnel has dropped, been taken down by something else, or failed to come up while a lock was held;
+  - IPv6 when the tunnel carries only IPv4, and the other way round;
+  - name lookups sent anywhere but into the tunnel, the local network's resolver included;
+  - what this machine passes on for virtual machines and containers, unless it goes into the tunnel;
+  - a tunnel to a provider marked `avoid` that was put in `/etc/wireguard` by hand.
+- **`--lan`** also lets you reach the network you are plugged into (printers, a NAS) and virtual machines on this machine. Name lookups stay refused there.
+- **The server's name is looked up once**, before the lock closes, and its address is kept in `/var/lib/shadowos/vpn`. Reconnecting, and connecting after a restart with the lock on, need no lookup outside the tunnel.
+- **Name lookups.** If the file names a DNS server, `up` has `resolvconf` set it, and names are then looked up through the tunnel at the provider's resolver. If `resolvconf` is not installed, or will not replace an `/etc/resolv.conf` it did not write, the tunnel comes up without that setting and the command says so: names are looked up the way they were before, by dnscrypt-proxy on this machine in ShadowOS's own setup, and its traffic goes through the tunnel like everything else. If the resolver the machine is left with can be reached neither through the tunnel nor on the machine itself, `up` warns that names cannot be looked up.
+- **`lock on`** keeps the machine closed between tunnels too, and from boot: `shadowos-vpn-killswitch.service` loads the lock before the network comes up, and a drop-in for `nftables.service` loads it again whenever that service has run. With no tunnel installed, nothing at all can leave.
+- **With `privacy` and `ghost` mode.** Those modes take the tunnel down, and their Tor-only firewall takes the lock's place. If a tunnel was connected or the lock was on when the mode began, the machine comes out of the mode closed, and stays closed until `shadow-vpn up` or `shadow-vpn down`.
+- **It replaces the old kill switch**, which let name lookups go to any server and any UDP packet go to the usual VPN ports. `shadowos-vpn-killswitch enable` and `disable` still work, and now load and unload this lock.
+- **It does not call `wg-quick`.** `shadow-vpn` sets the tunnel up itself, the way `wg-quick` does: the interface, its addresses, its routes and the rules that keep the tunnel's own packets out of the tunnel. ShadowOS runs AppArmor, whose profiles let `wg-quick` and `wg` open tunnel files in `/etc/wireguard` and nowhere else, so `shadow-vpn` hands `wg` the settings through a pipe, with each server's name already replaced by its address. No second file with the key in it is written, and nothing in a tunnel's file is ever run as a command.
+- **What it does not do.** The VPN company still sees your address and where your traffic goes; choosing a company with a good record is all the record can do about that. It does not chain providers: a multi-hop tunnel is a file the provider gives you (Mullvad and Proton VPN do). It does not connect at boot by itself. And the record is only as current as its review date: an audit shows one moment, and a company can change owners the week after.
+
+`tests/shadow-vpn-test.sh` measures the lock the way the Tor tests measure theirs. It checks the record's form, then sets up a machine, a router and three real WireGuard servers in two network namespaces (a vetted provider's, a nameless one, and one marked `avoid`), runs `shadow-vpn` on the machine as on a real one, tries to get out in each of the ways above, and counts what arrives on the other side, outside a tunnel or through which one. It needs root, `nft`, `wg-quick`, `jq` and `socat`, and WireGuard in the kernel (or a userspace one named in `WG_QUICK_USERSPACE_IMPLEMENTATION`).
+
+```bash
+sudo tests/shadow-vpn-test.sh
+```
+
+## The living background
+
+The desktop's background is not a picture of something else. It is `shadowos-sky`, which draws what this machine is connected to while it happens, as a night over still water:
+
+| In the picture | What it is |
+|---|---|
+| The light at the bottom, in the mode's colour | This machine |
+| A lantern beside it, with a name under it | A program that holds a connection. What another account holds stands under that account's name |
+| A star | A place on the internet that a program is connected to. White where the port is one that is normally encrypted, amber where it is not (port 80, for one), rose where the other side connected to this machine. It grows with what it has carried |
+| A light on the far shore | A machine on the local network |
+| A thread from a lantern to a star | One connection. In dashes while nothing has answered, dotted for UDP, where the kernel keeps no count of what is carried |
+| A bead running along a thread | That connection is carrying something right now. The more it carries, the more beads |
+| A ring marked "tor", in privacy and ghost mode | Tor. Every thread ends there, and one leaves it, to Tor's guard. In privacy mode the places behind it are rings, not stars, because they cannot see this machine. In ghost mode they are not drawn |
+
+A connection that has ended leaves its star to fade for fifteen minutes. Then it is forgotten. Ghost mode forgets at once. One too short to be caught between two looks is seen all the same, because the kernel reports every connection that ends: it shows as a single bead from this machine towards its place.
+
+Nothing in it is invented: a star is there because the kernel lists a connection to that place, and for no other reason.
+
+### Turning it down, and off
+
+```bash
+shadowos-wallpaper live      # the living background
+shadowos-wallpaper calm      # the same picture with nothing moving in it
+shadowos-wallpaper still     # off: an ordinary still picture
+shadowos-wallpaper status    # which is chosen, and what is drawing now
+```
+
+`Super+W` turns it off, and on again as it was. The choice is kept in `~/.config/shadowos/wallpaper` and holds for every session after.
+
+It also steps back without being asked:
+
+- **In gaming mode** it stops asking the kernel and sends nothing to the screen.
+- **On battery** and **in a virtual machine** it is calm. Without a graphics card every frame is the processor's work, which is why the rest of the desktop has its animations off in a virtual machine too.
+- **Where the compositor has to work hard for the beads** (over 15% of a processor core for four seconds), the beads rest for 30 seconds, and twice as long each time it is no better after, up to 15 minutes.
+- **Where the background is covered or the screen is off**, nothing is drawn.
+- **Where it cannot run at all** (the compositor will not give it the background, or the kernel will not list connections), the still picture is shown in its place.
+
+### What it costs
+
+It asks the kernel once a second, and once every three seconds when nothing has changed for a while. The picture is drawn again only when the answer has changed, beads are drawn only while something is carried, and the compositor is handed only the pixels that changed. It needs no graphics card.
+
+Measured at 1920×1080 on a machine without a graphics card, with a compositor that draws in software, as shares of one processor core:
+
+| | The background | The compositor, for the background |
+|---|---|---|
+| Nothing connected | under 0.1% | nothing measurable |
+| 15 connections, all carrying | about 1.1% | about 2.8% |
+| The same, calm | about 0.35% | under 0.05% |
+| Gaming mode | under 0.01% | nothing measurable |
+
+It holds 45 to 55 MB of memory at that size, 8 to 16 MB of it the frames it shares with the compositor. A larger screen takes more: a frame is four bytes to the pixel.
+
+These figures have not been taken on a machine with a graphics card yet, where the compositor's part is the card's. If the desktop feels slower with it than without, `shadowos-wallpaper calm` takes the moving part away and `shadowos-wallpaper still` all of it.
+
+To measure it on your own machine:
+
+```bash
+shadowos-wallpaper still
+SHADOWOS_SKY_COST=1 shadowos-wallpaper live
+journalctl -t shadowos-sky -f
+```
+
+Every 30 seconds it then writes how often it looked, how many pictures and frames it drew, and the time each of the three took in all. `shadowos-sky --status` says in words what it sees, and `shadowos-sky --snapshot sky.png` draws one picture of it into a file.
+
+### What it does not do
+
+- It runs as the logged-in user, with no root helper. Which connections there are is something the kernel tells any account that asks.
+- It opens no connection, looks no name up and sends nothing anywhere.
+- No address and no host name is drawn or printed. Where in the sky a place lies comes from its address and a key of 16 random bytes that is made on the first start (`~/.local/state/shadowos/sky.key`), so the same place is in the same spot on this machine and somewhere else on every other.
+- That key is all it writes to disk. What it has seen is in memory and nowhere else.
+
+The names of programs are in the picture, so a screenshot of the desktop shows which programs were connected, though not to where.
+
+Limits worth knowing:
+
+- White and amber are judged by the port alone. Amber says "a port that is normally not encrypted", not "somebody is reading this".
+- ShadowOS blocks no trackers, so none are drawn as blocked. What does show is a connection that was never answered: its thread stays in dashes.
+- A VPN tunnel is not drawn as one.
 
 ## Personal setup
 
@@ -200,7 +414,9 @@ A bridge is a way into the Tor network that is not on the public list of relays,
 
 ## Live session login
 
-The live user is `shadow`. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
+The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message (`cat /etc/motd`); `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
+
+An installed system has no automatic login. Its login screen starts with the name of the account that logged in last, or of the only account there is, and the name can be typed over.
 
 ## Themes and wallpapers
 

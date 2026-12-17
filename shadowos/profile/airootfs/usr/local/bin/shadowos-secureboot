@@ -75,7 +75,7 @@ esp_path() {
     return 1
 }
 
-# The directory under EFI/ that holds GRUB, as Calamares' bootloader module installed it.
+# The directory under EFI/ that holds GRUB, as the installer put it there (EFI/ShadowOS).
 grub_id() {
     local esp="$1" f
     for f in "$esp"/EFI/*/grubx64.efi; do

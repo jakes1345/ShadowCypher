@@ -21,7 +21,8 @@
  *
  * Secrets:
  *   ANTHROPIC_API_KEY            — platform key (used when ai_provider='platform')
- *   ANTHROPIC_MODEL              — defaults to claude-haiku-4-5-20251001
+ *   ANTHROPIC_MODEL              — platform-key model; defaults to claude-haiku-4-5-20251001
+ *   ANTHROPIC_BYOK_MODEL         — security-mode model on a user's own key; defaults to claude-sonnet-5-5
  *   BYOK_ENCRYPTION_SECRET       — 32-byte (or longer) random; used to AES-GCM encrypt user keys
  */
 
@@ -216,6 +217,14 @@ export async function getUsage(req: Request, env: Env, user: AuthedUser, cors: H
   }, {}, cors);
 }
 
+// ─── BYOK models ───────────────────────────────────────────────────────────
+// Security mode on the user's own key. Anthropic's Cyber Verification Program
+// applies to Opus 5.5, Sonnet 5.5 and Mythos 5.1, not to older models, so a key
+// from a program workspace only gets the program's access on one of those.
+export function byokSecurityModel(env: Pick<Env, "ANTHROPIC_BYOK_MODEL">): string {
+  return env.ANTHROPIC_BYOK_MODEL || "claude-sonnet-5-5";
+}
+
 // ─── BYOK workspace ID ──────────────────────────────────────────────────────
 // Org-level Anthropic keys must send `anthropic-workspace-id`. The workspace ID is
 // stored inside the encrypted BYOK blob as JSON {k, w}; older blobs are the bare key.
@@ -251,7 +260,7 @@ export function errorLabel(e: unknown): string {
   return /^[a-z]+_\d{3}/.exec(message)?.[0] ?? "error";
 }
 
-export function providerError(message: string): { status: number; body: Record<string, string> } {
+export function providerError(message: string, opts: { ownKey?: boolean } = {}): { status: number; body: Record<string, string> } {
   const m = /^(anthropic|ollama)_(\d{3}):([\s\S]*)$/.exec(message);
   if (!m) return { status: 502, body: { error: "ai_error", message } };
   const [, provider, code, rest] = m;
@@ -268,6 +277,18 @@ export function providerError(message: string): { status: number; body: Record<s
     if (mm) detail = mm[1].replace(/\\"/g, '"');
   }
   const name = provider === "anthropic" ? "Anthropic" : "Ollama";
+  // A 401 on the user's own key means the key itself is no good, most often
+  // because it expired (keys in program workspaces must expire within 7 days).
+  // Stay a 400: a 401 from us would read as the user's session ending.
+  if (provider === "anthropic" && status === 401 && opts.ownKey) {
+    return {
+      status: 400,
+      body: {
+        error: "byok_key_rejected",
+        reason: `Anthropic didn't accept your API key (${detail.slice(0, 200)}). It may have expired or been deleted: create a new key in the Claude Console and save it in AI settings.`,
+      },
+    };
+  }
   const reason = `${name} rejected the request: ${detail.slice(0, 300)}`;
   if (status === 429) return { status: 429, body: { error: "provider_rate_limited", reason } };
   if (status >= 400 && status < 500) return { status: 400, body: { error: "provider_rejected", reason } };
@@ -407,6 +428,7 @@ export async function handleQuery(req: Request, env: Env, user: AuthedUser, cors
   if (includeNetwork) parts.push(networkDataPart(devices, incidents, scans));
   // Claude searches and fetches the web itself (general mode); Ollama gets results pasted in.
   const usesOllama = profile.ai_provider === "ollama" && !!profile.ai_ollama_url;
+  const usesOwnKey = !usesOllama && profile.ai_provider === "byok" && !!profile.ai_byok_key_encrypted;
   let sources: WebResult[] = [];
   if (usesOllama && wantsWebSearch(mode, question, body.web)) {
     sources = await searchWeb(env, question).catch(() => []);
@@ -451,7 +473,7 @@ export async function handleQuery(req: Request, env: Env, user: AuthedUser, cors
         ({ answer, modelLabel, sources: cited, toolErrors } = await queryAnthropicGeneral(byok.key, generalModel, messages, effectiveSystemPrompt, { ...generalOpts, workspaceId: byok.workspaceId }));
         sources = cited;
       } else {
-        ({ answer, modelLabel } = await queryAnthropic(byok.key, env.ANTHROPIC_MODEL || "claude-haiku-4-5-20251001", messages, effectiveSystemPrompt, byok.workspaceId));
+        ({ answer, modelLabel } = await queryAnthropic(byok.key, byokSecurityModel(env), messages, effectiveSystemPrompt, byok.workspaceId));
       }
     } else if (mode === "general") {
       // Platform key, general mode: costs 2 quota units (bigger model plus web tools)
@@ -492,7 +514,7 @@ export async function handleQuery(req: Request, env: Env, user: AuthedUser, cors
     // Log which provider failed and how, never its response text: an error
     // body can quote the request, and questions are not ours to keep.
     console.error("[assistant] failed", errorLabel(e));
-    const pe = providerError(e instanceof Error ? e.message : "unknown");
+    const pe = providerError(e instanceof Error ? e.message : "unknown", { ownKey: usesOwnKey });
     return json(pe.body, { status: pe.status }, cors);
   }
 }

@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - 'shadowos/**'
+      # The image installs the packages in packaging/arch.
+      - 'packaging/arch/**'
       - '.github/workflows/build-iso.yml'
   workflow_dispatch:
 
@@ -63,6 +65,81 @@ jobs:
               bash /src/shadowos/tests/tor-first-stream-test.sh
             '
 
+      # shadow-vpn promises that with its lock on nothing leaves the machine
+      # except through the tunnel: not when the tunnel drops, not over IPv6,
+      # not to a resolver outside it, and not to a provider marked avoid. This
+      # measures it against three real WireGuard servers. WireGuard comes from
+      # the runner's kernel, which the container shares; without it the test
+      # fails, it does not skip. The runner's AppArmor holds wg to files in
+      # /etc/wireguard, inside the container too, as the profile ShadowOS has
+      # does. If the test fails, what AppArmor refused is printed after it.
+      - name: Test the VPN lock
+        run: |
+          sudo modprobe wireguard
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed nftables socat iproute2 iputils util-linux jq wireguard-tools openresolv tor
+              bash /src/shadowos/tests/shadow-vpn-test.sh
+            ' || {
+              sudo dmesg | grep "apparmor=\"DENIED\"" | tail -n 20
+              exit 1
+            }
+
+      # Outside privacy and ghost mode every name is looked up by
+      # dnscrypt-proxy. This runs the dnscrypt-proxy the ISO will ship on the
+      # file the ISO will ship: that it reads it, that it starts with no
+      # network, and that every resolver in the file answers. The last part
+      # asks the real resolvers, and fails the day one of them is gone or
+      # shows another key than the file has for it.
+      # It also has openresolv, on the settings the ISO will ship, take in a VPN
+      # tunnel's resolver and give it up again.
+      - name: Test the DNS resolver
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed dnscrypt-proxy openresolv iproute2 bind
+              bash /src/shadowos/tests/dns-test.sh
+            '
+
+      # The ISO is some 780 packages, and one connection a mirror dropped while
+      # they were downloaded used to end the build. build.sh now fetches them
+      # first with fetch-packages.sh, which tries again. This runs that script
+      # on a repository of the test's own, through a mirror that closes the
+      # connections it is told to: every package has to arrive through two
+      # dropped downloads, none twice, the install after it has to download
+      # none, and with the mirror gone or a mistake in the list the script has
+      # to give up.
+      - name: Test the package download
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed socat darkhttpd
+              bash /src/shadowos/tests/fetch-packages-test.sh
+            '
+
+      # ShadowOS's own files reach the image through its packages, so that an
+      # installed system gets their updates. build.sh hands mkarchiso a copy of
+      # the profile without those files, made by stage-profile.sh. This runs it
+      # on a small profile and repository of the test's own: a packaged file
+      # must not be copied in as well, wherever the package moved it, what
+      # stays has to find the scripts where they are now, and a profile that
+      # disagrees with its packages must not be staged.
+      - name: Test the profile staging
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed diffutils
+              bash /src/shadowos/tests/stage-profile-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \
@@ -78,15 +155,76 @@ jobs:
               # image is older than the repositories, and installing new
               # packages onto it without upgrading (pacman -Sy) fails as soon
               # as one of them needs a newer library than the image has.
-              pacman -Syu --noconfirm --needed archiso git rsync grub cmake make gcc pkgconf openssl qt6-base qt6-websockets
+              pacman -Syu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+
+              # build.sh builds the ShadowOS packages the image installs. That is
+              # makepkg, which refuses to run as root and installs what a
+              # package needs to build through sudo.
+              useradd -m builder
+              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
 
               # Run the ShadowOS build script
               cd /build/shadowos
-              bash build.sh
+              SHADOWOS_BUILD_USER=builder bash build.sh
 
               # Export ISO to shared output directory
               cp out/*.iso /iso-out/
             '
+
+      # The tests above each check one part, in a container. This starts the
+      # ISO that was just built, the way a machine starts it, and checks the
+      # running system from the inside: that it boots at all, from UEFI and
+      # from BIOS, that nothing it starts fails, that the hardening it lists
+      # is in force, and that shadow-vpn and privacy mode hold where they are
+      # installed. An ISO that fails here is not uploaded or released.
+      #
+      # With KVM a boot and its checks take a few minutes. Without it the
+      # machine is emulated and one boot takes half an hour, so the BIOS boot
+      # is left to runners that have KVM.
+      - name: Boot the ISO and test it
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 ovmf
+          iso=$(ls /tmp/iso-out/*.iso)
+          sudo BOOT_TEST_FIRMWARE=uefi bash shadowos/tests/boot-test.sh "$iso" /tmp/boot-test/uefi
+          if [[ -e /dev/kvm ]]; then
+            sudo BOOT_TEST_FIRMWARE=bios bash shadowos/tests/boot-test.sh "$iso" /tmp/boot-test/bios
+          else
+            echo "::warning title=BIOS boot not tested::This runner has no KVM, so the ISO was only booted from UEFI."
+          fi
+
+      # The boot test shows that the ISO starts. This shows that what it puts
+      # on a disk starts too. The ISO is booted from a USB stick with a blank
+      # drive beside it, the installer is run the way its window runs it, and
+      # the drive is then started on its own and checked from the inside: once
+      # from UEFI with the disk encrypted, once from BIOS without. An ISO whose
+      # installer fails here is not uploaded or released.
+      #
+      # Each run writes a disk of some 8 GB, so what the ISO build left in its
+      # working directory goes first. Without KVM one run takes hours, so the
+      # test is left to runners that have it.
+      - name: Install from the ISO and test the installed system
+        run: |
+          iso=$(ls /tmp/iso-out/*.iso)
+          if [[ -e /dev/kvm ]]; then
+            sudo rm -rf shadowos/work
+            df -h /tmp | tail -n 1
+            sudo INSTALL_TEST_FIRMWARE=uefi INSTALL_TEST_ENCRYPT=yes bash shadowos/tests/install-test.sh "$iso" /tmp/install-test/uefi-encrypted
+            sudo INSTALL_TEST_FIRMWARE=bios INSTALL_TEST_ENCRYPT=no bash shadowos/tests/install-test.sh "$iso" /tmp/install-test/bios-plain
+          else
+            echo "::warning title=Installer not tested::This runner has no KVM, so nothing was installed from the ISO."
+          fi
+
+      - name: Upload the boot and install tests' logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test-logs
+          path: |
+            /tmp/boot-test
+            /tmp/install-test
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Generate checksums
         run: |

@@ -1,87 +1,60 @@
 #include "WelcomePage.h"
 #include "../theme.h"
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QLabel>
+#include "../ui.h"
 #include <QGridLayout>
+#include <QLabel>
+#include <QVBoxLayout>
 
 WelcomePage::WelcomePage(QWidget* parent) : QWidget(parent) {
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(48, 40, 48, 40);
-    lay->setSpacing(20);
+    lay->setSpacing(16);
 
-    auto* tag = new QLabel("WELCOME");
-    tag->setStyleSheet(QString("font-size:9px;font-weight:800;letter-spacing:5px;"
-                               "color:%1;font-family:'JetBrains Mono',monospace;").arg(Theme::ACCENT));
+    Ui::addHeader(lay, "WELCOME", "Install ShadowOS",
+        "This puts the system you are running right now onto a disk in this computer. "
+        "It needs no network connection: everything comes from the medium you started from.");
 
-    auto* title = new QLabel("ShadowOS Installer");
-    title->setStyleSheet("font-size:32px;font-weight:900;color:#E6EDF3;");
-
-    auto* sub = new QLabel(
-        "A sovereign security platform built on Arch Linux.\n"
-        "This wizard will install ShadowOS to your machine in a few steps."
-    );
-    sub->setStyleSheet(QString("font-size:13px;color:%1;line-height:1.5;").arg(Theme::TEXT_SEC));
-    sub->setWordWrap(true);
-
-    // Divider
-    auto* divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setStyleSheet("border: none; border-top: 1px solid rgba(0,224,164,0.15);");
-
-    // Feature grid
-    struct Feature { const char* icon; const char* name; const char* desc; };
-    static const Feature features[] = {
-        {"⟳", "Shadow Modes",      "Hot-swap posture: normal, pentest, privacy, ghost, amnesia"},
-        {"⊛", "AnonSurf",          "System-wide Tor routing via nftables — one keybind"},
-        {"◌", "Amnesia Mode",      "Ephemeral home on RAM, RAM wipe on shutdown (Tails-inspired)"},
-        {"⬢", "VM Compartments",   "Trust-level isolation via KVM/QEMU (Qubes-inspired)"},
-        {"◈", "Gaming & SteamOS",  "gamescope Big Picture, Steam Proton, MangoHUD"},
-        {"⬡", "ShadowCypher",      "Local AI, Guardian agent, tactical arsenal — built in"},
+    struct Fact { const char* name; const char* text; };
+    static const Fact facts[] = {
+        {"One disk, erased completely",
+         "You pick the disk in a moment. Everything on it is deleted; no other disk is touched."},
+        {"Encrypted unless you say no",
+         "The system partition is encrypted with LUKS2. You type the passphrase each time the computer starts."},
+        {"Your own account",
+         "The live session's account, its password and the automatic login stay behind. You create the account that goes on the disk."},
+        {"Starts on BIOS and UEFI",
+         "With Secure Boot on, the first start is refused: turn it off in the firmware, or sign the system with your own keys afterwards (shadowos-secureboot)."},
     };
 
     auto* grid = new QGridLayout;
     grid->setSpacing(12);
-    for (int i = 0; i < 6; ++i) {
+    int i = 0;
+    for (const Fact& f : facts) {
         auto* card = new QWidget;
+        card->setObjectName("fact");
         card->setStyleSheet(QString(
-            "QWidget { background:%1; border:1px solid %2; border-radius:10px; padding:14px 18px; }"
+            "QWidget#fact { background:%1; border:1px solid %2; border-radius:10px; }"
         ).arg(Theme::BG_SURFACE, Theme::BORDER));
         auto* cl = new QVBoxLayout(card);
-        cl->setContentsMargins(14, 12, 14, 12);
-        cl->setSpacing(4);
-        auto* top = new QHBoxLayout;
-        auto* ico = new QLabel(features[i].icon);
-        ico->setStyleSheet(QString("font-size:16px;color:%1;").arg(Theme::ACCENT));
-        auto* nm  = new QLabel(features[i].name);
-        nm->setStyleSheet("font-size:12px;font-weight:700;color:#E6EDF3;");
-        top->addWidget(ico);
-        top->addWidget(nm);
-        top->addStretch();
-        cl->addLayout(top);
-        auto* dl = new QLabel(features[i].desc);
-        dl->setStyleSheet(QString("font-size:11px;color:%1;").arg(Theme::TEXT_SEC));
-        dl->setWordWrap(true);
-        cl->addWidget(dl);
+        cl->setContentsMargins(16, 14, 16, 14);
+        cl->setSpacing(6);
+        auto* name = new QLabel(f.name);
+        name->setWordWrap(true);
+        name->setStyleSheet("font-size:13px;font-weight:700;color:#E6EDF3;background:transparent;");
+        auto* text = new QLabel(f.text);
+        text->setWordWrap(true);
+        text->setStyleSheet(QString("font-size:12px;color:%1;background:transparent;").arg(Theme::TEXT_SEC));
+        cl->addWidget(name);
+        cl->addWidget(text);
+        cl->addStretch();
         grid->addWidget(card, i / 2, i % 2);
+        ++i;
     }
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
 
-    auto* note = new QLabel(
-        "  Before continuing: connect to the internet, and identify the disk you want to erase."
-    );
-    note->setStyleSheet(QString(
-        "font-size:12px;color:%1;"
-        "background:rgba(255,221,0,0.06);"
-        "border:1px solid rgba(255,221,0,0.28);"
-        "border-radius:7px;padding:10px 14px;"
-    ).arg(Theme::WARNING));
-    note->setWordWrap(true);
-
-    lay->addWidget(tag);
-    lay->addWidget(title);
-    lay->addWidget(sub);
-    lay->addWidget(divider);
     lay->addLayout(grid);
-    lay->addWidget(note);
+    lay->addWidget(Ui::caution(
+        "Before you go on: copy anything you still need off the disk you are going to install to."));
     lay->addStretch();
 }

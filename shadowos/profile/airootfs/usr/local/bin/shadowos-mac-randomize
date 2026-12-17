@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Randomize MAC on every physical interface before NetworkManager starts.
+#
+# The card is left down. NetworkManager brings it up when it takes it over,
+# with the new address. Brought up here, the card would pick up an IPv6
+# address from the network's router before NetworkManager starts, and
+# NetworkManager then treats it as set up by someone else: it shows as
+# "connected (externally)", no DHCP is run, and there is no IPv4.
 for iface in $(ls /sys/class/net/ | grep -v lo); do
     [[ -d "/sys/class/net/$iface/device" ]] || continue
     ip link set "$iface" down 2>/dev/null || true
     macchanger -r "$iface" 2>/dev/null || true
-    ip link set "$iface" up 2>/dev/null || true
 done

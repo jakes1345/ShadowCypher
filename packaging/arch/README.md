@@ -1,6 +1,6 @@
 # ShadowOS pacman repository
 
-A signed pacman repository for installing ShadowOS packages on an existing Arch system. The packages are built from the PKGBUILDs in this directory by the `publish-arch.yml` workflow.
+A signed pacman repository for installing ShadowOS packages on an existing Arch system. The packages are built from the PKGBUILDs in this directory by the `publish-arch.yml` workflow. The ShadowOS ISO is built from the same packages (`shadowos/build.sh`), and a system installed from it has this repository and its key set up, so it gets its ShadowOS updates from here.
 
 ## Setup
 
@@ -37,23 +37,23 @@ sudo pacman -Sy
 |---|---|
 | `shadowos-keyring` | The repo signing key |
 | `shadowos-mirrorlist` | Server list for the repo |
-| `shadowos-meta` | Depends on all of the below plus upstream defaults |
+| `shadowos-meta` | Depends on the packages below and on the programs from Arch's repositories they are set up around (the hardened kernel, Hyprland, Tor, LibreWolf and so on). Everything it names is also on the ISO |
 | `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`) and `shadowos-harden` |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
-| `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges` and the rest, with their systemd units and polkit actions |
+| `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadow-score`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges`, `shadow-vpn` and the rest, with their systemd units and polkit actions, and the record of VPN providers `shadow-vpn` reads |
 | `shadowos-tor-transports` | lyrebird, the program Tor needs for obfs4 bridges, and the Tor Project's list of built-in bridges, both from their signed Tor Expert Bundle. Used by `shadow-bridges`. |
 | `shadowos-hyprland-config` | The desktop: the "Hyprland (ShadowOS)" login session and the Hyprland, Waybar, Mako, Wofi, terminal and Zsh configuration, with everything they start as dependencies |
-| `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox |
+| `shadowos-firefox-config` | Hardened Firefox profile for new users, derived from arkenfox. For Firefox; the ISO and `shadowos-meta` use LibreWolf, whose profile comes with the ISO |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
+| `shadowos-sky` | The living desktop background: draws what the machine is connected to, as it happens. `shadowos-wallpaper` starts it, and `shadowos-wallpaper still` turns it off |
 
-The packages take their files from `shadowos/profile/airootfs` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`).
+The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`). The ISO installs the packages instead of copying those files in. Two it leaves out: `shadowos-meta`, because the image names its own packages, and `shadowos-firefox-config`, because its browser is LibreWolf.
 
 No package enables a service. The units are there to turn on:
 
 - `shadowos-mac-randomize`: random MAC addresses at boot.
-- `shadowos-vpn-killswitch`: block everything outside a VPN tunnel.
-- `shadowos-firstboot`: adds the Chaotic-AUR repository, installs LibreWolf and Ghostty from it, refreshes the mirror list and downloads about 14 GB of AI models.
+- `shadowos-vpn-killswitch`: let nothing leave the machine except through a VPN tunnel, from boot. `sudo shadow-vpn lock on` turns it on and `lock off` turns it off.
 - `shadowcypher-daemon` (a user unit): run the app's daemon from login. The app starts it by itself otherwise.
 
 ## What installing changes
@@ -62,14 +62,16 @@ Almost nothing takes effect by being installed: the configuration is for account
 
 - **The system calls itself ShadowOS.** `shadowos-base` points `/etc/os-release` at `/usr/share/shadowos/os-release`. It only does that when the link is still the one Arch made; a file or link of your own stays. To go back, run `sudo ln -sfn ../usr/lib/os-release /etc/os-release`. Later upgrades leave your choice alone, and removing the package restores Arch's link. The hostname is never touched.
 - **The sysctl settings** in `/etc/sysctl.d/99-shadowos.conf` apply from the next boot. The file is yours to edit; pacman keeps your version on upgrades.
-- **Two units run at every boot, one runs after `nftables.service` and one after `tor.service`.** They do nothing until you use the feature they belong to.
+- **Two units run at every boot, two run after `nftables.service` and one after `tor.service`.** They do nothing until you use the feature they belong to.
   - `shadowos-mode-restore.service` loads the Tor-only firewall again before the network comes up, if the machine was switched off in `privacy` or `ghost` mode. Without it a reboot would leave the machine saying "privacy" with nothing behind it.
   - A drop-in for `nftables.service` loads that firewall again whenever the service has run, because a rule file that starts with `flush ruleset` removes it. In any other mode it does nothing, and your rule file is not touched.
+  - A second drop-in for `nftables.service` does the same for the VPN lock (`shadow-vpn lock restore`). It does nothing unless a tunnel is connected through `shadow-vpn` or `shadow-vpn lock on` is in force.
   - `shadow-help-me-boot.service` ends a `shadow-help-me` session that a restart interrupted.
   - A drop-in for `tor.service` runs `shadowos-tor-first-stream` each time Tor has started, if you run Tor. Tor 0.4.9 crashes when the first connection it is handed is one it refuses on its transparent port (anything that connects to the port directly, such as a port scan of the machine). The script makes one SOCKS request that Tor accepts and closes it at once; nothing is sent anywhere. To switch it off, mask the drop-in: `sudo ln -s /dev/null /etc/systemd/system/tor.service.d/shadowos-first-stream.conf`.
 
   To switch one off: `sudo systemctl mask <unit>`.
 - **Tor Browser and bridges change something only when you ask.** `shadow-torbrowser` installs the Tor Project's browser into `/opt/shadowos/tor-browser` and keeps its downloads and a refreshed copy of their signing key in `/var/lib/shadowos/torbrowser`; `shadow-torbrowser remove` deletes both. `shadow-bridges` writes a marked block into `/etc/tor/torrc`, and `shadow-bridges off` takes it out again. `shadow-mode privacy` adds a SOCKS port for the browser to `torrc` (`127.0.0.1:9152`) next to the settings it already added. The packages themselves put nothing there.
+- **The same goes for `shadow-vpn`.** `import` writes `/etc/wireguard/<name>.conf` and `forget` deletes it; `up` keeps the address it found for the tunnel's server in `/var/lib/shadowos/vpn`. Its firewall table (`inet shadow_vpn`) exists only while a tunnel is connected or `lock on` is in force, and it is a table of its own: your rule file is not touched. `up` needs `wireguard-tools`, and `openresolv` for a tunnel that sets its own DNS server; both are optional dependencies. `shadowos-vpn-killswitch enable` used to load a table that let name lookups and the usual VPN ports out to anywhere. It now loads this lock, which lets out nothing but the tunnel.
 
 ## The desktop on an existing system
 
@@ -85,7 +87,7 @@ The session never replaces a config you wrote.
 
 Accounts created after the packages are installed get all of it from `/etc/skel`.
 
-On a system installed from the ISO the same session script deploys the config from `/etc/shadowos/desktop` at every login. The packages do not ship those copies, which is what keeps it from doing that here.
+On a system installed from the ISO the same session script deploys the config from `/etc/shadowos/desktop` at every login. The packages do not ship those copies, which is what keeps it from doing that here. On the ISO those copies are links to the packaged files in `/etc/skel`, so an update of `shadowos-hyprland-config` reaches every account there at its next login.
 
 ## Hardening logins
 
@@ -104,7 +106,7 @@ sudo shadowos-harden undo
 
 Some of what the ISO does would break a system that was not installed from it:
 
-- **The installer.** Calamares, its configuration, its polkit action and the "Install ShadowOS" menu entry belong to the live medium.
+- **The installer.** `shadowos-install`, `shadowos-install-to-disk`, the polkit action and the "Install ShadowOS" menu entry belong to the live medium.
 - **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-ins** are written for the live session: one allows password logins, the other lets only a user called `shadow` in. `shadowos-harden` is how an installed system gets both.
 - **The process limit.** The ISO caps every user at 1024 processes, which a browser and an IDE together can exceed.
 - **`/etc/hostname`.** The ISO's names the live system.
@@ -118,7 +120,7 @@ On Arch, as a normal user who can `sudo pacman`:
 packaging/arch/build-repo.sh /tmp/shadowos-repo
 ```
 
-That builds all eleven packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
+That builds all twelve packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
 
 - has pacman resolve every package against `[shadowos]` plus the official repositories;
 - checks that no package ships a file another package owns;
@@ -153,12 +155,17 @@ So there is nothing to bump by hand. Change a file under `shadowos/profile/airoo
 
 The release numbers live in the published repository, not in git. If the published database cannot be read, the build stops. Starting again at release 1 would hand users packages older than the ones they have.
 
+The ISO build runs the same script, but what it builds goes into an image and is not published (`UNPUBLISHED=1`). There a package that is the published one is taken as published, and one that differs is numbered just below the next release: `1.0-8.1` where `1.0-8` is published, `1.1-0.1` for a version that is not published yet. The next release the repository publishes is then always newer than what a system installed from that image holds, so it is offered that release whatever the image was built from. Had the image taken `1.0-9` itself, a system installed from it would never be offered the published `1.0-9`.
+
 ## Publishing
 
 `publish-arch.yml` runs the same script.
 
 - On a pull request that touches the packages it builds them unsigned and publishes nothing.
 - On `main` it signs them and publishes to the [`arch-repo`](https://github.com/jakes1345/ShadowCypher/releases/tag/arch-repo) release with `publish-release.sh`: the new package versions go up first, then the database, and then the versions they replace are removed. Packages that did not change are not touched.
+- When no package changed, nothing is uploaded, the database included. The build keeps the published database and its signature in place of the ones it has just made, which would say the same thing in different bytes. It only does so when the published database lists exactly what the build lists and its signatures verify; otherwise the new one is published, which also repairs a published database that is incomplete or wrongly signed.
+
+pacman fetches the database and its signature as two files, and a release replaces them one after the other. Someone who syncs in the second or so between can get "invalid or corrupted database (PGP signature)"; running `pacman -Sy` again clears it. That window only opens while a run is publishing a changed database.
 
 The repository is not kept in git: `main` is protected, and `shadowos-branding` is larger than GitHub's 100 MB file limit. `https://shadowcypher.site/arch/shadowos/x86_64/` is a redirect to the release assets (`www/_redirects`), and `install.sh` and `shadowos.gpg` are served from `www/arch/`.
 

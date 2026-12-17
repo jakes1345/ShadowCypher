@@ -12,6 +12,7 @@ depends=(
     # What the mode scripts call without checking for it first.
     'nftables' 'iproute2' 'tor' 'macchanger'
     'firejail'      # privacy mode points the browser commands at it
+    'xdg-dbus-proxy'    # firejail filters the browser's D-Bus through it, and filters nothing without it
     'usbguard'      # privacy and ghost mode block new USB devices with it
 )
 optdepends=(
@@ -92,10 +93,6 @@ package() {
     find "$pkgdir/etc/shadowos/modes" -type d -exec chmod 755 {} +
     find "$pkgdir/etc/shadowos/modes" -type f -exec chmod 644 {} +
     find "$pkgdir/etc/shadowos/modes" -name '*.sh' -exec chmod 755 {} +
-
-    # Install config defaults
-    cp -r "$AIROOTFS/etc/shadowos/install" "$pkgdir/etc/shadowos/install"
-    chmod -R u=rwX,go=rX "$pkgdir/etc/shadowos/install"
 
     use_packaged_script_paths
 }

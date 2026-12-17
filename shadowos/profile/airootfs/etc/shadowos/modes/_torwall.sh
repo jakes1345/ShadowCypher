@@ -52,6 +52,7 @@ torwall_up() {
     user=$(tor_user)
     if uid=$(id -u "$user" 2> /dev/null) && (( uid != 0 )) \
         && nft -D tor_uid="$uid" -D onion_net="$(onion_range)" -f "$TORWALL_RULES"; then
+        vpn_stands_down
         return 0
     fi
     nft -f - << 'EOF'
@@ -71,12 +72,28 @@ table inet shadow_privacy {
     }
 }
 EOF
+    vpn_stands_down
     return 1
+}
+
+# The VPN lock (shadow-vpn) lets out a tunnel and nothing else; this firewall
+# lets out Tor and nothing else. Loaded together they would let out nothing.
+# So once this firewall is up, the tunnel is taken down and the lock with it,
+# and before this firewall goes the lock is loaded again: if it was on, or if
+# a tunnel was connected when the mode began. There is no moment with neither.
+vpn_stands_down() {
+    [[ -x /usr/local/bin/shadow-vpn ]] || return 0
+    /usr/local/bin/shadow-vpn tor-on || true
+}
+vpn_takes_over() {
+    [[ -x /usr/local/bin/shadow-vpn ]] || return 0
+    /usr/local/bin/shadow-vpn tor-off || true
 }
 
 # torwall_down: take the firewall away again. Only its own table goes; whatever
 # other rules the machine has were never touched and are still there.
 torwall_down() {
+    vpn_takes_over
     nft delete table inet shadow_privacy 2> /dev/null || true
     nft delete table ip6 shadow_ipv6_block 2> /dev/null || true
     nft delete table inet anonsurf 2> /dev/null || true
@@ -191,19 +208,69 @@ stop_if_started_by_mode() {
 }
 
 # ── USB ─────────────────────────────────────────────────────────────────────
+# USBGuard is what restricts USB, and only while a mode has it running: it is
+# not started at boot. With the image's settings (/etc/usbguard) it leaves the
+# devices it finds as they are, and judges the ones that come after by
+# rules.conf.
+
+# usb_policy_now: a policy that allows the devices in use at this moment and
+# nothing else. A device that is plugged in but held back is not in use, and
+# is left out: "usbguard generate-policy" with no device named lists it too.
+usb_policy_now() {
+    local device path
+    for device in /sys/bus/usb/devices/*; do
+        [[ ${device##*/} != *:* && -r $device/authorized ]] || continue
+        [[ $(< "$device/authorized") == 1 ]] || continue
+        path=$(readlink -f "$device")
+        usbguard generate-policy -d "${path#/sys}" || return 1
+    done
+}
+
+# While it runs, USBGuard has the kernel hold back whatever is plugged into a
+# controller (authorized_default 0) and hand it over to be judged. It leaves
+# that setting behind when it stops, so that a daemon that dies does not open
+# the machine. Leaving the mode is the owner's decision, though: what each
+# controller was set to is written down before the daemon first starts, and
+# put back once the mode has stopped it. Without that, nothing plugged in
+# after the mode would work until the next boot.
+usb_defaults_remember() {
+    local record=$MODE_STATE/usb-authorized-default controller
+    [[ -e $record ]] && return 0
+    # Already running: then the settings are USBGuard's, not the machine's.
+    systemctl is-active --quiet usbguard && return 0
+    for controller in /sys/bus/usb/devices/usb*; do
+        [[ -r $controller/authorized_default ]] || continue
+        printf '%s %s\n' "${controller##*/}" "$(< "$controller/authorized_default")"
+    done > "$record"
+}
+
+usb_defaults_restore() {
+    local record=$MODE_STATE/usb-authorized-default controller was fresh
+    # For a controller that is not on record: what the kernel gives one it has
+    # just found. -1, the kernel's own default, lets wired devices in.
+    fresh=$(cat /sys/module/usbcore/parameters/authorized_default 2> /dev/null || true)
+    [[ $fresh == [012] ]] || fresh=1
+    for controller in /sys/bus/usb/devices/usb*; do
+        [[ -w $controller/authorized_default ]] || continue
+        was=$(awk -v name="${controller##*/}" '$1 == name { print $2; exit }' "$record" 2> /dev/null || true)
+        [[ $was == [012] ]] || was=$fresh
+        echo "$was" > "$controller/authorized_default" 2> /dev/null || true
+    done
+}
+
 # usb_guard_on: block USB devices that are plugged in from now on.
-#
-# USBGuard's own default is to block every device, the keyboard included, and
-# an empty rule file is what its package installs. So it is never started on
-# an empty policy: one is written first that allows what is connected now.
 usb_guard_on() {
     command -v usbguard > /dev/null 2>&1 || { echo "  - USBGuard is not installed; USB devices are not restricted"; return 0; }
     [[ -d /dev/bus/usb ]] || return 0
     local rules=/etc/usbguard/rules.conf new
     mkdir -p "$MODE_STATE"
+    # USBGuard's own default is to block every device, the keyboard included,
+    # and an empty rule file is what its package installs. So it is never
+    # started on an empty policy: one is written first that allows what is in
+    # use now.
     if ! systemctl is-active --quiet usbguard && [[ ! -s $rules ]]; then
         new=$(mktemp "$rules.XXXXXX") || return 0
-        if usbguard generate-policy > "$new" 2> /dev/null && [[ -s $new ]]; then
+        if usb_policy_now > "$new" 2> /dev/null && [[ -s $new ]]; then
             chmod 600 "$new"
             mv "$new" "$rules"
             : > "$MODE_STATE/usbguard-rules-generated"
@@ -213,13 +280,32 @@ usb_guard_on() {
             return 0
         fi
     fi
+    usb_defaults_remember
     started_by_mode usbguard 2> /dev/null || { echo "  - USBGuard did not start; USB devices are not restricted"; return 0; }
     echo "  ✓ USBGuard: devices plugged in from now on are blocked"
 }
 
-# usb_guard_off: undo usb_guard_on, and only what it did.
+# usb_guard_off: undo usb_guard_on, and only what it did. A USBGuard the
+# owner runs for themselves is left running, with the machine as it has it.
 usb_guard_off() {
-    stop_if_started_by_mode usbguard
+    local device held=0
+    if [[ -e $MODE_STATE/started-usbguard ]]; then
+        stop_if_started_by_mode usbguard
+        usb_defaults_restore
+        echo "  ✓ USBGuard stopped: USB devices are no longer restricted"
+        # What was blocked is not let in behind the owner's back because the
+        # mode ended: it would start working at the moment nobody is looking.
+        for device in /sys/bus/usb/devices/*; do
+            [[ ${device##*/} != *:* && -r $device/authorized ]] || continue
+            if [[ $(< "$device/authorized") == 0 ]]; then held=$((held + 1)); fi
+        done
+        if (( held == 1 )); then
+            echo "  - 1 USB device that was blocked stays off until it is plugged in again"
+        elif (( held > 1 )); then
+            echo "  - $held USB devices that were blocked stay off until they are plugged in again"
+        fi
+    fi
+    rm -f "$MODE_STATE/usb-authorized-default"
     if [[ -e $MODE_STATE/usbguard-rules-generated ]]; then
         # The policy named the devices of that moment. Empty again, so the next
         # time lists what is connected then.

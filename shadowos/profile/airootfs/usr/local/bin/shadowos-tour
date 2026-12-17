@@ -65,7 +65,7 @@ row "tor browser" "shadow-torbrowser: the Tor Project's browser, signature check
 row "bridges"   "shadow-bridges: for networks that block Tor, or where Tor must not show"
 printf "\n"
 row "gnupg"     "sign and encrypt files and mail"
-row "wireguard" "VPN tunnels (killswitch service included)"
+row "vpn"       "shadow-vpn: WireGuard tunnels that cannot leak, and each provider's record"
 row "veracrypt" "encrypted volumes"
 printf "\n  ${S}Also:${R} shadow-leak-test ${S}(DNS/IP leak check)${R}  ·  shadowos-diag ${S}(system report)${R}\n"
 pause
@@ -83,6 +83,7 @@ row "SUPER+CTRL+L"   "lock screen"
 row "SUPER+Q"        "close window"
 row "SUPER+F"        "fullscreen"
 row "SUPER+I"        "settings"
+row "SUPER+W"        "living background on / off"
 row "SUPER+F1"       "this tour"
 printf "\n  ${S}Your own keys and settings:${R} ~/.config/hypr/user.lua\n"
 pause

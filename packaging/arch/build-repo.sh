@@ -14,6 +14,11 @@
 #                            get the next release number (see "Versions" below).
 #                            Unset builds every package at the PKGBUILD's own
 #                            version, for a quick local test.
+#   UNPUBLISHED=1            say that this build will not be published: the
+#                            ISO build does, which installs the packages into
+#                            an image. A package that is not the published
+#                            one is then numbered below the next release
+#                            (see "Versions" below).
 #   SIGN_KEY=<fingerprint>   sign the packages and the database with this key.
 #                            Unset builds an unsigned repository, which is what
 #                            pull-request checks and local test builds want.
@@ -37,6 +42,7 @@ PACKAGES=(
     shadowos-fastfetch
     shadowos-meta
     shadowcypher
+    shadowos-sky
 )
 REPO_NAME=shadowos
 
@@ -159,6 +165,13 @@ fi
 #   - contents changed: the package is repackaged one release higher;
 #   - pkgver raised in the PKGBUILD: that version is used as it is.
 # The release number therefore lives in the published repository, not in git.
+#
+# A build that is not published (UNPUBLISHED=1) must not use a release number
+# the repository may yet give to other contents: a system that holds the
+# number would never be offered them. So there a package that is not the
+# published one takes a release in between, which the next published one is
+# always newer than: 1.0-8.1 where 1.0-8 is published, and 1.1-0.1 for a
+# version or a package that is not published at all.
 
 # A digest of what a package installs and declares, leaving out everything
 # that only records when or where it was built.
@@ -182,6 +195,16 @@ fetch() {
         404) rm -f "$2"; return 4 ;;
         *)   rm -f "$2"; echo "HTTP $code from $1"; return 1 ;;
     esac
+}
+
+# repackage <name> <release>: the package as built, at that release. Sets cand.
+repackage() {
+    (
+        export SHADOWOS_PKGREL=$2
+        cd "$here/$1" && makepkg --repackage --force --noconfirm --nodeps --nosign
+    ) || return 1
+    cand=$(package_file "$1" "$2")
+    [[ -f $cand ]] || { echo "makepkg did not produce $cand"; return 1; }
 }
 
 settle_versions() {
@@ -227,11 +250,19 @@ settle_versions() {
         IFS=$'\t' read -r pver pfile psum < <(awk -F'\t' -v n="$name" '$1 == n {print $2 "\t" $3 "\t" $4}' "$index") || true
 
         if [[ -z $pver ]]; then
+            if [[ -n ${UNPUBLISHED:-} ]]; then
+                repackage "$name" 0.1 || return 1
+                cver=${cver%-*}-0.1
+            fi
             printf '%s\t%s\t%s\t%s\n' "$name" "-" "$cver" "new package" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"
             continue
         fi
         if (( $(vercmp "$cver" "$pver") > 0 )); then
+            if [[ -n ${UNPUBLISHED:-} ]]; then
+                repackage "$name" 0.1 || return 1
+                cver=${cver%-*}-0.1
+            fi
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "$cver" "new version" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"
             continue
@@ -255,14 +286,13 @@ settle_versions() {
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "$pver" "unchanged" >> "$work/versions.tsv"
             echo "$published/$pfile" >> "$work/final.list"
         else
-            rel=$(( ${pver##*-} + 1 ))
+            if [[ -n ${UNPUBLISHED:-} ]]; then
+                rel=${pver##*-}.1
+            else
+                rel=$(( ${pver##*-} + 1 ))
+            fi
             echo "$name: contents differ from the published $pver, repackaging as ${pver%-*}-$rel"
-            (
-                export SHADOWOS_PKGREL=$rel
-                cd "$here/$name" && makepkg --repackage --force --noconfirm --nodeps --nosign
-            ) || return 1
-            cand=$(package_file "$name" "$rel")
-            [[ -f $cand ]] || { echo "makepkg did not produce $cand"; return 1; }
+            repackage "$name" "$rel" || return 1
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "${pver%-*}-$rel" "changed" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"
         fi
@@ -274,6 +304,67 @@ settle_versions() {
 check "Settle versions" "Could not settle the package versions" settle_versions
 
 # ── Repository database ──────────────────────────────────────────────────────
+# signed_by <fingerprint> <file>: <file>.sig is a good signature on <file>,
+# made by that key.
+signed_by() {
+    gpg --batch --status-fd 1 --verify "$2.sig" "$2" 2> /dev/null |
+        awk -v fpr="$1" '$2 == "VALIDSIG" && toupper($NF) == toupper(fpr) { ok = 1 } END { exit !ok }'
+}
+
+# A database rebuilt from unchanged packages says what the published one says,
+# but it is not the same file: it has its own timestamps and a new signature.
+# Publishing it would replace the database and its signature on the release,
+# two files a user's pacman fetches one after the other, and gain nothing. So
+# when the published databases list exactly what the ones just built list, and
+# their signatures hold, the published files take the place of the built ones
+# and publish-release.sh finds nothing to upload.
+#
+# Anything short of that keeps the built ones. That is the usual case, a
+# package changed, and it is also what repairs a published database that is
+# incomplete or whose signature does not verify.
+keep_published_database() {
+    local kind f fpr rc dir="$published/database"
+    : > "$work/database.txt"
+    # An unsigned build is never published, and lists no signatures, so it
+    # cannot match a signed repository.
+    [[ -n ${PUBLISHED_URL:-} && -n ${SIGN_KEY:-} ]] || return 0
+    mkdir -p "$dir" || return 1
+
+    for kind in db files; do
+        f=$REPO_NAME.$kind
+        rc=0; fetch "$PUBLISHED_URL/$f" "$dir/$f" > /dev/null || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            echo "The published $f is missing or could not be read: the one built here will be published."
+            return 0
+        fi
+        rm -rf "$dir/$kind.published" "$dir/$kind.built"
+        mkdir -p "$dir/$kind.published" "$dir/$kind.built" || return 1
+        if ! bsdtar -xf "$dir/$f" -C "$dir/$kind.published"; then
+            echo "The published $f cannot be read as a database: the one built here will be published."
+            return 0
+        fi
+        bsdtar -xf "$repo/$f" -C "$dir/$kind.built" || return 1
+        # One directory per package, holding what the database says about it.
+        diff -r -q "$dir/$kind.published" "$dir/$kind.built" > /dev/null || return 0
+    done
+
+    fpr=$(gpg --batch --with-colons --list-keys "$SIGN_KEY" 2> /dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+    for kind in db files; do
+        f=$REPO_NAME.$kind
+        rc=0; fetch "$PUBLISHED_URL/$f.sig" "$dir/$f.sig" > /dev/null || rc=$?
+        if [[ $rc -ne 0 ]] || ! signed_by "$fpr" "$dir/$f"; then
+            echo "No package changed, but the published $f has no good signature from ${fpr:-$SIGN_KEY}: the database built here will be published to repair it."
+            return 0
+        fi
+    done
+
+    for kind in db files; do
+        cp "$dir/$REPO_NAME.$kind" "$dir/$REPO_NAME.$kind.sig" "$repo/" || return 1
+    done
+    echo unchanged > "$work/database.txt"
+    echo "No package changed: the published database and its signature are kept as they are, and there is nothing to publish."
+}
+
 build_database() {
     local f kind ext
     while read -r f; do
@@ -299,6 +390,7 @@ build_database() {
         done
     done
     rm -f ./*.old ./*.old.sig
+    keep_published_database || return 1
 }
 check "Build the $REPO_NAME database" "Could not build the repository database" build_database
 
@@ -493,6 +585,9 @@ if [[ -n ${SUMMARY:-} ]]; then
         else
             printf '| Package | Version |\n|---|---|\n'
             awk -F'\t' '{ printf "| `%s` | %s |\n", $1, $3 }' "$work/versions.tsv"
+        fi
+        if [[ $(< "$work/database.txt") == unchanged ]]; then
+            printf '\nNo package changed. The published database is kept as it is, and nothing is uploaded.\n'
         fi
     } > "$SUMMARY"
 fi

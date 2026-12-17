@@ -1,26 +1,27 @@
 #include "SummaryPage.h"
 #include "../theme.h"
-#include <QVBoxLayout>
-#include <QGridLayout>
+#include "../ui.h"
 #include <QFrame>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 
 static QWidget* summaryRow(const QString& key, QLabel*& valOut) {
     auto* box = new QWidget;
+    box->setStyleSheet("background:transparent;");
     auto* lay = new QHBoxLayout(box);
-    lay->setContentsMargins(16, 12, 16, 12);
+    lay->setContentsMargins(16, 11, 16, 11);
     lay->setSpacing(0);
 
     auto* k = new QLabel(key);
-    k->setStyleSheet(QString("font-size:12px;font-weight:600;color:%1;"
-                             "font-family:'JetBrains Mono',monospace;").arg(Theme::TEXT_SEC));
-    k->setFixedWidth(160);
+    k->setStyleSheet(QString("font-size:12px;font-weight:600;color:%1;").arg(Theme::TEXT_SEC));
+    k->setFixedWidth(150);
 
     valOut = new QLabel("—");
+    valOut->setWordWrap(true);
     valOut->setStyleSheet("font-size:12px;color:#E6EDF3;");
 
     lay->addWidget(k);
-    lay->addWidget(valOut);
-    lay->addStretch();
+    lay->addWidget(valOut, 1);
     return box;
 }
 
@@ -31,25 +32,13 @@ SummaryPage::SummaryPage(InstallState* state, QWidget* parent)
     lay->setContentsMargins(48, 40, 48, 40);
     lay->setSpacing(16);
 
-    auto* tag = new QLabel("STEP 05 — REVIEW");
-    tag->setStyleSheet(QString("font-size:9px;font-weight:800;letter-spacing:5px;"
-                               "color:%1;font-family:'JetBrains Mono',monospace;").arg(Theme::ACCENT));
-    auto* title = new QLabel("Confirm Installation");
-    title->setStyleSheet("font-size:28px;font-weight:900;color:#E6EDF3;");
-    auto* sub = new QLabel(
-        "Review your choices below. Clicking  Install  will erase the selected disk "
-        "and begin the installation — this cannot be undone."
-    );
-    sub->setStyleSheet(QString("font-size:13px;color:%1;").arg(Theme::TEXT_SEC));
-    sub->setWordWrap(true);
-
-    auto* divider = new QFrame;
-    divider->setFrameShape(QFrame::HLine);
-    divider->setStyleSheet("border: none; border-top: 1px solid rgba(0,224,164,0.12);");
+    Ui::addHeader(lay, "STEP 5 — REVIEW", "Check before installing",
+        "Nothing has been changed so far. Install erases the disk below and puts ShadowOS on it.");
 
     auto* card = new QWidget;
+    card->setObjectName("summary");
     card->setStyleSheet(QString(
-        "QWidget { background:%1; border:1px solid %2; border-radius:12px; }"
+        "QWidget#summary { background:%1; border:1px solid %2; border-radius:12px; }"
     ).arg(Theme::BG_SURFACE, Theme::BORDER_DIM));
     auto* cl = new QVBoxLayout(card);
     cl->setContentsMargins(0, 4, 0, 4);
@@ -62,48 +51,33 @@ SummaryPage::SummaryPage(InstallState* state, QWidget* parent)
         cl->addWidget(sep);
     };
 
-    cl->addWidget(summaryRow("Disk", m_disk));      addSep();
-    cl->addWidget(summaryRow("Encryption", m_luks)); addSep();
-    cl->addWidget(summaryRow("Username", m_user));   addSep();
-    cl->addWidget(summaryRow("Hostname", m_host));   addSep();
-    cl->addWidget(summaryRow("Profile", m_profile)); addSep();
-    cl->addWidget(summaryRow("Locale", m_locale));   addSep();
-    cl->addWidget(summaryRow("Timezone", m_tz));
+    cl->addWidget(summaryRow("Disk", m_disk));              addSep();
+    cl->addWidget(summaryRow("Encryption", m_encrypt));     addSep();
+    cl->addWidget(summaryRow("Account", m_user));           addSep();
+    cl->addWidget(summaryRow("Computer name", m_host));     addSep();
+    cl->addWidget(summaryRow("Keyboard", m_keyboard));      addSep();
+    cl->addWidget(summaryRow("Language", m_locale));        addSep();
+    cl->addWidget(summaryRow("Time zone", m_tz));
 
-    auto* danger = new QLabel(
-        "  ◬  ALL DATA on the selected disk will be PERMANENTLY DESTROYED. "
-        "There is no undo once installation begins."
-    );
-    danger->setStyleSheet(QString(
-        "font-size:12px;color:%1;"
-        "background:rgba(248,113,113,0.07);"
-        "border:1px solid rgba(248,113,113,0.32);"
-        "border-radius:7px;padding:10px 14px;"
-    ).arg(Theme::DANGER));
-    danger->setWordWrap(true);
+    m_warning = Ui::danger("");
 
-    lay->addWidget(tag);
-    lay->addWidget(title);
-    lay->addWidget(sub);
-    lay->addWidget(divider);
     lay->addWidget(card);
-    lay->addWidget(danger);
+    lay->addWidget(m_warning);
     lay->addStretch();
 }
 
 void SummaryPage::refresh() {
-    m_disk->setText(m_state->disk.isEmpty() ? "—" : m_state->disk);
-    m_luks->setText(m_state->luks ? QString("LUKS2 enabled") : "None");
+    m_disk->setText(QString("%1  (%2)").arg(m_state->diskLabel, m_state->disk));
+    m_encrypt->setText(m_state->encrypt
+        ? "On — the passphrase is asked for at every start"
+        : "Off — the disk can be read by anyone who holds it");
+    m_encrypt->setStyleSheet(QString("font-size:12px;color:%1;")
+                             .arg(m_state->encrypt ? Theme::TEXT_PRI : Theme::WARNING));
     m_user->setText(m_state->username);
     m_host->setText(m_state->hostname);
-
-    QString prof = m_state->profile;
-    if (prof == "standard") prof = "Standard (Privacy-hardened daily driver)";
-    else if (prof == "pentest") prof = "Pentest (Offensive security suite)";
-    else if (prof == "privacy") prof = "Privacy / Ghost (Maximum anonymity)";
-    else if (prof == "gaming")  prof = "Gaming (SteamOS-inspired)";
-    m_profile->setText(prof);
-
+    m_keyboard->setText(m_state->kbLabel);
     m_locale->setText(m_state->locale);
     m_tz->setText(m_state->timezone);
+    m_warning->setText(QString("Everything on %1 (%2) will be deleted. This cannot be undone.")
+                       .arg(m_state->diskLabel, m_state->disk));
 }

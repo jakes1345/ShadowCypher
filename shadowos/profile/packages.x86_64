@@ -4,7 +4,6 @@ base-devel
 linux
 linux-firmware
 linux-hardened
-archiso
 mkinitcpio-archiso
 mkinitcpio
 intel-ucode
@@ -37,13 +36,14 @@ arch-audit
 tor
 torsocks
 firejail
+# firejail filters what a sandboxed browser may say on D-Bus through this
+# program, and lets the browser say anything when it is not there.
+xdg-dbus-proxy
 apparmor
 nftables
-fail2ban
 rkhunter
 lynis
 macchanger
-secure-delete
 gnupg
 pass
 keepassxc
@@ -58,12 +58,22 @@ tcpdump
 openbsd-netcat
 proxychains-ng
 
+# What the ShadowCypher app runs for its lookups and scans, besides nmap,
+# rkhunter and lynis above (commandOutput in shadowcypher-qt/core/NativeTools.cpp;
+# validate.sh and the boot test hold this to the app's source). bind is here
+# for dig; its name server is not switched on.
+whois
+bind
+iw
+net-tools
+perl-image-exiftool
+binwalk
+
 # Hyprland WM stack
 hyprland
 xdg-desktop-portal-hyprland
 xdg-desktop-portal-gtk
 polkit-kde-agent
-qt5-wayland
 waybar
 wofi
 ghostty
@@ -109,16 +119,14 @@ noto-fonts
 noto-fonts-emoji
 ttf-jetbrains-mono-nerd
 
-# Qt6 (ShadowCypher desktop app and the installer)
+# Qt6: the ShadowCypher desktop app, the installer and the living background
+# are built against these three. The Qt modules other programs need (SDDM,
+# KeePassXC, Wireshark) come in as their dependencies.
 qt6-base
 qt6-wayland
-qt6-declarative
 qt6-websockets
-qt6-svg
-qt6-5compat
-qt6-webengine
-qt6-charts
-qt6-multimedia
+# Wireshark plays captured calls through Qt Multimedia, which needs one of two
+# backends. Named here so that pacman does not have to pick.
 qt6-multimedia-ffmpeg
 
 # Theming
@@ -177,11 +185,16 @@ lm_sensors
 acpi
 acpid
 power-profiles-daemon
+# powerprofilesctl, which the power entry in shadow-settings runs, is written
+# with it.
+python-gobject
 zram-generator
 
-# Installer
-calamares
-archinstall
+# Installer: shadowos-install-to-disk copies the live image to a disk with these
+# (and with util-linux, parted, dosfstools, e2fsprogs, cryptsetup, grub and
+# efibootmgr above). The window in front of it is built from shadowos/installer.
+arch-install-scripts
+squashfs-tools
 
 # Browser (the default in the Hyprland config and mimeapps.list)
 librewolf
@@ -195,7 +208,20 @@ libsecret
 polkit
 iptables
 gvfs
-gvfs-smb
 xdg-utils
 xdg-user-dirs
-flatpak
+
+# ShadowOS itself. These are the packages in packaging/arch, which build.sh
+# builds from this checkout and installs from there, and which a system made
+# from the image then updates from the [shadowos] repository. Their files are
+# kept in airootfs; stage-profile.sh leaves them out of what is copied in.
+shadowos-keyring
+shadowos-mirrorlist
+shadowos-base
+shadowos-branding
+shadowos-tor-transports
+shadowos-tools
+shadowos-hyprland-config
+shadowos-fastfetch
+shadowos-sky
+shadowcypher

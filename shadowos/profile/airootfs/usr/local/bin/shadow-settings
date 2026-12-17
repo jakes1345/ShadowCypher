@@ -24,7 +24,7 @@ entries=(
     "Welcome guide"
 )
 # The installer is part of the live medium only.
-if command -v shadowos-install >/dev/null && command -v calamares >/dev/null; then
+if command -v shadowos-install >/dev/null && [[ -e /etc/shadowos/live-iso ]]; then
     entries+=("Install ShadowOS to disk")
 fi
 

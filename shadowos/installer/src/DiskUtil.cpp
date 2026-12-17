@@ -1,34 +1,56 @@
 #include "DiskUtil.h"
 #include <QProcess>
 #include <QStringList>
-#include <QRegularExpression>
 
-QVector<DiskInfo> DiskUtil::listDisks() {
+QString DiskInfo::sizeText() const {
+    // Disks are sold in powers of ten, so that is what people recognise.
+    const double gb = bytes / 1e9;
+    if (gb >= 1000.0) return QString::number(gb / 1000.0, 'f', gb >= 10000.0 ? 0 : 1) + " TB";
+    return QString::number(gb, 'f', gb >= 100.0 ? 0 : 1) + " GB";
+}
+
+// What to call the disk: its model, or what kind it is when it reports none
+// (a virtual machine's disks do not).
+QString DiskInfo::name() const {
+    if (!model.isEmpty()) return model;
+    if (!transport.isEmpty()) return transport.toUpper() + " disk";
+    return QStringLiteral("Disk");
+}
+
+QString DiskInfo::label() const {
+    return QString("%1 — %2").arg(name(), sizeText());
+}
+
+QString DiskUtil::backend() {
+    const QString fromEnv = qEnvironmentVariable("SHADOWOS_INSTALL_BACKEND");
+    return fromEnv.isEmpty() ? QStringLiteral("/usr/local/bin/shadowos-install-to-disk") : fromEnv;
+}
+
+QVector<DiskInfo> DiskUtil::listDisks(QString* error) {
     QVector<DiskInfo> result;
     QProcess p;
-    p.start("lsblk", {"-dpno", "NAME,SIZE,MODEL,TRAN"});
-    p.waitForFinished(5000);
-
-    const QString out = p.readAllStandardOutput();
+    p.start(backend(), {"--list-disks"});
+    if (!p.waitForFinished(15000) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+        if (error) {
+            *error = p.error() == QProcess::FailedToStart
+                ? QString("%1 could not be started.").arg(backend())
+                : QString::fromUtf8(p.readAllStandardError()).trimmed();
+            if (error->isEmpty()) *error = "The disks could not be listed.";
+        }
+        return result;
+    }
+    const QString out = QString::fromUtf8(p.readAllStandardOutput());
     for (const QString& line : out.split('\n', Qt::SkipEmptyParts)) {
-        QStringList parts = line.split(QRegularExpression("\\s{2,}"), Qt::SkipEmptyParts);
-        if (parts.isEmpty()) continue;
-        QString name = parts[0].trimmed();
-        if (name.contains("loop") || name.contains("rom")) continue;
+        const QStringList f = line.split('\t');
+        if (f.size() < 6) continue;
         DiskInfo d;
-        d.path      = name;
-        d.size      = parts.size() > 1 ? parts[1].trimmed() : "?";
-        d.model     = parts.size() > 2 ? parts[2].trimmed() : "";
-        d.transport = parts.size() > 3 ? parts[3].trimmed() : "";
-        d.isNvme    = name.contains("nvme");
+        d.path      = f[0];
+        d.bytes     = f[1].toLongLong();
+        d.model     = f[2].trimmed();
+        d.transport = f[3].trimmed();
+        d.removable = f[4].trimmed() == "1";
+        d.problem   = f[5].trimmed();
         result.append(d);
     }
     return result;
-}
-
-bool DiskUtil::isOnline() {
-    QProcess p;
-    p.start("curl", {"-sf", "--max-time", "5", "https://archlinux.org"});
-    p.waitForFinished(8000);
-    return p.exitCode() == 0;
 }
