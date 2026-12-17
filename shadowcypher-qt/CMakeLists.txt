@@ -31,6 +31,8 @@ qt_add_executable(shadowcypher
     src/widgets/MiniStat.h
     src/widgets/TacticalTerminal.cpp
     src/widgets/TacticalTerminal.h
+    src/widgets/PasswordCheckPanel.cpp
+    src/widgets/PasswordCheckPanel.h
     src/pages/DashboardPage.cpp
     src/pages/DashboardPage.h
     src/pages/GuardianPage.cpp

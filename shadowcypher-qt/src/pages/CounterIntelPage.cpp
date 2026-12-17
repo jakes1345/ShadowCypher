@@ -1,5 +1,6 @@
 #include "CounterIntelPage.h"
 #include <QVBoxLayout>
+#include "../widgets/PasswordCheckPanel.h"
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QScrollArea>
@@ -17,6 +18,7 @@ static const QList<QPair<QString,QString>> CHECKS = {
     {"rogue_dhcp",        "Rogue DHCP Server"},
     {"traffic_anomaly",   "Traffic Anomalies"},
     {"osint_self",        "OSINT Self-Audit"},
+    {"remote_access",     "Remote-Control Software"},
 };
 
 CounterIntelPage::CounterIntelPage(IpcClient* ipc, QWidget* parent)
@@ -87,6 +89,7 @@ void CounterIntelPage::buildUi() {
     for (const auto& [key, label] : CHECKS) {
         checksLay->addWidget(makeCheckRow(key, label));
     }
+    checksLay->addWidget(new PasswordCheckPanel);
     checksLay->addStretch();
     splitter->addWidget(checksPanel);
 

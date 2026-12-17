@@ -1,5 +1,6 @@
 #include "Daemon.h"
 #include "../core/Process.h"
+#include "../core/RemoteAccess.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -609,7 +610,7 @@ QJsonValue Daemon::handleCounterIntelScan() {
             QStringLiteral("arp_spoofing"), QStringLiteral("promiscuous"),
             QStringLiteral("ssl_interception"), QStringLiteral("dns_leak"),
             QStringLiteral("rogue_dhcp"), QStringLiteral("traffic_anomaly"),
-            QStringLiteral("osint_self")
+            QStringLiteral("osint_self"), QStringLiteral("remote_access")
         };
         for (const QString& c : checks)
             m_ciState.checks[c] = {QStringLiteral("pending"), {}};
@@ -632,6 +633,10 @@ void Daemon::runCounterIntelAsync() {
         { QStringLiteral("rogue_dhcp"),          [this]{ return checkRogueDhcp();         } },
         { QStringLiteral("traffic_anomaly"),     [this]{ return checkTrafficAnomaly();    } },
         { QStringLiteral("osint_self"),          [this]{ return checkOsintSelf();         } },
+        { QStringLiteral("remote_access"),       []{
+            const shadow::RemoteVerdict v = shadow::checkRemoteAccess();
+            return CiCheck{v.status, v.detail};
+        } },
     };
 
     QJsonArray findings;
