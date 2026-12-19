@@ -63,7 +63,8 @@ shells=(
   "$AIRFS"/usr/local/bin/*
   "$AIRFS"/etc/shadowos/modes/*/apply.sh
   "$HERE/build.sh" "$HERE/build-docker.sh" "$HERE/flash-usb.sh"
-  "$HERE/smoke-test.sh" "$HERE/test_iso.sh"
+  "$HERE/stage-profile.sh" "$HERE/fetch-packages.sh" "$HERE/qemu-test.sh"
+  "$HERE/validate.sh" "$HERE/test_iso.sh" "$HERE"/tests/*.sh
 )
 for s in "${shells[@]}"; do
   [[ -f "$s" ]] || continue

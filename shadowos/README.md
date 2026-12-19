@@ -124,7 +124,7 @@ This boots the newest ISO in `out/` with KVM, 4 GB of RAM, 4 CPUs and UEFI (OVMF
 sudo tests/boot-test.sh out/shadowos-*.iso
 ```
 
-This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that ShadowOS's own programs are there as packages, each file as its package installed it, with nothing copied in beside them; that every other package was installed on an Arch packager's signature, pacman reads no repository but Arch's two and ShadowOS's, no account trusts an SSH key, and what was taken off the image has not come back as a dependency; that the kernel zeroes memory as it is released; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor; and that a USB keyboard plugged into the machine works, is blocked when it is plugged in while privacy mode is on, and is still blocked when the mode is switched off and on again. The test's machine has a USB controller for that, and `boot-test.sh` plugs a keyboard in each time the script inside asks for one. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
+This boots the ISO with nobody at the keyboard and checks the running system from the inside. The ISO is not changed: QEMU hands the machine one extra service through systemd credentials, which runs `tests/boot-test-inside.sh` as root, reports over a serial port and switches the machine off. It checks that the system starts without asking anything and that nothing it starts fails; that the hardened kernel, AppArmor, the sysctl settings, the firewall, the audit rules and the locked root account are in force; that ShadowOS's own programs are there as packages, each file as its package installed it, with nothing copied in beside them; that every other package was installed on an Arch packager's signature, pacman reads no repository but Arch's two and ShadowOS's, no account trusts an SSH key, and what was taken off the image has not come back as a dependency; that the kernel zeroes memory as it is released; that nothing listens for other machines; that DNS is dnscrypt-proxy and nothing else; that the wired network comes up with a randomized MAC address; that the desktop starts; that the living background is behind the windows, sees a connection the test makes and the program that holds it, and goes and comes back with `shadowos-wallpaper`; and that `shadow-vpn` and privacy mode, as installed, let nothing out around the tunnel or around Tor; and that a USB keyboard plugged into the machine works, is blocked when it is plugged in while privacy mode is on, and is still blocked when the mode is switched off and on again; and that ghost mode, as installed, keeps a session off the disk and puts everything back when it ends (see "What ghost mode keeps off the disk"). The test's machine has a USB controller for the USB part, and `boot-test.sh` plugs a keyboard in each time the script inside asks for one. `BOOT_TEST_FIRMWARE=bios` boots through syslinux instead of GRUB. With KVM a run takes a few minutes, without it about half an hour.
 
 ```bash
 sudo tests/install-test.sh out/shadowos-*.iso
@@ -195,7 +195,7 @@ Disk encryption is chosen in the installer and is on by default (see "Install to
 |---|---|
 | `normal` | Removes the Tor firewall, stops Tor if a mode started it, and reloads the base nftables rules (inbound dropped except rate-limited SSH) |
 | `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, runs LibreWolf, Firefox and Chromium inside firejail, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on (below) |
-| `ghost` | Everything in `privacy`, plus: a home directory and a system log that live in memory, USBGuard allowing only the devices in use at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, and a random hostname |
+| `ghost` | Everything in `privacy`, plus: a home directory, a system log and an audit log that live in memory, with `/var/tmp` and NetworkManager's record of networks (see "What ghost mode keeps off the disk"), USBGuard allowing only the devices in use at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, and a random hostname |
 | `dev` | `normal` networking, performance CPU governor, starts Docker and the Podman socket if installed, opens ports 3000, 8080, 8443 and 9000, and 5432 and 6379 on loopback only |
 | `gaming` | Performance CPU governor and Feral GameMode if installed |
 
@@ -229,6 +229,31 @@ sudo tests/tor-first-stream-test.sh
 ```
 
 What these modes do not do: isolate applications from each other the way separate virtual machines do, or stop a program from telling a website who you are. A browser that is not Tor Browser is recognisable as itself even through Tor, so use Tor Browser for the web (below). The network you are on can see that you are using Tor unless you set up bridges (below). Signing in to a Wi-Fi network's login page has to be done in `normal` mode.
+
+### What ghost mode keeps off the disk
+
+Ghost mode is privacy mode with nothing kept. While it is on, five places that would record what you did are in memory instead of on the disk, and what was written to them is gone when the mode ends or the machine is switched off. What was on the disk before is not touched, and is there again afterwards.
+
+| In memory while the mode lasts | What it would otherwise keep |
+|---|---|
+| Your home directory | Your files, the browser's profile and history, the shell's history, what programs remember |
+| The system log | What every program and service reported |
+| The audit log (`/var/log/audit`) | Every service started, every `sudo`, every login. It is still kept for the session (`ausearch` reads it) and ends with it |
+| `/var/tmp` | Temporary files that are meant to outlive a reboot |
+| NetworkManager's records (`/var/lib/NetworkManager`) | Which networks gave this machine an address and when, and which Wi-Fi access points it has seen |
+
+The in-memory home starts as a new account's does. Programs that were already running when the mode was switched on go on working in the real home until they are closed, so log out and in again to work in the new one. It is its owner's alone to read (mode 700), and nothing in it can be a device file or run as root.
+
+What it does not do:
+
+- **A Wi-Fi network you join for the first time is remembered**, with its password, as in any other mode: iwd keeps it in `/var/lib/iwd`. Forget it afterwards with `iwctl known-networks "<name>" forget`.
+- **Tor keeps its state** (`/var/lib/tor`), on purpose: the relays it has chosen to enter the network through are meant to stay the same for months, and choosing new ones every session would make you easier to trace, not harder.
+- **What you save outside your home directory is saved.** Another disk, a USB stick, `/opt`, `/etc`: those are written as usual.
+- **At a boot in ghost mode the audit log is on the disk for the first moments**, until the mode is put back, which is before the network comes up. What is recorded by then is the start of the system's own services.
+- **It does not hide that it was used.** The disk of an installed system shows that ShadowOS is on it, and the mode's own record (which mode is on, the settings it changed and put back) is on the disk so that a reboot comes back up in ghost mode. A live USB with nothing installed leaves nothing on the computer in any mode.
+- **Memory is not written out.** ShadowOS uses compressed memory (zram) for swap and no swap on the disk. If you add a swap partition or file, what is in memory can be written there.
+
+The boot test holds the mode to this. While ghost mode is on it keeps a file, writes a temporary one, logs a line, starts a service and logs in, and then looks at the disk underneath through a second view of the filesystem: nothing may have been written there but Tor's state and the clock, and no file on it may hold a word of the session. After the mode ends it checks that the real home is back with what was in it, and that the audit log is written to the disk again.
 
 ### USB devices
 

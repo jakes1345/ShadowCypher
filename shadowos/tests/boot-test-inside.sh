@@ -636,6 +636,108 @@ run shadow-mode normal
 went "and off again"
 expect "with USBGuard stopped, not failed"                 "$(systemctl is-active usbguard.service 2>&1)" inactive
 
+# ── Ghost mode ───────────────────────────────────────────────────────────────
+# Privacy mode with nothing kept. It says that the home directory, the system
+# log, the audit log, /var/tmp and NetworkManager's record of networks live in
+# memory while it lasts, and are gone when it ends. That is looked for where
+# it would show: on the disk, while the mode is on, through a second view of
+# the root filesystem that has nothing mounted over its directories. (On this
+# live system the "disk" is the medium's own layer of changes; on an installed
+# one it is the disk.)
+echo
+echo "Ghost mode, as installed:"
+under=$work/under
+mkdir -p "$under"
+mount --bind / "$under"
+# Its own from here on: what is mounted over a directory later is not mounted
+# over this view of it.
+mount --make-private "$under"
+sudo -u shadow sh -c 'echo kept > "$HOME/from-before.txt"'
+complaining=$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)
+ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager"
+before=$work/ghost-before
+touch "$before"
+sleep 1
+# As when the live user runs "sudo shadow-mode ghost": sudo names them.
+run env SUDO_USER=shadow shadow-mode ghost
+went "it switches on"
+expect "and says that freed memory is wiped"               "$(grep -c 'Memory is wiped as it is released' <<< "$said") $(grep -c 'NOT wiped' <<< "$said")" "1 0"
+expect "shadow-mode check agrees that nothing can leave"   "$(shadow-mode check; echo $?)" 0
+expect "the home directory is in memory, its owner's alone, with no devices and no programs that run as root" \
+    "$(findmnt -n -o FSTYPE /home/shadow 2>&1) $(stat -c '%U %a' /home/shadow) $(findmnt -n -o OPTIONS /home/shadow | tr ',' '\n' | grep -cxE 'nosuid|nodev')" "tmpfs shadow 700 2"
+expect "it starts as a new account's does, without what was in the real one" \
+    "$([[ -e /home/shadow/.config/hypr/hyprland.lua ]] && echo settings) $([[ -e /home/shadow/from-before.txt ]] && echo old || echo new)" "settings new"
+expect "the audit log, /var/tmp and NetworkManager's record of networks are in memory too" \
+    "$(for place in $ghost_places; do findmnt -n -o FSTYPE "$place" 2>&1; done | paste -sd' ')" "tmpfs tmpfs tmpfs"
+expect "each as it was: /var/tmp anybody's to write in, the other two root's alone" \
+    "$(stat -c '%a' /var/tmp) $(stat -c '%U %a' /var/log/audit) $(stat -c '%U %a' /var/lib/NetworkManager)" "1777 root 700 root 700"
+expect "NetworkManager has everything it had" \
+    "$(comm -23 <(ls -A "$under/var/lib/NetworkManager" | sort) <(ls -A /var/lib/NetworkManager | sort) | paste -sd' ')" ""
+# Switching the mode on gave the network adapter a new address and connected
+# again, and NetworkManager writes down the address it is given.
+wrote_lease() { [[ -n $(find /var/lib/NetworkManager -type f -newer "$before" 2> /dev/null | head -n 1) ]]; }
+if within 60 wrote_lease; then
+    ok "the address the network gave it is written down, in memory"
+else
+    bad "the address the network gave it is written down, in memory" "nothing in /var/lib/NetworkManager is newer than the switch"
+fi
+expect "and not on the disk"                               "$(find "$under/var/lib/NetworkManager" -type f -newer "$before" 2> /dev/null | wc -l)" 0
+expect "the machine has a name made up for the session"    "$(hostnamectl hostname 2> /dev/null | grep -cE '^host-[0-9a-f]{8}$')" 1
+expect "AppArmor enforces the profiles it had only been watching ($complaining of them)" \
+    "$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)" 0
+# A session: a file kept, a temporary file, a line in the log, a program
+# started as a service, a login. Each is written down somewhere.
+stamp=$work/ghost-stamp
+touch "$stamp"
+sleep 1
+marker=ghost$RANDOM$RANDOM
+sudo -u shadow sh -c "echo $marker > \"\$HOME/note.txt\"; echo $marker > /var/tmp/$marker.txt"
+logger -t ghost-test "$marker"
+systemd-run --quiet --wait --collect --unit="$marker" /usr/bin/true 2> /dev/null
+su -s /bin/sh -c true shadow 2> /dev/null
+sync
+sleep 2
+expect "the session is in the system log while the mode lasts" "$(journalctl -t ghost-test --no-pager -o cat 2> /dev/null | grep -c "$marker")" 1
+recorded() { grep -q "unit=$marker" /var/log/audit/audit.log 2> /dev/null; }
+if within 20 recorded; then
+    ok "and in the audit log, which is still kept"
+else
+    bad "and in the audit log, which is still kept" "auditd is $(systemctl is-active auditd 2>&1); /var/log/audit has: $(ls -la /var/log/audit 2>&1 | tail -n +2 | paste -sd';')"
+fi
+# What may be written to the disk in a session: Tor's own state (the relays
+# it has chosen to enter the network through, which it keeps on purpose), the
+# time of the clock and of the last run of a timer, and the mode's record of
+# itself.
+written=$(find "$under" -xdev \( -type f -o -type l \) -newer "$stamp" 2> /dev/null | sed "s|^$under||" \
+    | grep -vE '^/var/lib/tor/|^/var/lib/systemd/(timesync/clock|random-seed|timers/[^/]+)$|^/var/lib/shadowos/' | sort)
+expect "none of it was written to the disk" "$(paste -sd' ' <<< "$written")" ""
+expect "and the disk does not hold a word of it" \
+    "$(grep -rlaF "$marker" "$under/var" "$under/etc" "$under/home" "$under/root" 2> /dev/null | sed "s|^$under||" | paste -sd' ')" ""
+
+run shadow-mode normal
+went "it switches off"
+expect "the home directory is the real one again, with what was in it" \
+    "$(findmnt -n -t tmpfs /home/shadow | wc -l) $(cat /home/shadow/from-before.txt 2>&1)" "0 kept"
+expect "what the session kept there is gone, and so is its temporary file" \
+    "$([[ -e /home/shadow/note.txt ]] && echo note) $([[ -e /var/tmp/$marker.txt ]] && echo temporary)" " "
+expect "no place is left in memory that the mode had put there" \
+    "$(for place in $ghost_places; do findmnt -n -t tmpfs "$place"; done | wc -l)" 0
+expect "the system log has none of the session"            "$(journalctl -t ghost-test --no-pager -o cat 2> /dev/null | grep -c "$marker") $(grep -rlaF "$marker" /var/log/journal /run/log/journal 2> /dev/null | wc -l)" "0 0"
+expect "nor has the audit log"                             "$(grep -rlaF "$marker" /var/log/audit 2> /dev/null | wc -l)" 0
+after=after$RANDOM$RANDOM
+systemd-run --quiet --wait --collect --unit="$after" /usr/bin/true 2> /dev/null
+recorded_on_disk() { grep -q "unit=$after" "$under/var/log/audit/audit.log" 2> /dev/null; }
+if within 20 recorded_on_disk; then
+    ok "which is written to the disk again from here on"
+else
+    bad "which is written to the disk again from here on" "auditd is $(systemctl is-active auditd 2>&1); on the disk: $(ls -la "$under/var/log/audit" 2>&1 | tail -n +2 | paste -sd';')"
+fi
+expect "the machine has its own name back"                 "$(hostnamectl hostname 2> /dev/null)" shadowos
+expect "AppArmor is watching again what it was watching before" "$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)" "$complaining"
+expect "and nothing is left failed"                        "$(systemctl --failed --no-legend 2> /dev/null | wc -l)" 0
+rm -f /home/shadow/from-before.txt
+umount "$under" 2> /dev/null
+
 shadow-vpn forget boottest > /dev/null 2>&1
 ip netns del bt-server 2> /dev/null
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ghost revert — drop the in-memory home, put back what ghost mode changed,
+# ghost revert — drop the in-memory home and the other places kept in memory,
+# put back what ghost mode changed,
 # then revert privacy mode (unless that is the mode being switched to).
 set -e
 # shellcheck source=/dev/null
@@ -20,6 +21,28 @@ if [[ -n $ghost_home ]] && findmnt -n -t tmpfs "$ghost_home" >/dev/null 2>&1; th
     fi
 fi
 rm -f "$MODE_STATE/ghost-user"
+
+# ── What else was kept in memory ─────────────────────────────────────────────
+# The audit log, /var/tmp and NetworkManager's record of networks. The
+# filesystems in memory go, with what the session wrote to them, and what was
+# on the disk before the mode is there again. Lazily where a program still has
+# a file open: it keeps that file until it closes it, and nothing of it reaches
+# the disk.
+if [[ -r $MODE_STATE/ghost-in-memory ]]; then
+    while IFS= read -r dir; do
+        findmnt -n -t tmpfs "$dir" >/dev/null 2>&1 || continue
+        umount "$dir" 2>/dev/null || umount -l "$dir" 2>/dev/null \
+            || echo "  ! $dir could not be unmounted; it goes at the next reboot"
+    done < "$MODE_STATE/ghost-in-memory"
+    rm -f "$MODE_STATE/ghost-in-memory"
+    # auditd still has the log it kept in memory open. Told to start a new
+    # one, it closes that and goes on in the one on the disk, which it first
+    # puts aside as audit.log.1, as it does whenever a log is full.
+    if systemctl is-active --quiet auditd 2>/dev/null; then
+        auditctl --signal rotate >/dev/null 2>&1 || true
+    fi
+    echo "  ✓ Audit log, /var/tmp and the record of networks are on disk again; what the session wrote is gone"
+fi
 
 # ── The system log ───────────────────────────────────────────────────────────
 # Back on disk from here on. What was logged in memory during ghost mode is
