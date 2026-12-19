@@ -91,7 +91,7 @@ Once installed, switch the OS's security posture instantly:
 
 ```bash
 shadow-mode privacy    # everything through Tor or not at all, MAC randomized, browsers in firejail
-shadow-mode ghost      # privacy, plus a home directory and system log in memory, USB locked
+shadow-mode ghost      # privacy, plus home, logs and network records in memory, USB locked
 shadow-mode dev        # docker daemon up, normal firewall
 shadow-mode gaming     # performance CPU governor, GameMode
 shadow-mode normal     # daily driver (default)
