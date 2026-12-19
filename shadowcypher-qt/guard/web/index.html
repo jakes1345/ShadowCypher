@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>ShadowCypher Guard</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>ShadowCypher Guard</span></div>
+  <div id="state" class="chip" hidden></div>
+  <button id="signout" class="ghost" hidden>Sign out</button>
+</header>
+
+<main>
+  <!-- First start: set the owner's password. -->
+  <section id="setup" class="gate" hidden>
+    <h1>Set up your Guard</h1>
+    <p>Enter the setup code, then choose a password for this page. The code is on the screen plugged into the box,
+       and in <code>shadowcypher-setup.txt</code> on the memory card's boot partition.</p>
+    <form id="setup-form">
+      <label>Setup code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" required></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+      <label>Password again<input name="again" type="password" autocomplete="new-password" minlength="10" required></label>
+      <p class="error" role="alert"></p>
+      <button type="submit">Set password</button>
+    </form>
+    <p class="fine">Your browser warned about this page's certificate because the box made its own. Check that this
+       fingerprint matches the one on the box's screen: <span class="fp mono"></span></p>
+  </section>
+
+  <section id="login" class="gate" hidden>
+    <h1>Sign in</h1>
+    <form id="login-form">
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert"></p>
+      <button type="submit">Sign in</button>
+    </form>
+    <p class="fine">Certificate fingerprint: <span class="fp mono"></span></p>
+  </section>
+
+  <section id="app" hidden>
+    <div id="alert" class="banner danger" hidden></div>
+
+    <div class="tiles">
+      <div class="tile"><span class="label">Lookups</span><span class="value" id="t-queries">–</span><span class="sub" id="t-since"></span></div>
+      <div class="tile"><span class="label">Blocked</span><span class="value" id="t-blocked">–</span><span class="sub" id="t-share"></span></div>
+      <div class="tile"><span class="label">Devices</span><span class="value" id="t-devices">–</span><span class="sub" id="t-learning"></span></div>
+      <div class="tile"><span class="label">Open incidents</span><span class="value" id="t-incidents">–</span><span class="sub" id="t-worst"></span></div>
+    </div>
+
+    <div class="grid">
+      <article class="card">
+        <h2>Ad and tracker blocking</h2>
+        <p id="blocking-state" class="lead"></p>
+        <div class="row">
+          <button id="pause-10" class="secondary">Pause 10 minutes</button>
+          <button id="pause-60" class="secondary">Pause 1 hour</button>
+          <button id="toggle-blocking"></button>
+        </div>
+        <h3>Block lists</h3>
+        <ul id="lists" class="plain"></ul>
+        <button id="update-lists" class="ghost">Update lists now</button>
+        <p class="fine" id="upstream"></p>
+      </article>
+
+      <article class="card">
+        <h2>Network watch</h2>
+        <dl id="network" class="facts"></dl>
+        <p class="fine">The box asks every address on the network who has it every few minutes, listens for anyone
+           claiming to be the router, asks for DHCP offers every half hour and listens for IPv6 routers.</p>
+      </article>
+    </div>
+
+    <article class="card">
+      <div class="head"><h2>Incidents</h2><button id="ack-all" class="ghost">Acknowledge all</button></div>
+      <ol id="incidents" class="incidents"></ol>
+      <p id="no-incidents" class="empty" hidden>Nothing has happened that needs you.</p>
+    </article>
+
+    <article class="card">
+      <h2>Devices</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Address</th><th>Hardware address</th><th>First seen</th><th>Last seen</th><th class="num">Lookups</th><th class="num">Blocked</th></tr></thead>
+        <tbody id="devices"></tbody>
+      </table></div>
+    </article>
+
+    <div class="grid">
+      <article class="card">
+        <h2>Most blocked</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Name</th><th class="num">Times</th><th></th></tr></thead>
+          <tbody id="top"></tbody>
+        </table></div>
+      </article>
+      <article class="card">
+        <h2>Allowed names</h2>
+        <p class="fine">Never blocked, nor anything under them. Use this when a list breaks a site or app you need.</p>
+        <form id="allow-form" class="row">
+          <input name="name" placeholder="example.com" autocomplete="off" spellcheck="false" required>
+          <button type="submit" class="secondary">Allow</button>
+        </form>
+        <ul id="allowed" class="plain"></ul>
+      </article>
+    </div>
+
+    <article class="card">
+      <div class="head">
+        <h2>Recent lookups</h2>
+        <label class="inline"><input type="checkbox" id="only-blocked"> Blocked only</label>
+      </div>
+      <p class="fine">The last few hundred, kept in the box's memory only and gone when it restarts.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Time</th><th>Device</th><th>Name</th><th>Type</th><th>Result</th><th></th></tr></thead>
+        <tbody id="queries"></tbody>
+      </table></div>
+    </article>
+
+    <article class="card">
+      <h2>Password</h2>
+      <form id="password-form" class="stack">
+        <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>New password<input name="next" type="password" autocomplete="new-password" minlength="10" required></label>
+        <p class="error" role="alert"></p>
+        <button type="submit" class="secondary">Change password</button>
+      </form>
+      <p class="fine">Certificate fingerprint: <span class="fp mono"></span></p>
+    </article>
+  </section>
+</main>
+</body>
+</html>

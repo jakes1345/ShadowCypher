@@ -1,0 +1,49 @@
+name: ShadowCypher Guard Pi image
+
+# Builds the Raspberry Pi image on an arm64 runner: Raspberry Pi OS Lite with
+# shadowcypher-guard compiled and tested inside it. Runs for changes to the
+# guard, for release tags (attaching the image to the release), and on demand.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - 'shadowcypher-qt/core/**'
+      - 'shadowcypher-qt/guard/**'
+      - 'shadowcypher-qt/CMakeLists.txt'
+      - '.github/workflows/build-pi-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # upload release assets
+
+jobs:
+  image:
+    name: Build Pi image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xz-utils parted e2fsprogs util-linux curl
+
+      - name: Build image
+        run: sudo bash shadowcypher-qt/guard/pi/build-image.sh "$RUNNER_TEMP/pi-out"
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowcypher-guard-pi
+          path: ${{ runner.temp }}/pi-out/*
+          compression-level: 0
+          retention-days: 14
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF#refs/tags/}" "$RUNNER_TEMP"/pi-out/* --clobber

@@ -104,8 +104,7 @@ sleep 6;  shot 2 plymouth-or-text
 sleep 8;  shot 3 plymouth-mid
 sleep 8;  shot 4 sddm
 
-# Give firstboot service extra time to finish its Flatpak installs before
-# we audit it as "still activating"
+# Give services time to settle before they are audited below
 sleep 60
 
 # ── 3. wait for SSH ───────────────────────────────────────────────────────
@@ -148,12 +147,12 @@ SR 'uname -r' | grep -q 'hardened' && pass "kernel: linux-hardened active" || wa
 
 # ── 5. KEY SERVICES ───────────────────────────────────────────────────────
 section "5. KEY SERVICES"
-for svc in sddm NetworkManager nftables fail2ban dnscrypt-proxy sshd shadowos-mac-randomize shadowos-firstboot; do
+for svc in sddm NetworkManager nftables fail2ban dnscrypt-proxy sshd shadowos-mac-randomize; do
     state=$(SR "systemctl is-active $svc 2>/dev/null || echo missing")
     result=$(SR "systemctl show -p Result --value $svc 2>/dev/null")
     case "$state" in
         active)              pass "$svc active" ;;
-        activating)          warn "$svc still initializing (firstboot Flatpak install ongoing)" ;;
+        activating)          warn "$svc still initializing" ;;
         inactive)
             # Oneshot units complete and go "inactive" with Result=success — that's a pass
             if [[ "$result" == "success" ]]; then
@@ -185,8 +184,8 @@ done
 # ── 7. SHADOWOS CLI ───────────────────────────────────────────────────────
 section "7. SHADOWOS CLI BINARIES"
 for bin in shadow-mode shadow-update shadow-leak-test shadow-help-me \
-           shadow-ai-overlay shadowos-diag shadowos-firstboot shadowos-install \
-           shadowos-mac-randomize shadow-update-count shadowos-welcome shadow-score shadow-play shadow-settings; do
+           shadow-ai-overlay shadowos-diag shadowos-install \
+           shadowos-mac-randomize shadow-update-count shadowos-welcome shadow-score shadow-settings; do
     if SR "command -v $bin" | grep -q '/usr/local/bin/'; then
         pass "$bin in PATH"
     else

@@ -48,7 +48,7 @@ The local AI models are the one place where this is your call rather than the im
 - DNS goes through dnscrypt-proxy on `127.0.0.1` to Quad9's resolver without blocking, which validates DNSSEC and publishes a no-logging policy, over DNSCrypt and over HTTPS. `/etc/resolv.conf` names `127.0.0.1` only, and NetworkManager leaves it alone, so the resolver a network hands out is never asked. dnscrypt-proxy carries Quad9's addresses and keys in its own file: it downloads no list of resolvers, looks nothing up unencrypted to find one, and starts without a network. LibreWolf's own DNS over HTTPS is off, so the browser looks names up the same way. A VPN tunnel that names a resolver of its own has that one asked first, through the tunnel, for as long as it is up, with `127.0.0.1` behind it. (Mullvad's public resolver was the second one until Mullvad announced its end for 2 November 2026 and pointed its users to Quad9.)
 - The live system's time zone is UTC, which says nothing about where you are, and nothing asks for one before the desktop.
 - What runs is what the build switched on. systemd's own list of services to start on a first boot, which every start of a live system counts as, is turned off: it would add a second network manager and systemd-resolved, which answers name queries from the local network.
-- MAC addresses are randomized at boot.
+- MAC addresses are randomized at boot, and again for Wi-Fi and wired adapters plugged in later (iwd and NetworkManager).
 - Bluetooth is off until you turn it on. SSH is off.
 
 ## Layout
@@ -407,6 +407,10 @@ Limits worth knowing:
 - White and amber are judged by the port alone. Amber says "a port that is normally not encrypted", not "somebody is reading this".
 - ShadowOS blocks no trackers, so none are drawn as blocked. What does show is a connection that was never answered: its thread stays in dashes.
 - A VPN tunnel is not drawn as one.
+
+## Personal setup
+
+`shadowos-setup` asks four things and applies them: the mode the machine starts in, which encrypted DNS resolvers to use (unfiltered, ad-blocking or malware-blocking), which optional apps to install, and whether to set up local AI. Nothing is downloaded unless you pick apps or AI. The answers are saved to `~/.config/shadowos/setup.conf`; copy that file to another machine and run `shadowos-setup --apply FILE` to get the same setup there. It is also in the settings menu.
 
 ## Live session login
 
