@@ -10,6 +10,10 @@
 #   - the hardening it lists is in force on the kernel it booted;
 #   - shadow-vpn, as installed, connects a tunnel, and nothing leaves around it;
 #   - privacy mode, as installed, lets nothing leave except through Tor;
+#   - Wi-Fi, on a simulated adapter and access point: joining works, the
+#     hardware address is made up, the machine's name is not sent, the IPv6
+#     link-local address is new each time, and ghost mode forgets a network
+#     joined while it lasts;
 #   - a USB device plugged in works, except while privacy mode is on: then it
 #     is blocked, and stays blocked.
 #
@@ -654,7 +658,7 @@ mount --bind / "$under"
 mount --make-private "$under"
 sudo -u shadow sh -c 'echo kept > "$HOME/from-before.txt"'
 complaining=$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)
-ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager"
+ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager /var/lib/iwd /etc/NetworkManager/system-connections"
 before=$work/ghost-before
 touch "$before"
 sleep 1
@@ -667,10 +671,10 @@ expect "the home directory is in memory, its owner's alone, with no devices and 
     "$(findmnt -n -o FSTYPE /home/shadow 2>&1) $(stat -c '%U %a' /home/shadow) $(findmnt -n -o OPTIONS /home/shadow | tr ',' '\n' | grep -cxE 'nosuid|nodev')" "tmpfs shadow 700 2"
 expect "it starts as a new account's does, without what was in the real one" \
     "$([[ -e /home/shadow/.config/hypr/hyprland.lua ]] && echo settings) $([[ -e /home/shadow/from-before.txt ]] && echo old || echo new)" "settings new"
-expect "the audit log, /var/tmp and NetworkManager's record of networks are in memory too" \
-    "$(for place in $ghost_places; do findmnt -n -o FSTYPE "$place" 2>&1; done | paste -sd' ')" "tmpfs tmpfs tmpfs"
-expect "each as it was: /var/tmp anybody's to write in, the other two root's alone" \
-    "$(stat -c '%a' /var/tmp) $(stat -c '%U %a' /var/log/audit) $(stat -c '%U %a' /var/lib/NetworkManager)" "1777 root 700 root 700"
+expect "the audit log, /var/tmp, and NetworkManager's and iwd's records of networks are in memory too" \
+    "$(for place in $ghost_places; do findmnt -n -o FSTYPE "$place" 2>&1; done | paste -sd' ')" "tmpfs tmpfs tmpfs tmpfs tmpfs"
+expect "each as it was: /var/tmp anybody's to write in, the others root's alone" \
+    "$(stat -c '%a' /var/tmp) $(for place in /var/log/audit /var/lib/NetworkManager /var/lib/iwd /etc/NetworkManager/system-connections; do stat -c '%U %a' "$place"; done | paste -sd' ')" "1777 root 700 root 700 root 700 root 700"
 expect "NetworkManager has everything it had" \
     "$(comm -23 <(ls -A "$under/var/lib/NetworkManager" | sort) <(ls -A /var/lib/NetworkManager | sort) | paste -sd' ')" ""
 # Switching the mode on gave the network adapter a new address and connected
@@ -737,6 +741,138 @@ expect "AppArmor is watching again what it was watching before" "$(grep -c '(com
 expect "and nothing is left failed"                        "$(systemctl --failed --no-legend 2> /dev/null | wc -l)" 0
 rm -f /home/shadow/from-before.txt
 umount "$under" 2> /dev/null
+
+# ── Wi-Fi ────────────────────────────────────────────────────────────────────
+# Most machines join networks over Wi-Fi, and the test's machine has no Wi-Fi
+# adapter. The kernel can make two (mac80211_hwsim): radios that hear only
+# each other. One is the test bench's access point, with a DHCP server behind
+# it (systemd-networkd, which is on the image and otherwise not used); the
+# other is the machine's adapter, used the way a person uses one.
+echo
+echo "Wi-Fi, on a simulated adapter:"
+unknown_keys=$(journalctl -b -u NetworkManager --no-pager -o cat 2> /dev/null | grep -F "config: unknown key" | sed 's/.*unknown key //' | sort -u)
+expect "NetworkManager reads every line of its configuration" "$(paste -sd';' <<< "$unknown_keys")" ""
+modprobe mac80211_hwsim radios=2 2> /dev/null
+wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sort; }
+two_adapters() { [[ $(wifi_ifaces | wc -l) == 2 ]] && nmcli -t -f DEVICE,TYPE device 2> /dev/null | grep -qx "$(wifi_ifaces | tail -n 1):wifi"; }
+if within 30 two_adapters; then
+    ok "iwd and NetworkManager take up a Wi-Fi adapter that turns up"
+    ap=$(wifi_ifaces | head -n 1)
+    sta=$(wifi_ifaces | tail -n 1)
+else
+    bad "iwd and NetworkManager take up a Wi-Fi adapter that turns up" "adapters: [$(wifi_ifaces | paste -sd' ')]" \
+        "$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | paste -sd' ')"
+    ap="" sta=""
+fi
+if [[ -n $sta ]]; then
+    sta_mac=$(cat "/sys/class/net/$sta/address")
+    sta_own=$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$sta/phy80211/name")/macaddress")
+    expect "its hardware address is a made-up one, not the adapter's own" \
+        "$([[ $sta_mac != "$sta_own" ]] && echo made-up) $(( (0x${sta_mac:0:2} & 2) ? 1 : 0 ))" "made-up 1"
+
+    psk=correct-horse-battery
+    # ap_up <network name>: the access point, WPA2 with a password.
+    ap_up() {
+        nmcli connection delete bt-ap > /dev/null 2>&1
+        nmcli connection add save no type wifi ifname "$ap" con-name bt-ap autoconnect no ssid "$1" mode ap \
+            wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" ipv4.method manual ipv4.addresses 10.77.0.1/24 \
+            ipv6.method disabled > /dev/null 2>&1 \
+            && nmcli -w $(( 60 * patience )) connection up bt-ap > /dev/null 2>&1
+    }
+    # join <network name>: what a person does, with NetworkManager's own tool.
+    join() {
+        local i
+        for i in $(seq 1 $(( 15 * patience ))); do
+            nmcli device wifi rescan ifname "$sta" > /dev/null 2>&1
+            nmcli -t -f SSID device wifi list ifname "$sta" 2> /dev/null | grep -qxF "$1" && break
+            sleep 2
+        done
+        nmcli -w $(( 90 * patience )) device wifi connect "$1" password "$psk" ifname "$sta"
+    }
+    address_of() { ip -4 -o addr show dev "$1" 2> /dev/null | awk '{ print $4; exit }'; }
+    link_local_of() { ip -6 -o addr show dev "$1" scope link 2> /dev/null | grep -v tentative | awk '{ print $4; exit }'; }
+    known() { iwctl known-networks list 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -cw -- "$1"; }
+    ap_up shadowtest
+    mkdir -p /run/systemd/network
+    printf '[Match]\nName=%s\n[Network]\nAddress=10.77.0.1/24\nDHCPServer=yes\nConfigureWithoutCarrier=yes\n[DHCPServer]\nPoolOffset=10\nPoolSize=20\nEmitDNS=no\nEmitRouter=no\n' \
+        "$ap" > /run/systemd/network/10-boot-test-ap.network
+    systemctl start systemd-networkd 2> /dev/null
+    # The access point's DHCP server runs on this machine, behind its firewall.
+    nft insert rule inet shadowos input iifname "$ap" udp dport 67 accept 2> /dev/null
+
+    tcpdump -i "$ap" -n -vvv -l -U "udp port 67 and ether src $sta_mac" > "$work/wifi-dhcp.txt" 2>&1 &
+    capture=$!
+    run join shadowtest
+    if (( rc == 0 )) && [[ $(address_of "$sta") == 10.77.0.* ]]; then
+        ok "it joins a network with a password (WPA2), and is given an address"
+    else
+        bad "it joins a network with a password (WPA2), and is given an address" "it ended with $rc and said: $said" "address: [$(address_of "$sta")]"
+    fi
+    sleep 2
+    kill "$capture" 2> /dev/null
+    wait "$capture" 2> /dev/null
+    # A request for an address may carry the machine's name (option 12, or
+    # 81 as a domain name), and many routers show it to whoever runs them.
+    # Asking the server for its own options (the parameter list) is not that.
+    expect "its request for an address does not carry the machine's name" \
+        "$(grep -c 'BOOTP/DHCP, Request' "$work/wifi-dhcp.txt" | sed 's/^[1-9][0-9]*$/sent/') $(grep -cE 'Hostname \(12\), length|FQDN \(81\), length' "$work/wifi-dhcp.txt")" "sent 0"
+    expect "it is remembered for next time" \
+        "$(known shadowtest) $(nmcli -t -f NAME,FILENAME connection show 2> /dev/null | grep -c '^shadowtest:/etc/NetworkManager/system-connections/')" "1 1"
+    # An IPv6 link-local address goes out on every network joined (in router
+    # solicitations and neighbour discovery). Made from a key kept on the disk
+    # and the profile, it would be the same at every visit to a network, which
+    # undoes the made-up hardware address for whoever runs that network.
+    first=$(link_local_of "$sta")
+    nmcli device disconnect "$sta" > /dev/null 2>&1
+    run nmcli -w $(( 90 * patience )) connection up shadowtest
+    has_link_local() { [[ -n $(link_local_of "$sta") ]]; }
+    within 30 has_link_local || true
+    second=$(link_local_of "$sta")
+    expect "joined again, it has a new IPv6 link-local address" \
+        "$([[ -n $first && -n $second && $first != "$second" ]] && echo new || echo "[$first] then [$second]")" new
+
+    # Ghost mode keeps no record of a network joined while it lasts.
+    under=$work/under-wifi
+    mkdir -p "$under"
+    mount --bind / "$under"
+    mount --make-private "$under"
+    run env SUDO_USER=shadow shadow-mode ghost
+    went "ghost mode switches on"
+    # Switching on gives every adapter a new hardware address, the access
+    # point's included, which stops it. The test bench starts it again, and
+    # lets its DHCP server through the Tor firewall: the access point is not
+    # part of the machine being tested.
+    ap_up ghostnet
+    nft insert rule inet shadow_privacy in iifname "$ap" udp dport 67 accept 2> /dev/null
+    nft insert rule inet shadow_privacy out oifname "$ap" udp sport 67 accept 2> /dev/null
+    run join ghostnet
+    if (( rc == 0 )) && [[ $(address_of "$sta") == 10.77.0.* ]]; then
+        ok "a new network can be joined in ghost mode"
+    else
+        bad "a new network can be joined in ghost mode" "it ended with $rc and said: $said" "address: [$(address_of "$sta")]"
+    fi
+    ghost_uuid=$(nmcli -g connection.uuid connection show ghostnet 2> /dev/null)
+    expect "while the mode lasts, it is known"                 "$(known ghostnet)" 1
+    remembered() { grep -rlaF -e ghostnet ${ghost_uuid:+-e "$ghost_uuid"} "$@" 2> /dev/null | paste -sd' '; }
+    expect "and none of it is on the disk" \
+        "$(remembered "$under/var/lib/iwd" "$under/etc/NetworkManager" "$under/var/lib/NetworkManager" | sed "s|$under||g")" ""
+    run shadow-mode normal
+    went "ghost mode switches off"
+    expect "the network joined in it is forgotten" \
+        "$(known ghostnet) $(nmcli -t -f NAME connection show 2> /dev/null | grep -cx ghostnet) [$(remembered /var/lib/iwd /etc/NetworkManager /var/lib/NetworkManager)]" "0 0 []"
+    expect "the one joined before it is still known" \
+        "$(known shadowtest) $(nmcli -t -f NAME connection show 2> /dev/null | grep -cx shadowtest)" "1 1"
+    umount "$under" 2> /dev/null
+
+    # The test bench goes.
+    nmcli connection delete bt-ap shadowtest > /dev/null 2>&1
+    iwctl known-networks shadowtest forget > /dev/null 2>&1
+    handle=$(nft -a list chain inet shadowos input 2> /dev/null | awk -v i="$ap" 'index($0, "iifname \"" i "\" udp dport 67") { print $NF }')
+    [[ -n $handle ]] && nft delete rule inet shadowos input handle "$handle" 2> /dev/null
+    rm -f /run/systemd/network/10-boot-test-ap.network
+    systemctl stop systemd-networkd systemd-networkd.socket 2> /dev/null
+    rmmod mac80211_hwsim 2> /dev/null
+fi
 
 shadow-vpn forget boottest > /dev/null 2>&1
 ip netns del bt-server 2> /dev/null

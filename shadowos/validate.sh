@@ -358,6 +358,24 @@ while read -r program; do
 done < <(grep -oE 'commandOutput\("[A-Za-z0-9_.+-]+"' "$APP_TOOLS" | sed -E 's/.*\("//; s/"$//' | sort -u)
 ok "What ShadowOS runs is checked"
 
+# ── 9h. What the machine says on a network it joins ──────────────────────────
+# NetworkManager reads its [connection] defaults as numbers where the setting
+# takes one of -1, 0 and 1, and takes a word it cannot read as not set. Written
+# "false", dhcp-send-hostname left every request for an address carrying the
+# machine's name. The boot test looks at what goes out; this keeps the value
+# readable.
+echo "==> Checking what the machine says on networks it joins..."
+NM_CONF="$PROFILE/etc/NetworkManager/conf.d"
+while IFS= read -r line; do
+    err "NetworkManager reads this as not set, and sends the machine's name: ${line#"$PROFILE"/}"
+done < <(grep -HnE '^[[:space:]]*ipv[46]\.dhcp-send-hostname[[:space:]]*=' "$NM_CONF"/*.conf 2>/dev/null \
+            | grep -vE '=[[:space:]]*(-1|0|1)[[:space:]]*$' || true)
+for setting in 'ipv4.dhcp-send-hostname=0' 'ipv6.dhcp-send-hostname=0' 'connection.stable-id=${RANDOM}'; do
+    cat "$NM_CONF"/*.conf 2>/dev/null | grep -qxF "$setting" \
+        || err "NetworkManager is not told $setting (etc/NetworkManager/conf.d)"
+done
+ok "Network identity checked"
+
 # ── 10. Both boot menus start the same system ────────────────────────────────
 # A UEFI machine boots through grub.cfg and a BIOS machine through syslinux,
 # so every entry is written twice, kernel options included. They drifted once:

@@ -23,25 +23,53 @@ fi
 rm -f "$MODE_STATE/ghost-user"
 
 # ── What else was kept in memory ─────────────────────────────────────────────
-# The audit log, /var/tmp and NetworkManager's record of networks. The
-# filesystems in memory go, with what the session wrote to them, and what was
-# on the disk before the mode is there again. Lazily where a program still has
-# a file open: it keeps that file until it closes it, and nothing of it reaches
-# the disk.
+# The audit log, /var/tmp, NetworkManager's record of networks, and the Wi-Fi
+# networks and connections saved. The filesystems in memory go, with what the
+# session wrote to them, and what was on the disk before the mode is there
+# again. Lazily where a program still has a file open: it keeps that file
+# until it closes it, and nothing of it reaches the disk.
+#
+# The order matters: NetworkManager and iwd write down what they know, and
+# what they know of the session has to go to memory, not to the disk.
+#  1. The saved connections first, and NetworkManager reads them again: a
+#     network joined in the session is forgotten, and Wi-Fi leaves it if it
+#     is still connected. What NetworkManager writes about that goes to its
+#     records, which are still in memory.
+#  2. iwd is stopped while its directory is still the one in memory, since
+#     it writes down the networks it knows as it stops.
+#  3. Everything else, then iwd again, on the disk's networks.
+drop() {
+    findmnt -n -t tmpfs "$1" >/dev/null 2>&1 || return 0
+    umount "$1" 2>/dev/null || umount -l "$1" 2>/dev/null \
+        || echo "  ! $1 could not be unmounted; it goes at the next reboot"
+}
 if [[ -r $MODE_STATE/ghost-in-memory ]]; then
+    was_in_memory=$(< "$MODE_STATE/ghost-in-memory")
+    if grep -qxF /etc/NetworkManager/system-connections <<< "$was_in_memory"; then
+        drop /etc/NetworkManager/system-connections
+        if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+            nmcli connection reload >/dev/null 2>&1 || true
+        fi
+    fi
+    iwd_was_running=0
+    if grep -qxF /var/lib/iwd <<< "$was_in_memory" && systemctl is-active --quiet iwd 2>/dev/null; then
+        iwd_was_running=1
+        systemctl stop iwd 2>/dev/null || true
+    fi
     while IFS= read -r dir; do
-        findmnt -n -t tmpfs "$dir" >/dev/null 2>&1 || continue
-        umount "$dir" 2>/dev/null || umount -l "$dir" 2>/dev/null \
-            || echo "  ! $dir could not be unmounted; it goes at the next reboot"
-    done < "$MODE_STATE/ghost-in-memory"
+        [[ -n $dir ]] && drop "$dir"
+    done <<< "$was_in_memory"
     rm -f "$MODE_STATE/ghost-in-memory"
+    if (( iwd_was_running )); then
+        systemctl start iwd 2>/dev/null || true
+    fi
     # auditd still has the log it kept in memory open. Told to start a new
     # one, it closes that and goes on in the one on the disk, which it first
     # puts aside as audit.log.1, as it does whenever a log is full.
     if systemctl is-active --quiet auditd 2>/dev/null; then
         auditctl --signal rotate >/dev/null 2>&1 || true
     fi
-    echo "  ✓ Audit log, /var/tmp and the record of networks are on disk again; what the session wrote is gone"
+    echo "  ✓ What the session wrote to the audit log, /var/tmp and the network records is gone, Wi-Fi networks joined in it included"
 fi
 
 # ── The system log ───────────────────────────────────────────────────────────
