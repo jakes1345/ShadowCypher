@@ -296,6 +296,21 @@ fi
 # no DHCP, and none of the settings in /etc/NetworkManager.
 left=$(nmcli -t -f TYPE,STATE,DEVICE device 2> /dev/null | awk -F: '$1 == "ethernet" && $2 != "connected" { print $3 " is " $2 }' | paste -sd';')
 expect "brought up by NetworkManager, with its settings"   "${left:-every card}" "every card"
+# IPv6, where the network offers it (the test's does: QEMU advertises a
+# prefix). The machine makes its addresses from the router's advertisement,
+# and uses a temporary one for connections out, which changes over time.
+wired=$(nmcli -t -f DEVICE,TYPE device 2> /dev/null | awk -F: '$2 == "ethernet" { print $1; exit }')
+v6() { ip -6 -o addr show dev "$wired" 2> /dev/null | grep -v 'scope link' | grep -v tentative; }
+if within 60 v6; then
+    ok "the wired network gives it an IPv6 address too ($(v6 | awk '{ print $4; exit }'))"
+else
+    bad "the wired network gives it an IPv6 address too" "it has: $(ip -6 -o addr show dev "$wired" 2>&1 | awk '{ print $4 }' | paste -sd' ')"
+fi
+temporary() { v6 | grep -q temporary; }
+if within 30 temporary; then ok "and a temporary one, for connections out"; else bad "and a temporary one, for connections out" "$(v6 | cut -c1-160)"; fi
+router=$(ip -6 route show default dev "$wired" 2> /dev/null | awk '{ print $3; exit }')
+expect "which reach the network's router" \
+    "$([[ -n $router ]] && ping -6 -c 1 -W $(( 3 * patience )) -I "$wired" "$router" > /dev/null 2>&1 && echo reached || echo "router [$router] not reached")" reached
 
 # ── The desktop ──────────────────────────────────────────────────────────────
 echo
@@ -793,13 +808,22 @@ if [[ -n $sta ]]; then
         "$([[ $sta_mac != "$sta_own" ]] && echo made-up) $(( (0x${sta_mac:0:2} & 2) ? 1 : 0 ))" "made-up 1"
 
     psk=correct-horse-battery
-    # ap_up <network name>: the access point, WPA2 with a password.
+    # ap_up <network name>: the access point, WPA2 with a password. Tried
+    # until iwd says it is broadcasting: right after iwd has started, an
+    # access point NetworkManager asks for can fail to come up.
+    ap_started() { iwctl ap list 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -qE "^[[:space:]]*$ap[[:space:]]+yes"; }
     ap_up() {
-        nmcli connection delete bt-ap > /dev/null 2>&1
-        nmcli connection add save no type wifi ifname "$ap" con-name bt-ap autoconnect no ssid "$1" mode ap \
-            wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" ipv4.method manual ipv4.addresses 10.77.0.1/24 \
-            ipv6.method disabled > /dev/null 2>&1 \
-            && nmcli -w $(( 60 * patience )) connection up bt-ap > /dev/null 2>&1
+        local try
+        for try in 1 2 3; do
+            nmcli connection delete bt-ap > /dev/null 2>&1
+            nmcli connection add save no type wifi ifname "$ap" con-name bt-ap autoconnect no ssid "$1" mode ap \
+                wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" ipv4.method manual ipv4.addresses 10.77.0.1/24 \
+                ipv6.method disabled > /dev/null 2>&1 \
+                && nmcli -w $(( 60 * patience )) connection up bt-ap > /dev/null 2>&1
+            within 10 ap_started && return 0
+        done
+        echo "          (the test bench's access point did not start: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' '))"
+        return 1
     }
     # join <network name>: what a person does, with NetworkManager's own tool.
     join() {
@@ -860,6 +884,8 @@ if [[ -n $sta ]]; then
     mount --make-private "$under"
     run env SUDO_USER=shadow shadow-mode ghost
     went "ghost mode switches on"
+    # Ghost mode started iwd again, which takes the adapters over anew.
+    within 60 wifi_ready || true
     # Switching on gives every adapter a new hardware address, the access
     # point's included, which stops it. The test bench starts it again, and
     # lets its DHCP server through the Tor firewall: the access point is not
