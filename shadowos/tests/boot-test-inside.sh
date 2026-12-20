@@ -754,8 +754,11 @@ unknown_keys=$(journalctl -b -u NetworkManager --no-pager -o cat 2> /dev/null | 
 expect "NetworkManager reads every line of its configuration" "$(paste -sd';' <<< "$unknown_keys")" ""
 modprobe mac80211_hwsim radios=2 2> /dev/null
 wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sort; }
-two_adapters() { [[ $(wifi_ifaces | wc -l) == 2 ]] && nmcli -t -f DEVICE,TYPE device 2> /dev/null | grep -qx "$(wifi_ifaces | tail -n 1):wifi"; }
-if within 30 two_adapters; then
+# iwd takes a new adapter over: it removes the interface the kernel made and
+# makes its own, with a made-up address. Ready is when NetworkManager has both
+# from iwd, waiting to be used.
+wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
+if within 60 wifi_ready; then
     ok "iwd and NetworkManager take up a Wi-Fi adapter that turns up"
     ap=$(wifi_ifaces | head -n 1)
     sta=$(wifi_ifaces | tail -n 1)
