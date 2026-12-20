@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ghost — privacy mode, plus: a home directory that lives in memory, USB locked
 # to what is plugged in now, Bluetooth and the webcam off, a random hostname,
+# the audit log, /var/tmp and the record of networks in memory with it,
 # AppArmor profiles enforcing. (Memory is wiped in every mode: see below.)
 set -e
 # shellcheck source=/dev/null
@@ -8,6 +9,61 @@ source /etc/shadowos/modes/_torwall.sh
 
 boot=${SHADOWOS_BOOT:-}
 mkdir -p "$MODE_STATE"
+
+# ── What a session writes down, besides the home directory ───────────────────
+# Three places on the disk keep a record of what was done, and each gets
+# a filesystem in memory over it while the mode lasts, as the home directory
+# does. What is underneath is not touched, and is there again when the mode
+# ends; what was written during the mode is gone with it.
+#  - /var/log/audit. The audit log names every service that was started, every
+#    sudo and every login. It is still kept while the mode lasts (ausearch
+#    reads it), so the record of the session exists, and ends with it.
+#  - /var/tmp, which is for temporary files that are to outlive a reboot.
+#  - /var/lib/NetworkManager: which networks gave this machine an address and
+#    when, and which Wi-Fi access points it has seen. What is there is copied
+#    in, so NetworkManager goes on exactly as it was.
+# shadow-mode restore runs this before the network comes up, so at a boot in
+# ghost mode NetworkManager starts on the copy.
+#
+# This comes before anything else the mode does: privacy mode, next, gives the
+# network adapters new addresses, the network connects again, and the address
+# it is given is the first thing that would be written down.
+#
+# in_memory <directory> <size> <what it is> [copy]
+in_memory() {
+    local dir=$1 size=$2 what=$3 copy=${4:-} stage
+    [[ -d $dir ]] || return 0
+    if findmnt -n -t tmpfs "$dir" >/dev/null 2>&1; then
+        # Ours from before (the mode is being applied again), or this system
+        # keeps the place in memory by itself, and then it is not this mode's
+        # to take away when it ends.
+        grep -qxF "$dir" "$MODE_STATE/ghost-in-memory" 2>/dev/null \
+            || echo "  ✓ $what: in memory on this system as it is"
+        return 0
+    fi
+    # Made beside the place and then put over it in one step, so that nothing
+    # looking there in between finds it empty.
+    if stage=$(mktemp -d /run/shadowos-ghost.XXXXXX) \
+        && mount -t tmpfs -o "nosuid,nodev,size=$size,mode=$(stat -c %a "$dir"),uid=$(stat -c %u "$dir"),gid=$(stat -c %g "$dir")" tmpfs "$stage" \
+        && { [[ -z $copy ]] || cp -a "$dir/." "$stage/"; } \
+        && mount --bind "$stage" "$dir"; then
+        grep -qxF "$dir" "$MODE_STATE/ghost-in-memory" 2>/dev/null || echo "$dir" >> "$MODE_STATE/ghost-in-memory"
+        umount "$stage" && rmdir "$stage"
+        echo "  ✓ $what kept in memory"
+        return 0
+    fi
+    [[ -z ${stage:-} ]] || { umount "$stage" 2>/dev/null; rmdir "$stage" 2>/dev/null; } || true
+    echo "  ! $what could not be put in memory, and is still written to the disk"
+}
+in_memory /var/log/audit 160M "Audit log"
+in_memory /var/tmp 1G "/var/tmp"
+in_memory /var/lib/NetworkManager 16M "NetworkManager's record of networks" copy
+# auditd has its log open, on the disk. Told to start a new one, it closes that
+# and opens the one it finds in the directory now.
+if grep -qxF /var/log/audit "$MODE_STATE/ghost-in-memory" 2>/dev/null \
+    && systemctl is-active --quiet auditd 2>/dev/null; then
+    auditctl --signal rotate >/dev/null 2>&1 || true
+fi
 
 # Everything privacy mode does, the Tor firewall first.
 /etc/shadowos/modes/privacy/apply.sh
@@ -70,9 +126,12 @@ ghost_home=""
 if [[ -n $ghost_home && -d $ghost_home && $ghost_home != / ]]; then
     echo "$ghost_user" > "$MODE_STATE/ghost-user"
     if ! mountpoint -q "$ghost_home"; then
-        mount -t tmpfs -o "size=2G,mode=700,uid=$(id -u "$ghost_user"),gid=$(id -g "$ghost_user")" tmpfs "$ghost_home"
+        mount -t tmpfs -o "nosuid,nodev,size=2G,mode=700,uid=$(id -u "$ghost_user"),gid=$(id -g "$ghost_user")" tmpfs "$ghost_home"
         cp -a /etc/skel/. "$ghost_home/" 2>/dev/null || true
         chown -R "$ghost_user:" "$ghost_home" 2>/dev/null || true
+        # cp -a gave the directory the mode of /etc/skel with the files, and
+        # that one is for everybody to read.
+        chmod 700 "$ghost_home"
         echo "  ✓ $ghost_home is in memory now: log out and in again to work in it"
     fi
 else
