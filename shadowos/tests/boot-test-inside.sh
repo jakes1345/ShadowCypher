@@ -772,47 +772,47 @@ wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sor
 # makes its own, with a made-up address. Ready is when NetworkManager has both
 # from iwd, waiting to be used.
 wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
-# ── EXPERIMENT (one-off, not for merging): adapters plugged in while iwd runs ──
-# plug <radios> <label>: load that many radios, wait up to 30 s for all of
-# them to be ready with made-up addresses, say how it went.
+# ── EXPERIMENT 2 (one-off, not for merging): cold and warm plug-ins ──────────
+# In the first run the only odd tries were the first load of the radios after
+# boot. Guess: until a Wi-Fi driver loads, the kernel has no nl80211 at all
+# (cfg80211 is a module), and iwd, which waits for it, then meets nl80211 and
+# the new adapters at the same moment. Cold: cfg80211 unloaded before the
+# radios load. Warm: cfg80211 stays loaded and only the radios come and go.
+echo "          EXPERIMENT cfg80211 loaded before the Wi-Fi section: $(lsmod | grep -c '^cfg80211 ')"
 plug() {
-    local want=$1 label=$2 t0 s ready made_up dev
+    local mode=$1 t0 s ready made_up dev n
     rmmod mac80211_hwsim 2> /dev/null
     for s in $(seq 1 20); do [[ -z $(wifi_ifaces) ]] && break; sleep 0.5; done
-    sleep 1
+    if [[ $mode == cold ]]; then
+        rmmod mac80211 2> /dev/null; rmmod cfg80211 2> /dev/null
+    else
+        modprobe cfg80211 2> /dev/null
+    fi
+    sleep 2
+    local had=$(lsmod | grep -c '^cfg80211 ')
     t0=$(date +%s)
-    modprobe mac80211_hwsim radios="$want" 2> /dev/null
+    modprobe mac80211_hwsim radios=2 2> /dev/null
     for s in $(seq 1 30); do
-        [[ $(wifi_ifaces | wc -l) == "$want" && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == "$want" ]] && break
+        [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]] && break
         sleep 1
     done
     ready=$(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected')
+    n=$(wifi_ifaces | wc -l)
     made_up=0
     for dev in $(wifi_ifaces); do
         [[ $(cat "/sys/class/net/$dev/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$dev/phy80211/name")/macaddress")" ]] && made_up=$((made_up + 1))
     done
-    echo "          EXPERIMENT $label radios=$want: ready $ready/$want after ${s}s, made-up addresses $made_up/$want"
-    if (( ready < want )); then
-        echo "          EXPERIMENT   nmcli: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep -E ':wifi(-p2p)?:' | paste -sd' ')"
-        echo "          EXPERIMENT   ifaces: $(for d in $(wifi_ifaces); do printf '%s(%s) ' "$d" "$(cat /sys/class/net/$d/ifindex)"; done)"
-        journalctl -b -u iwd -u NetworkManager --since "@$t0" -o short-monotonic --no-pager 2> /dev/null \
-            | grep -v -E 'Max HE|Interface Types|Ciphers|GCMP|TKIP|MCS|Bands:|MHz' | tail -n 30 | cut -c1-200 | sed 's/^/          EXPERIMENT   | /'
+    echo "          EXPERIMENT $mode (cfg80211 there before: $had): interfaces $n, ready $ready/2 after ${s}s, made-up $made_up"
+    if (( ready < 2 || n != 2 )); then
+        echo "          EXPERIMENT   ifaces: $(iw dev 2> /dev/null | awk '$1 == "phy#"* || $1 == "Interface" || $1 == "ifindex" || $1 == "type"' | paste -sd' ')"
+        journalctl -b -u iwd --since "@$t0" -o short-monotonic --no-pager 2> /dev/null \
+            | grep -v -E 'Mbps|Max HE|Interface Types|Ciphers|GCMP|TKIP|MCS|Bands:|Mhz|MHz|Capabilities|Bitrates|Band:|Short GI|iftypes|Driver Flags' \
+            | tail -n 25 | cut -c1-200 | sed 's/^/          EXPERIMENT   | /'
     fi
 }
-iwd_conf=/etc/iwd/main.conf
-cp -p "$iwd_conf" "$work/iwd-main.conf"
-for i in 1 2 3; do plug 1 stock; done
-for i in 1 2 3 4; do plug 2 stock; done
-printf '\n[DriverQuirks]\nDefaultInterface=*\n' >> "$iwd_conf"
+for i in 1 2 3 4 5 6; do plug cold; plug warm; done
 rmmod mac80211_hwsim 2> /dev/null
-systemctl restart iwd 2> /dev/null
-sleep 3
-for i in 1 2 3; do plug 1 keep-interface; done
-for i in 1 2 3 4; do plug 2 keep-interface; done
-cp -p "$work/iwd-main.conf" "$iwd_conf"
-rmmod mac80211_hwsim 2> /dev/null
-systemctl restart iwd 2> /dev/null
-sleep 3
+sleep 2
 modprobe mac80211_hwsim radios=2 2> /dev/null
 sleep 5
 # ── end of EXPERIMENT ──
