@@ -767,25 +767,55 @@ echo
 echo "Wi-Fi, on a simulated adapter:"
 unknown_keys=$(journalctl -b -u NetworkManager --no-pager -o cat 2> /dev/null | grep -F "config: unknown key" | sed 's/.*unknown key //' | sort -u)
 expect "NetworkManager reads every line of its configuration" "$(paste -sd';' <<< "$unknown_keys")" ""
-modprobe mac80211_hwsim radios=2 2> /dev/null
 wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sort; }
 # iwd takes an adapter over: it removes the interface the kernel made and
 # makes its own, with a made-up address. Ready is when NetworkManager has both
 # from iwd, waiting to be used.
 wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
-# The two radios appear at the same moment while iwd runs. On KVM iwd has
-# sometimes left one of them half taken over that way (no made-up address,
-# or never ready), and taken both over at once when it started again. Every
-# built-in adapter is there before iwd starts, so the test starts iwd again
-# and holds that case to the checks below. How the plug-in case went is
-# written down, not counted.
-waited=0
-while (( waited < 30 )) && ! wifi_ready; do sleep 1; waited=$((waited + 1)); done
-if wifi_ready; then
-    echo "          (with iwd running when they appeared, it took both adapters up within ${waited} s)"
-else
-    echo "          (with iwd running when they appeared, it had not taken both up after 30 s: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' '))"
-fi
+# ── EXPERIMENT (one-off, not for merging): adapters plugged in while iwd runs ──
+# plug <radios> <label>: load that many radios, wait up to 30 s for all of
+# them to be ready with made-up addresses, say how it went.
+plug() {
+    local want=$1 label=$2 t0 s ready made_up dev
+    rmmod mac80211_hwsim 2> /dev/null
+    for s in $(seq 1 20); do [[ -z $(wifi_ifaces) ]] && break; sleep 0.5; done
+    sleep 1
+    t0=$(date +%s)
+    modprobe mac80211_hwsim radios="$want" 2> /dev/null
+    for s in $(seq 1 30); do
+        [[ $(wifi_ifaces | wc -l) == "$want" && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == "$want" ]] && break
+        sleep 1
+    done
+    ready=$(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected')
+    made_up=0
+    for dev in $(wifi_ifaces); do
+        [[ $(cat "/sys/class/net/$dev/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$dev/phy80211/name")/macaddress")" ]] && made_up=$((made_up + 1))
+    done
+    echo "          EXPERIMENT $label radios=$want: ready $ready/$want after ${s}s, made-up addresses $made_up/$want"
+    if (( ready < want )); then
+        echo "          EXPERIMENT   nmcli: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep -E ':wifi(-p2p)?:' | paste -sd' ')"
+        echo "          EXPERIMENT   ifaces: $(for d in $(wifi_ifaces); do printf '%s(%s) ' "$d" "$(cat /sys/class/net/$d/ifindex)"; done)"
+        journalctl -b -u iwd -u NetworkManager --since "@$t0" -o short-monotonic --no-pager 2> /dev/null \
+            | grep -v -E 'Max HE|Interface Types|Ciphers|GCMP|TKIP|MCS|Bands:|MHz' | tail -n 30 | cut -c1-200 | sed 's/^/          EXPERIMENT   | /'
+    fi
+}
+iwd_conf=/etc/iwd/main.conf
+cp -p "$iwd_conf" "$work/iwd-main.conf"
+for i in 1 2 3; do plug 1 stock; done
+for i in 1 2 3 4; do plug 2 stock; done
+printf '\n[DriverQuirks]\nDefaultInterface=*\n' >> "$iwd_conf"
+rmmod mac80211_hwsim 2> /dev/null
+systemctl restart iwd 2> /dev/null
+sleep 3
+for i in 1 2 3; do plug 1 keep-interface; done
+for i in 1 2 3 4; do plug 2 keep-interface; done
+cp -p "$work/iwd-main.conf" "$iwd_conf"
+rmmod mac80211_hwsim 2> /dev/null
+systemctl restart iwd 2> /dev/null
+sleep 3
+modprobe mac80211_hwsim radios=2 2> /dev/null
+sleep 5
+# ── end of EXPERIMENT ──
 # Stopped, and NetworkManager seen to have let the adapters go, so that what
 # follows is about the iwd that starts now.
 systemctl stop iwd 2> /dev/null
