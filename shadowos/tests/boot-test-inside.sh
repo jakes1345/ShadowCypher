@@ -767,25 +767,39 @@ echo
 echo "Wi-Fi, on a simulated adapter:"
 unknown_keys=$(journalctl -b -u NetworkManager --no-pager -o cat 2> /dev/null | grep -F "config: unknown key" | sed 's/.*unknown key //' | sort -u)
 expect "NetworkManager reads every line of its configuration" "$(paste -sd';' <<< "$unknown_keys")" ""
-modprobe mac80211_hwsim radios=2 2> /dev/null
 wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sort; }
 # iwd takes an adapter over: it removes the interface the kernel made and
 # makes its own, with a made-up address. Ready is when NetworkManager has both
 # from iwd, waiting to be used.
 wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
-# The two radios appear at the same moment while iwd runs. On KVM iwd has
-# sometimes left one of them half taken over that way (no made-up address,
-# or never ready), and taken both over at once when it started again. Every
-# built-in adapter is there before iwd starts, so the test starts iwd again
-# and holds that case to the checks below. How the plug-in case went is
-# written down, not counted.
-waited=0
-while (( waited < 30 )) && ! wifi_ready; do sleep 1; waited=$((waited + 1)); done
-if wifi_ready; then
-    echo "          (with iwd running when they appeared, it took both adapters up within ${waited} s)"
+# One adapter plugged in while ShadowOS runs, as a USB Wi-Fi adapter is.
+modprobe mac80211_hwsim radios=1 2> /dev/null
+ready_wifi() { nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | awk -F: '$2 == "wifi" && $3 == "disconnected" { print $1 }'; }
+one_ready() { [[ $(ready_wifi | wc -l) == 1 ]]; }
+if within 30 one_ready; then
+    plugged=$(ready_wifi)
+    expect "an adapter plugged in while it runs is taken up, with a made-up address" \
+        "$([[ $(cat "/sys/class/net/$plugged/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$plugged/phy80211/name")/macaddress")" ]] && echo made-up)" made-up
 else
-    echo "          (with iwd running when they appeared, it had not taken both up after 30 s: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' '))"
+    bad "an adapter plugged in while it runs is taken up, with a made-up address" \
+        "$(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' ')" \
+        "$(journalctl -b -u iwd -o cat --no-pager -n 200 2> /dev/null | grep -E 'NEW_INTERFACE|DEL_INTERFACE|default interface|failed|error' | tail -n 5 | paste -sd'; ')"
 fi
+rmmod mac80211_hwsim 2> /dev/null
+gone() { [[ -z $(wifi_ifaces) ]]; }
+within 10 gone || true
+
+# The test bench's two radios. The kernel makes both at the same moment,
+# with an interface each, and iwd replaces each interface with one of its
+# own. Doing both at once it can ask for a name the other still uses: the
+# kernel refuses (iwd logs "NEW_INTERFACE failed: Too many open files in
+# system", the kernel's error for a name in use), and that radio is left
+# with no interface until iwd starts again. It happened on the first load in
+# about half the KVM boots. One adapter plugged in alone, as above, did not
+# meet it in the six tries measured. So the bench loads both, and then starts
+# iwd again.
+modprobe mac80211_hwsim radios=2 2> /dev/null
+sleep 2
 # Stopped, and NetworkManager seen to have let the adapters go, so that what
 # follows is about the iwd that starts now.
 systemctl stop iwd 2> /dev/null
@@ -874,8 +888,12 @@ if [[ -n $sta ]]; then
     has_link_local() { [[ -n $(link_local_of "$sta") ]]; }
     within 30 has_link_local || true
     second=$(link_local_of "$sta")
-    expect "joined again, it has a new IPv6 link-local address" \
-        "$([[ -n $first && -n $second && $first != "$second" ]] && echo new || echo "[$first] then [$second]")" new
+    if [[ -n $first && -n $second && $first != "$second" ]]; then
+        ok "joined again, it has a new IPv6 link-local address"
+    else
+        bad "joined again, it has a new IPv6 link-local address" "[$first] then [$second]; joining again ended with $rc: $said" \
+            "$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2> /dev/null | grep ':wifi:' | paste -sd' ')"
+    fi
 
     # Ghost mode keeps no record of a network joined while it lasts.
     under=$work/under-wifi
