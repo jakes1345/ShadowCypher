@@ -772,28 +772,22 @@ wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sor
 # makes its own, with a made-up address. Ready is when NetworkManager has both
 # from iwd, waiting to be used.
 wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
-# ── EXPERIMENT 2 (one-off, not for merging): cold and warm plug-ins ──────────
-# In the first run the only odd tries were the first load of the radios after
-# boot. Guess: until a Wi-Fi driver loads, the kernel has no nl80211 at all
-# (cfg80211 is a module), and iwd, which waits for it, then meets nl80211 and
-# the new adapters at the same moment. Cold: cfg80211 unloaded before the
-# radios load. Warm: cfg80211 stays loaded and only the radios come and go.
-echo "          EXPERIMENT cfg80211 loaded before the Wi-Fi section: $(lsmod | grep -c '^cfg80211 ')"
+# ── EXPERIMENT 3 (one-off, not for merging): what goes wrong on the first plug-in
+# Run 2 showed cfg80211 already loaded before the radios, and that iwd does
+# not recover once cfg80211 is unloaded, so that was not it. The odd tries
+# have all been the first load of the radios after boot. This records that
+# first load in full whatever happens, then four more plug-ins, recording any
+# that is odd (an interface too many, or not ready).
+echo "          EXPERIMENT modules before: $(lsmod | awk '$1 ~ /^(cfg80211|mac80211|mac80211_hwsim|rfkill)$/ { printf "%s ", $1 }')"
 plug() {
-    local mode=$1 t0 s ready made_up dev n
+    local want=$1 label=$2 always=$3 t0 s ready made_up dev n
     rmmod mac80211_hwsim 2> /dev/null
     for s in $(seq 1 20); do [[ -z $(wifi_ifaces) ]] && break; sleep 0.5; done
-    if [[ $mode == cold ]]; then
-        rmmod mac80211 2> /dev/null; rmmod cfg80211 2> /dev/null
-    else
-        modprobe cfg80211 2> /dev/null
-    fi
     sleep 2
-    local had=$(lsmod | grep -c '^cfg80211 ')
     t0=$(date +%s)
-    modprobe mac80211_hwsim radios=2 2> /dev/null
+    modprobe mac80211_hwsim radios="$want" 2> /dev/null
     for s in $(seq 1 30); do
-        [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]] && break
+        [[ $(wifi_ifaces | wc -l) == "$want" && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == "$want" ]] && break
         sleep 1
     done
     ready=$(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected')
@@ -802,15 +796,17 @@ plug() {
     for dev in $(wifi_ifaces); do
         [[ $(cat "/sys/class/net/$dev/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$dev/phy80211/name")/macaddress")" ]] && made_up=$((made_up + 1))
     done
-    echo "          EXPERIMENT $mode (cfg80211 there before: $had): interfaces $n, ready $ready/2 after ${s}s, made-up $made_up"
-    if (( ready < 2 || n != 2 )); then
-        echo "          EXPERIMENT   ifaces: $(iw dev 2> /dev/null | awk '$1 == "phy#"* || $1 == "Interface" || $1 == "ifindex" || $1 == "type"' | paste -sd' ')"
-        journalctl -b -u iwd --since "@$t0" -o short-monotonic --no-pager 2> /dev/null \
-            | grep -v -E 'Mbps|Max HE|Interface Types|Ciphers|GCMP|TKIP|MCS|Bands:|Mhz|MHz|Capabilities|Bitrates|Band:|Short GI|iftypes|Driver Flags' \
-            | tail -n 25 | cut -c1-200 | sed 's/^/          EXPERIMENT   | /'
+    echo "          EXPERIMENT $label radios=$want: interfaces $n, ready $ready/$want after ${s}s, made-up $made_up"
+    if [[ -n $always ]] || (( ready < want || n != want )); then
+        echo "          EXPERIMENT   iw: $(iw dev 2> /dev/null | grep -E 'phy#|Interface|ifindex|addr|type' | tr -s ' \t' ' ' | paste -sd' ')"
+        echo "          EXPERIMENT   nm: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep -E ':wifi:|hwsim' | paste -sd' ')"
+        journalctl -b -u iwd -u NetworkManager -u systemd-udevd --since "@$t0" -o short-monotonic --no-pager 2> /dev/null \
+            | grep -v -E 'Mbps|Max HE|Interface Types|Ciphers|GCMP|TKIP|MCS|Bands:|Mhz|MHz|Capabilities|Bitrates|Band:|Short GI|iftypes|Driver Flags|rfkill|forwarding|P2P' \
+            | head -n 60 | cut -c1-210 | sed 's/^/          EXPERIMENT   | /'
     fi
 }
-for i in 1 2 3 4 5 6; do plug cold; plug warm; done
+plug 2 first always
+for i in 1 2 3 4; do plug 2 again; done
 rmmod mac80211_hwsim 2> /dev/null
 sleep 2
 modprobe mac80211_hwsim radios=2 2> /dev/null
@@ -904,8 +900,12 @@ if [[ -n $sta ]]; then
     has_link_local() { [[ -n $(link_local_of "$sta") ]]; }
     within 30 has_link_local || true
     second=$(link_local_of "$sta")
-    expect "joined again, it has a new IPv6 link-local address" \
-        "$([[ -n $first && -n $second && $first != "$second" ]] && echo new || echo "[$first] then [$second]")" new
+    if [[ -n $first && -n $second && $first != "$second" ]]; then
+        ok "joined again, it has a new IPv6 link-local address"
+    else
+        bad "joined again, it has a new IPv6 link-local address" "[$first] then [$second]; joining again ended with $rc: $said" \
+            "$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2> /dev/null | grep ':wifi:' | paste -sd' ')"
+    fi
 
     # Ghost mode keeps no record of a network joined while it lasts.
     under=$work/under-wifi
