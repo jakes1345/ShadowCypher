@@ -772,46 +772,34 @@ wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sor
 # makes its own, with a made-up address. Ready is when NetworkManager has both
 # from iwd, waiting to be used.
 wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
-# ── EXPERIMENT 3 (one-off, not for merging): what goes wrong on the first plug-in
-# Run 2 showed cfg80211 already loaded before the radios, and that iwd does
-# not recover once cfg80211 is unloaded, so that was not it. The odd tries
-# have all been the first load of the radios after boot. This records that
-# first load in full whatever happens, then four more plug-ins, recording any
-# that is odd (an interface too many, or not ready).
-echo "          EXPERIMENT modules before: $(lsmod | awk '$1 ~ /^(cfg80211|mac80211|mac80211_hwsim|rfkill)$/ { printf "%s ", $1 }')"
-plug() {
-    local want=$1 label=$2 always=$3 t0 s ready made_up dev n
-    rmmod mac80211_hwsim 2> /dev/null
-    for s in $(seq 1 20); do [[ -z $(wifi_ifaces) ]] && break; sleep 0.5; done
-    sleep 2
-    t0=$(date +%s)
-    modprobe mac80211_hwsim radios="$want" 2> /dev/null
-    for s in $(seq 1 30); do
-        [[ $(wifi_ifaces | wc -l) == "$want" && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == "$want" ]] && break
-        sleep 1
-    done
-    ready=$(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected')
-    n=$(wifi_ifaces | wc -l)
-    made_up=0
-    for dev in $(wifi_ifaces); do
-        [[ $(cat "/sys/class/net/$dev/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$dev/phy80211/name")/macaddress")" ]] && made_up=$((made_up + 1))
-    done
-    echo "          EXPERIMENT $label radios=$want: interfaces $n, ready $ready/$want after ${s}s, made-up $made_up"
-    if [[ -n $always ]] || (( ready < want || n != want )); then
-        echo "          EXPERIMENT   iw: $(iw dev 2> /dev/null | grep -E 'phy#|Interface|ifindex|addr|type' | tr -s ' \t' ' ' | paste -sd' ')"
-        echo "          EXPERIMENT   nm: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep -E ':wifi:|hwsim' | paste -sd' ')"
-        journalctl -b -u iwd -u NetworkManager -u systemd-udevd --since "@$t0" -o short-monotonic --no-pager 2> /dev/null \
-            | grep -v -E 'Mbps|Max HE|Interface Types|Ciphers|GCMP|TKIP|MCS|Bands:|Mhz|MHz|Capabilities|Bitrates|Band:|Short GI|iftypes|Driver Flags|rfkill|forwarding|P2P' \
-            | head -n 60 | cut -c1-210 | sed 's/^/          EXPERIMENT   | /'
-    fi
-}
-plug 2 first always
-for i in 1 2 3 4; do plug 2 again; done
+# One adapter plugged in while ShadowOS runs, as a USB Wi-Fi adapter is.
+modprobe mac80211_hwsim radios=1 2> /dev/null
+ready_wifi() { nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | awk -F: '$2 == "wifi" && $3 == "disconnected" { print $1 }'; }
+one_ready() { [[ $(ready_wifi | wc -l) == 1 ]]; }
+if within 30 one_ready; then
+    plugged=$(ready_wifi)
+    expect "an adapter plugged in while it runs is taken up, with a made-up address" \
+        "$([[ $(cat "/sys/class/net/$plugged/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$plugged/phy80211/name")/macaddress")" ]] && echo made-up)" made-up
+else
+    bad "an adapter plugged in while it runs is taken up, with a made-up address" \
+        "$(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' ')" \
+        "$(journalctl -b -u iwd -o cat --no-pager -n 200 2> /dev/null | grep -E 'NEW_INTERFACE|DEL_INTERFACE|default interface|failed|error' | tail -n 5 | paste -sd'; ')"
+fi
 rmmod mac80211_hwsim 2> /dev/null
-sleep 2
+gone() { [[ -z $(wifi_ifaces) ]]; }
+within 10 gone || true
+
+# The test bench's two radios. The kernel makes both at the same moment,
+# with an interface each, and iwd replaces each interface with one of its
+# own. Doing both at once it can ask for a name the other still uses: the
+# kernel refuses (iwd logs "NEW_INTERFACE failed: Too many open files in
+# system", the kernel's error for a name in use), and that radio is left
+# with no interface until iwd starts again. It happened on the first load in
+# about half the KVM boots. One adapter plugged in alone, as above, did not
+# meet it in the six tries measured. So the bench loads both, and then starts
+# iwd again.
 modprobe mac80211_hwsim radios=2 2> /dev/null
-sleep 5
-# ── end of EXPERIMENT ──
+sleep 2
 # Stopped, and NetworkManager seen to have let the adapters go, so that what
 # follows is about the iwd that starts now.
 systemctl stop iwd 2> /dev/null
