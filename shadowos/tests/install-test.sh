@@ -5,7 +5,7 @@
 #   tests/install-test.sh <iso> [directory for the logs]
 #
 # boot-test.sh shows that the ISO starts. This shows that what the ISO puts on
-# a disk starts too, and is what the installer says it is. Two machines run,
+# a disk starts too, and is what the installer says it is. Five machines run,
 # one after the other:
 #
 #   1. The ISO on a USB stick, a blank disk, and a disk too small to install
@@ -16,8 +16,11 @@
 #      start run as they will for the person who installed it, and the system
 #      is checked from the inside. What is checked is in
 #      install-test-installed.sh.
+#   3. to 5. The disk again, three times: switched off in privacy mode, in ghost
+#      mode and in normal mode. Each has to be what it was switched off as,
+#      before anything leaves it. What is checked is in install-test-modes.sh.
 #
-# Nobody sits at either machine. As in boot-test.sh, QEMU hands each one
+# Nobody sits at any of them. As in boot-test.sh, QEMU hands each one
 # systemd credentials (SMBIOS type 11), which add the one service that runs
 # the checks. An encrypted disk is unlocked the same way, with the passphrase
 # as the credential cryptsetup.passphrase: that is how a virtual machine is
@@ -32,8 +35,8 @@
 # BIOS one, so each way of naming partitions gets a run.
 #
 # Needs qemu-system-x86_64, and 12 GB free where temporary files go (TMPDIR).
-# With KVM a run takes some ten minutes. Without it both machines are
-# emulated, and it takes two hours or more.
+# With KVM a run takes some fifteen minutes. Without it the machines are
+# emulated, and it takes three hours or more.
 set -euo pipefail
 
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: ${0##*/} <iso> [directory for the logs]" >&2; exit 2; }
@@ -41,10 +44,12 @@ iso=$1
 here=$(cd "$(dirname "$0")" && pwd)
 on_medium="$here/install-test-medium.sh"
 on_disk="$here/install-test-installed.sh"
+in_modes="$here/install-test-modes.sh"
 
 [[ -r $iso ]] || { echo "$iso: no such ISO" >&2; exit 2; }
 [[ -r $on_medium ]] || { echo "$on_medium is missing" >&2; exit 2; }
 [[ -r $on_disk ]] || { echo "$on_disk is missing" >&2; exit 2; }
+[[ -r $in_modes ]] || { echo "$in_modes is missing" >&2; exit 2; }
 command -v qemu-system-x86_64 > /dev/null || { echo "qemu-system-x86_64 is not installed" >&2; exit 2; }
 
 encrypt=${INSTALL_TEST_ENCRYPT:-yes}
@@ -80,7 +85,7 @@ cpus=$(nproc)
 (( cpus > 4 )) && cpus=4
 
 # UEFI firmware as Arch and as Debian and Ubuntu install it: the code, and a
-# copy of the variables. Both machines get the same copy, as one computer
+# copy of the variables. All machines get the same copy, as one computer
 # keeps its own: the boot entry the installer adds is there when the disk
 # starts.
 firmware=()
@@ -312,5 +317,16 @@ machine installed "ShadowOS install test, on the installed system" 15 90 \
     -device "$(own_disk 0)" \
     || failed
 
+# ── 3. to 5. Started again in the mode it was switched off in ────────────────
+for mode in privacy ghost normal; do
+    echo "mode=$mode" >> "$work/settings"
+    hand "$in_modes"
+    [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+    machine "$mode" "ShadowOS install test, started again in $mode mode" 15 90 \
+        -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+        -device "$(own_disk 0)" \
+        || failed
+done
+
 echo
-echo "ShadowOS installed and started from its disk: $booted firmware, $connection disk, encryption $encrypt."
+echo "ShadowOS installed, started from its disk and came back in each mode: $booted firmware, $connection disk, encryption $encrypt."

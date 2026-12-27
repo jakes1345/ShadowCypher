@@ -314,4 +314,18 @@ else
         "$(journalctl -b -u sddm --no-pager -o cat -n 10 2>&1 | cut -c1-200)"
 fi
 
+# ── The next start ───────────────────────────────────────────────────────────
+# install-test-modes.sh looks at whether a mode outlives being switched off.
+# This is where the machine is put in the first one, as the person whose
+# account it is would do it.
+echo
+echo "Switched off in privacy mode:"
+said=$(SUDO_USER=$username shadow-mode privacy 2>&1)
+rc=$?
+if (( rc == 0 )); then
+    ok "privacy mode switches on"
+else
+    bad "privacy mode switches on" "it ended with $rc:" "$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said" | tail -n 8)"
+fi
+
 finish

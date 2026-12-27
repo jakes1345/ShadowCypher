@@ -59,7 +59,8 @@ fi
 # ── 3. The rest ──────────────────────────────────────────────────────────────
 if [[ -z $boot ]]; then
     # A new MAC address on every interface. Not at boot: the interfaces are
-    # not up yet, and shadowos-mac-randomize.service is what does it then.
+    # not up yet, and NetworkManager gives each a new one as it connects it
+    # (/etc/NetworkManager/conf.d/privacy.conf).
     for iface in /sys/class/net/*; do
         iface=$(basename "$iface")
         [[ "$iface" == "lo" ]] && continue

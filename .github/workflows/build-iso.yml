@@ -203,7 +203,8 @@ jobs:
       # on a disk starts too. The ISO is booted from a USB stick with a blank
       # drive beside it, the installer is run the way its window runs it, and
       # the drive is then started on its own and checked from the inside: once
-      # from UEFI with the disk encrypted, once from BIOS without. An ISO whose
+      # from UEFI with the disk encrypted, once from BIOS without. After that it is
+      # started again in privacy, ghost and normal mode. An ISO whose
       # installer fails here is not uploaded or released.
       #
       # Each run writes a disk of some 8 GB, so what the ISO build left in its
