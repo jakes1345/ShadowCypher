@@ -1119,7 +1119,12 @@ void Daemon::pollHardware() {
         // Say so now, wherever the window is: by the time someone opens the
         // Guardian page the typing is long over. notify-send is part of
         // libnotify; without it the incident is still recorded.
-        const QString notifier = QStandardPaths::findExecutable(QStringLiteral("notify-send"));
+        // Settings → Preferences can turn these off; read it now, it may have changed.
+        const bool notify = QSettings(QSettings::IniFormat, QSettings::UserScope,
+                                      QStringLiteral("shadowcypher"), QStringLiteral("config"))
+                                .value(QStringLiteral("notifications/desktop"), true).toBool();
+        const QString notifier = notify ? QStandardPaths::findExecutable(QStringLiteral("notify-send"))
+                                        : QString();
         if (!notifier.isEmpty())
             QProcess::startDetached(notifier, {
                 QStringLiteral("--app-name=ShadowCypher"),
