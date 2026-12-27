@@ -47,7 +47,7 @@ ok "Hyprland configs checked"
 echo "==> Checking Waybar config..."
 wb="$PROFILE/etc/skel/.config/waybar/config.jsonc"
 if [[ -f "$wb" ]]; then
-    if ! sed 's|//.*||g' "$wb" | python3 -m json.tool > /dev/null 2>&1; then
+    if ! sed 's|^[[:space:]]*//.*||' "$wb" | jq empty > /dev/null 2>&1; then
         err "Invalid JSON in $wb"
     fi
 fi

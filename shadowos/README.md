@@ -6,7 +6,7 @@ An Arch-based live ISO built with archiso. It boots into Hyprland with the Shado
 
 ## What's in the image
 
-The full list is in `profile/packages.x86_64` (about 175 packages).
+The full list is in `profile/packages.x86_64` (some 170 packages, which bring the rest with them).
 
 | Area | What ships |
 |---|---|
@@ -31,7 +31,7 @@ ShadowOS's own parts are in the image as packages: its scripts and units, the de
 
 ShadowOS is mostly other people's software: ShadowCypher does not write kernels, browsers or desktops. So what goes on the image is held to four questions. `validate.sh` checks the first two before a build, and the boot and install tests check them again on the running system.
 
-- **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key taken from a keyserver. Tor Browser is the one thing fetched another way, when you ask for it, and `shadow-torbrowser` checks it against the Tor Project's signing key.
+- **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key trusted because a key server sent it. Tor Browser is the one thing fetched another way, when you ask for it. `shadow-torbrowser` checks it against the Tor Project's signing key, which it brings along. It asks a key server for newer subkeys of that key, and takes nothing but that key from it.
 - **Does it keep quiet?** Nothing on the image fetches or installs software by itself, or looks for updates before you do, and nothing listens for other machines. The one exception is LibreWolf, which gets its ad blocker (uBlock Origin) from Mozilla the first time you open it. No account trusts anybody's SSH key.
 - **Does it earn its place?** A program is on the image because it serves privacy, anonymity or security, or because the system or the ShadowCypher app needs it to run. That cuts both ways: what the app runs for its scans and lookups is on the image, and `validate.sh` fails when the app starts running something the boot test does not look for.
 - **Is somebody looking after it?** Two tools on the image have had no upstream release in years, and are there because parts of ShadowOS use them: macchanger (the random hardware addresses) and rkhunter (one of the app's scans). Arch still packages both.
