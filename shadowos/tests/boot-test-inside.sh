@@ -772,6 +772,11 @@ echo
 echo "Wi-Fi, on simulated adapters:"
 unknown_keys=$(journalctl -b -u NetworkManager --no-pager -o cat 2> /dev/null | grep -F "config: unknown key" | sed 's/.*unknown key //' | sort -u)
 expect "NetworkManager reads every line of its configuration" "$(paste -sd';' <<< "$unknown_keys")" ""
+# ShadowOS borrows such an adapter itself for a moment, as Wi-Fi starts, to
+# switch Wi-Fi Direct off (/etc/wpa_supplicant/shadowos-no-pairing.sh).
+expect "Wi-Fi Direct was switched off as Wi-Fi started, and the borrowed adapter is gone" \
+    "$(journalctl -b -u wpa_supplicant --no-pager -o cat 2> /dev/null | grep '^Wi-Fi Direct ' | tail -n 1), $([[ -d /sys/devices/virtual/mac80211_hwsim ]] && echo there || echo gone)" \
+    "Wi-Fi Direct is switched off, gone"
 wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sort; }
 wifi_waiting() { nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | awk -F: '$2 == "wifi" && $3 == "disconnected" { print $1 }' | sort; }
 # taken_up <how many>: that many adapters, each with one interface, and
