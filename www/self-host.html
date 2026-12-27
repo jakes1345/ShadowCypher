@@ -74,7 +74,7 @@ cmake --build build
 
   <h2>// GUARDIAN AGENT</h2>
   <p>A small Python program for machines where you don't run the desktop app. It scans the local network and reports devices and incidents to your dashboard. It still works, but it gets no new features.</p>
-  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button>curl -sSL https://shadowcypher.site/agent/install.sh | bash
+  <pre><button class="copy-btn" data-on-click="copyPre(this)">copy</button>curl -fsSL https://shadowcypher.site/agent/install.sh | bash
 shadow-agent init
 shadow-agent run</pre>
   <p>Its settings are in <code>~/.shadowcypher/config.json</code>. Set <code>api_base</code> there to point it at your own backend.</p>
