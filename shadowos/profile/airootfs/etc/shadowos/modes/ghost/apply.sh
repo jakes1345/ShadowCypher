@@ -11,7 +11,7 @@ boot=${SHADOWOS_BOOT:-}
 mkdir -p "$MODE_STATE"
 
 # ── What a session writes down, besides the home directory ───────────────────
-# Five places on the disk keep a record of what was done, and each gets a
+# Four places on the disk keep a record of what was done, and each gets a
 # filesystem in memory over it while the mode lasts, as the home directory
 # does. What is underneath is not touched, and is there again when the mode
 # ends; what was written during the mode is gone with it.
@@ -21,12 +21,12 @@ mkdir -p "$MODE_STATE"
 #  - /var/tmp, which is for temporary files that are to outlive a reboot.
 #  - /var/lib/NetworkManager: which networks gave this machine an address and
 #    when, and which Wi-Fi access points it has seen.
-#  - /var/lib/iwd and /etc/NetworkManager/system-connections: the Wi-Fi
-#    networks joined, with their passwords, and the connections saved. A
-#    network joined while the mode lasts is forgotten when it ends.
-# The last three are copied in first, so the networks known before work as
-# they did. shadow-mode restore runs this before the network comes up, so at
-# a boot in ghost mode NetworkManager and iwd start on the copies.
+#  - /etc/NetworkManager/system-connections: the Wi-Fi networks joined, with
+#    their passwords, and the connections saved. A network joined while the
+#    mode lasts is forgotten when it ends.
+# The last two are copied in first, so the networks known before work as they
+# did. shadow-mode restore runs this before the network comes up, so at a boot
+# in ghost mode NetworkManager starts on the copies.
 #
 # This comes before anything else the mode does: privacy mode, next, gives the
 # network adapters new addresses, the network connects again, and the address
@@ -61,22 +61,21 @@ in_memory() {
 in_memory /var/log/audit 160M "Audit log"
 in_memory /var/tmp 1G "/var/tmp"
 in_memory /var/lib/NetworkManager 16M "NetworkManager's record of networks" copy
-# iwd reads the networks it knows when it starts, and writes down what it
-# knows when it stops; it is not told when its directory changes under it. So
-# it is stopped first, writing to the disk what was there anyway, and started
-# again on the copy. Wi-Fi connects again; privacy mode, next, gives every
-# adapter a new address and reconnects it anyway. At a boot in ghost mode iwd
-# has not started yet, and starts on the copy. iwd makes its directory when it
-# first starts: made here, so that a session before then is kept too.
-iwd_was_running=0
-if ! findmnt -n -t tmpfs /var/lib/iwd >/dev/null 2>&1 && systemctl is-active --quiet iwd 2>/dev/null; then
-    iwd_was_running=1
-    systemctl stop iwd 2>/dev/null || true
-fi
-[[ -d /var/lib/iwd ]] || install -d -m 700 /var/lib/iwd
-in_memory /var/lib/iwd 16M "The Wi-Fi networks iwd knows" copy
-if (( iwd_was_running )); then
-    systemctl start iwd 2>/dev/null || true
+# Only on a system installed from an earlier image, whose settings still have
+# iwd run Wi-Fi: iwd keeps the networks it knows itself. It reads them when it
+# starts, writes them down when it stops, and is not told when its directory
+# changes under it. So it is stopped first, writing to the disk what was there
+# anyway, and started again on the copy.
+if [[ -d /var/lib/iwd ]]; then
+    iwd_was_running=0
+    if ! findmnt -n -t tmpfs /var/lib/iwd >/dev/null 2>&1 && systemctl is-active --quiet iwd 2>/dev/null; then
+        iwd_was_running=1
+        systemctl stop iwd 2>/dev/null || true
+    fi
+    in_memory /var/lib/iwd 16M "The Wi-Fi networks iwd knows" copy
+    if (( iwd_was_running )); then
+        systemctl start iwd 2>/dev/null || true
+    fi
 fi
 in_memory /etc/NetworkManager/system-connections 16M "NetworkManager's saved connections" copy
 # auditd has its log open, on the disk. Told to start a new one, it closes that

@@ -11,7 +11,6 @@ chsh -s /usr/bin/zsh
 
 # ── Core services ─────────────────────────────────────────────────────────────
 systemctl enable NetworkManager.service
-systemctl enable iwd.service
 systemctl enable sddm.service
 systemctl enable nftables.service
 systemctl enable apparmor.service
