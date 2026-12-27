@@ -31,7 +31,9 @@ doh_servers = true
 odoh_servers = false
 
 ## Only resolvers that validate DNSSEC, publish a no-logging policy and do not
-## filter. Each entry below says so about itself; these hold it to that.
+## filter. The four named above say so about themselves; these hold them to
+## that. shadowos-setup lets filtering ones through (require_nofilter = false)
+## when somebody chooses them there.
 require_dnssec = true
 require_nolog = true
 require_nofilter = true
@@ -74,8 +76,10 @@ file = ''
 ## one of those, its entry stops working and has to be copied again; the
 ## others carry on meanwhile.
 ##
-## All four are Quad9's service without blocking, at its two addresses, over
-## two protocols. Mullvad's public resolver was here as well, until Mullvad
+## All of them are Quad9's, at two addresses each, over two protocols: first the
+## service without blocking, which is what ShadowOS uses, then the one that
+## blocks sites known for malware and phishing, which is there to be chosen in
+## shadowos-setup. Mullvad's public resolver was here as well, until Mullvad
 ## announced that the service ends on 2 November 2026 and told its users to
 ## move to Quad9 (mullvad.net/blog, 3 September 2026).
 
@@ -93,3 +97,18 @@ stamp = 'sdns://AgcAAAAAAAAACDkuOS45LjEwILAZIHRLu3bJqwU-AeB7fgUORz0g95976kNfr-Q8
 
 [static.'quad9-doh-ip4-port443-nofilter-alt']
 stamp = 'sdns://AgcAAAAAAAAADjE0OS4xMTIuMTEyLjEwILAZIHRLu3bJqwU-AeB7fgUORz0g95976kNfr-Q8nSQvE2RuczEwLnF1YWQ5Lm5ldDo0NDMKL2Rucy1xdWVyeQ'
+
+## The service that blocks known malware and phishing sites, over DNSCrypt:
+## 9.9.9.9 and 149.112.112.9, port 8443.
+[static.'quad9-dnscrypt-ip4-filter-pri']
+stamp = 'sdns://AQMAAAAAAAAADDkuOS45Ljk6ODQ0MyBnyEe4yHWM0SAkVUO-dWdG3zTfHYTAC4xHA2jfgh2GPhkyLmRuc2NyeXB0LWNlcnQucXVhZDkubmV0'
+
+[static.'quad9-dnscrypt-ip4-filter-alt']
+stamp = 'sdns://AQMAAAAAAAAAEjE0OS4xMTIuMTEyLjk6ODQ0MyBnyEe4yHWM0SAkVUO-dWdG3zTfHYTAC4xHA2jfgh2GPhkyLmRuc2NyeXB0LWNlcnQucXVhZDkubmV0'
+
+## And over HTTPS (dns9.quad9.net), at the same two addresses.
+[static.'quad9-doh-ip4-port443-filter-pri']
+stamp = 'sdns://AgMAAAAAAAAABzkuOS45LjkgsBkgdEu7dsmrBT4B4Ht-BQ5HPSD3n3vqQ1-v5DydJC8SZG5zOS5xdWFkOS5uZXQ6NDQzCi9kbnMtcXVlcnk'
+
+[static.'quad9-doh-ip4-port443-filter-alt']
+stamp = 'sdns://AgMAAAAAAAAADTE0OS4xMTIuMTEyLjkgsBkgdEu7dsmrBT4B4Ht-BQ5HPSD3n3vqQ1-v5DydJC8SZG5zOS5xdWFkOS5uZXQ6NDQzCi9kbnMtcXVlcnk'

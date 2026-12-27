@@ -437,7 +437,7 @@ Limits worth knowing:
 
 ## Personal setup
 
-`shadowos-setup` asks four things and applies them: the mode the machine starts in, which encrypted DNS resolvers to use (unfiltered, ad-blocking or malware-blocking), which optional apps to install, and whether to set up local AI. Nothing is downloaded unless you pick apps or AI. The answers are saved to `~/.config/shadowos/setup.conf`; copy that file to another machine and run `shadowos-setup --apply FILE` to get the same setup there. It is also in the settings menu.
+`shadowos-setup` asks four things and applies them: the mode the machine starts in, which of Quad9's encrypted DNS services to use (nothing blocked, which is the default, or sites known for malware and phishing blocked), which optional apps to install, and whether to set up local AI. Nothing is downloaded unless you pick apps or AI. The answers are saved to `~/.config/shadowos/setup.conf`; copy that file to another machine and run `shadowos-setup --apply FILE` to get the same setup there. It is also in the settings menu.
 
 ## Live session login
 
