@@ -101,7 +101,7 @@ fun EcosystemScreen() {
                     val intent = context.packageManager
                         .getLaunchIntentForPackage("site.shadowcypher.assistant")
                     if (intent != null) context.startActivity(intent)
-                    else openUrl("https://shadowcypher.site/shadow-ai")
+                    else openUrl("https://shadowcypher.site/#download")
                 }
             }
         )
@@ -115,19 +115,19 @@ fun EcosystemScreen() {
         EcoCard(
             icon = Icons.Default.Computer,
             title = "ShadowOS",
-            subtitle = "Arch-based sovereign Linux distro. Dev · Normal · Pentest modes.",
+            subtitle = "Hardened Arch-based live ISO · In development",
             accent = Color(0xFF00D4FF),
-            onClick = { openUrl("https://shadowcypher.site/shadowos") }
+            onClick = { openUrl("https://shadowcypher.site/#shadowos") }
         )
 
         Spacer(Modifier.height(8.dp))
 
         EcoCard(
-            icon = Icons.Default.Download,
-            title = "Download ShadowOS ISO",
-            subtitle = "Latest release · Bootable USB · x86_64",
+            icon = Icons.Default.Code,
+            title = "Build ShadowOS from source",
+            subtitle = "No ISO download yet · Build scripts on GitHub",
             accent = Color(0xFF00D4FF),
-            onClick = { openUrl("https://shadowcypher.site/shadowos#download") }
+            onClick = { openUrl("https://github.com/jakes1345/ShadowCypher/tree/main/shadowos") }
         )
 
         Spacer(Modifier.height(16.dp))
@@ -139,9 +139,9 @@ fun EcosystemScreen() {
         EcoCard(
             icon = Icons.Default.Terminal,
             title = "Install Agent on Linux",
-            subtitle = "One command — systemd service that powers this app",
+            subtitle = "One command · View the install script",
             accent = ColorAccentPurple,
-            onClick = { openUrl("https://shadowcypher.site/agent") }
+            onClick = { openUrl("https://shadowcypher.site/agent/install.sh") }
         )
 
         Spacer(Modifier.height(8.dp))
