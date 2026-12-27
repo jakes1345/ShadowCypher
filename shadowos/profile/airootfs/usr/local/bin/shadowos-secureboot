@@ -172,7 +172,7 @@ cmd_enable() {
     [[ "$DRY" -eq 1 ]] || sign_unsigned
 
     echo
-    if [[ "$DRY" -eq 0 ]] && sbctl verify 2>/dev/null | grep -q '^✗'; then
+    if [[ "$DRY" -eq 0 ]] && grep -q '✗' <<< "$(sbctl verify 2> /dev/null)"; then
         sbctl verify || true
         die "some boot files are still unsigned (above). Don't turn Secure Boot on until they are signed: sudo shadowos-secureboot sign"
     fi

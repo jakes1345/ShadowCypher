@@ -168,15 +168,30 @@ tor_listens_for_the_browser() {
         /etc/tor/torrc 2> /dev/null
 }
 
-# tor_is_connected: has the Tor that is running now finished connecting?
-# It says so in its log. Only what this run of the service logged counts: a
-# line from before a restart says nothing about now.
-tor_is_connected() {
+# tor_log: what the Tor that is running now has said. Only this run of the
+# service counts: a line from before a restart says nothing about now.
+tor_log() {
     local run
     run=$(systemctl show -p InvocationID --value tor 2> /dev/null)
     [[ -n $run ]] || return 1
-    journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat 2> /dev/null \
-        | grep -q 'Bootstrapped 100%'
+    journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat 2> /dev/null
+}
+
+# tor_is_connected: has it finished connecting?
+# The log is read to its end first: "grep -q" stops at the first match, and
+# in a script with pipefail the log then counts as failed.
+tor_is_connected() { grep -q "Bootstrapped 100%" <<< "$(tor_log)"; }
+
+# tor_blames_the_clock: does it say that this machine has the wrong time?
+# Tor cannot connect then, and in these modes no time server can be asked.
+tor_blames_the_clock() { grep -q "an accurate clock to work" <<< "$(tor_log)"; }
+
+# say_clock_is_wrong <indent>: and what to do about it.
+say_clock_is_wrong() {
+    echo "$1Tor says the clock of this machine is wrong. It reads $(date -u "+%Y-%m-%d %H:%M") UTC."
+    echo "$1Time servers cannot be asked from here, so look at another clock and set it:"
+    echo "$1  sudo date -u -s \"YYYY-MM-DD HH:MM\"   (in UTC, not in your own time zone)"
+    echo "$1  sudo hwclock --systohc && sudo systemctl restart tor"
 }
 
 # ── Putting things back ─────────────────────────────────────────────────────

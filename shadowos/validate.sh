@@ -291,7 +291,7 @@ repos=$(sed -n 's/^\[\(.*\)\][[:space:]]*$/\1/p' "$SOURCES" | grep -vx options |
     || err "profile/pacman.conf takes packages from [$repos]: the image is built from core and extra, and from ShadowOS's own packages"
 grep -qE '^SigLevel[[:space:]]*=[[:space:]]*Required([[:space:]]|$)' "$SOURCES" \
     || err "profile/pacman.conf does not require signed packages (SigLevel = Required)"
-if grep -E '^[[:space:]]*SigLevel[[:space:]]*=' "$SOURCES" | grep -qwE 'Never|Optional|TrustAll|PackageNever|PackageOptional|PackageTrustAll'; then
+if grep -qwE 'Never|Optional|TrustAll|PackageNever|PackageOptional|PackageTrustAll' <<< "$(grep -E '^[[:space:]]*SigLevel[[:space:]]*=' "$SOURCES")"; then
     err "profile/pacman.conf lets a repository's packages in without a trusted signature"
 fi
 around_pacman='pip3?[[:space:]]+install|git[[:space:]]+clone|--recv-keys?|keyserver|pacman[[:space:]]+-U[^|;]*https?://|flatpak[[:space:]]+remote-add|(curl|wget)[^|;]*\|[[:space:]]*(sudo[[:space:]]+)?(ba)?sh'
@@ -373,7 +373,7 @@ done < <(grep -HnE '^[[:space:]]*ipv[46]\.dhcp-send-hostname[[:space:]]*=' "$NM_
 for setting in 'ipv4.dhcp-send-hostname=0' 'ipv6.dhcp-send-hostname=0' 'connection.stable-id=${RANDOM}' \
     'ipv6.dhcp-duid=stable-uuid' 'ethernet.cloned-mac-address=random' 'wifi.cloned-mac-address=random' \
     'wifi.scan-rand-mac-address=yes'; do
-    cat "$NM_CONF"/*.conf 2>/dev/null | grep -qxF "$setting" \
+    grep -qxF "$setting" <<< "$(cat "$NM_CONF"/*.conf 2> /dev/null)" \
         || err "NetworkManager is not told $setting (etc/NetworkManager/conf.d)"
 done
 ok "Network identity checked"

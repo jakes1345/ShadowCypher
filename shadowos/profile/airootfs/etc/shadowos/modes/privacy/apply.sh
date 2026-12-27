@@ -104,7 +104,9 @@ if (( connected )); then
 else
     echo "  ! Tor has not connected yet. Nothing leaves this machine until it does."
     echo "    Watch it: journalctl -fu tor      Give up: shadow-mode normal"
-    if [[ -z $bridges || $bridges == off ]]; then
+    if tor_blames_the_clock; then
+        say_clock_is_wrong "    "
+    elif [[ -z $bridges || $bridges == off ]]; then
         echo "    If this network blocks Tor, bridges may get through: shadow-bridges builtin"
     else
         echo "    Bridges take longer. If these are blocked too, get your own: shadow-bridges --help"

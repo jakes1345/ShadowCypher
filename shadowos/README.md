@@ -218,6 +218,8 @@ If the firewall cannot be loaded (Tor missing, or running as root), the mode loa
 
 The mode survives a reboot. `shadowos-mode-restore.service` loads the firewall again before any network service starts, and after `nftables.service`, whose rule file may flush every table.
 
+These modes cannot ask a time server, and Tor does not connect when the clock is too far off. When Tor has not connected and names the clock as the reason, privacy mode and `shadow-mode status` say so, with the time the machine has and the commands that set it. A computer shared with Windows usually keeps its clock in local time, so there it is worth a look.
+
 The mode on record is checked against the kernel, not trusted. `shadow-mode status` and the mode pill in the bar try to send a packet past Tor each time they run; if it gets out, the pill turns red and reads "privacy is OFF". `shadow-mode check` gives scripts the same answer as an exit status.
 
 `tests/tor-firewall-test.sh` measures all of the above instead of reading it off the rules: it builds a machine and a network out of two network namespaces, loads the rules, tries to get out in each of these ways, and counts what arrives on the other side. It needs root, `nft` and `socat`, and touches nothing outside its namespaces.

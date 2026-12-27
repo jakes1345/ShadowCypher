@@ -227,6 +227,10 @@ show_status() {
         echo "network:   nothing can leave right now (offline, or a firewall is blocking)"
     fi
     echo "tor:       $(systemctl is-active tor 2> /dev/null || true)"
+    # shellcheck source=/dev/null
+    if is_tor_mode "$mode" && source "$MODE_DIR/_torwall.sh" 2> /dev/null && ! tor_is_connected && tor_blames_the_clock; then
+        say_clock_is_wrong "           "
+    fi
     # How Tor reaches its network: directly, or through bridges (shadow-bridges).
     echo "bridges:   $(/usr/local/bin/shadow-bridges state 2> /dev/null || echo "off")"
     echo "dnscrypt:  $(systemctl is-active dnscrypt-proxy 2> /dev/null || true)"

@@ -204,7 +204,7 @@ if (( enforced > 0 )); then ok "and enforces its profiles ($enforced of them)"; 
 
 # A setting the kernel does not have is a failure too, with one exception: a
 # kernel built without kexec has no switch to turn kexec off with.
-no_kexec() { [[ -r /proc/config.gz ]] && ! zcat /proc/config.gz | grep -q '^CONFIG_KEXEC_CORE=y'; }
+no_kexec() { [[ -r /proc/config.gz ]] && ! grep -q '^CONFIG_KEXEC_CORE=y' <<< "$(zcat /proc/config.gz)"; }
 wrong=()
 while IFS= read -r line; do
     [[ $line =~ ^[[:space:]]*([a-z][a-z0-9_./-]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]] || continue
@@ -273,7 +273,7 @@ cards=0 own=""
 for card in /sys/class/net/*; do
     [[ -d $card/device ]] || continue
     cards=$((cards + 1))
-    ip -o link show dev "${card##*/}" | grep -q ' permaddr ' || own+=" ${card##*/}"
+    grep -q ' permaddr ' <<< "$(ip -o link show dev "${card##*/}")" || own+=" ${card##*/}"
 done
 if (( cards > 0 )) && [[ -z $own ]]; then
     ok "no network card shows the hardware address it was made with"
@@ -292,7 +292,7 @@ expect "by dnscrypt-proxy, which is running"               "$(systemctl is-activ
 # running all the same, so that names can be looked up the moment there is
 # one: started without a network, it must neither wait for one before it
 # listens nor give up.
-answering() { ss -H -lun 'sport = :53' 2> /dev/null | grep -q '127\.0\.0\.1:53 '; }
+answering() { grep -q '127\.0\.0\.1:53 ' <<< "$(ss -H -lun 'sport = :53' 2> /dev/null)"; }
 if within 30 answering; then
     ok "and listening on 127.0.0.1, network or no network"
 else
@@ -305,7 +305,7 @@ echo
 echo "The network:"
 # An address is all there is to wait for: the test's network hands out no
 # gateway, because it leads nowhere.
-connected() { ip -4 -o addr show scope global 2> /dev/null | grep -q ' inet '; }
+connected() { grep -q ' inet ' <<< "$(ip -4 -o addr show scope global 2> /dev/null)"; }
 if within 60 connected; then
     ok "a wired network comes up by itself, with an address from DHCP ($(ip -4 -o addr show scope global 2> /dev/null | awk '{ print $4; exit }'))"
 else
@@ -327,7 +327,7 @@ if within 60 v6; then
 else
     bad "the wired network gives it an IPv6 address too" "it has: $(ip -6 -o addr show dev "$wired" 2>&1 | awk '{ print $4 }' | paste -sd' ')"
 fi
-temporary() { v6 | grep -q temporary; }
+temporary() { grep -q temporary <<< "$(v6)"; }
 if within 30 temporary; then ok "and a temporary one, for connections out"; else bad "and a temporary one, for connections out" "$(v6 | cut -c1-160)"; fi
 router=$(ip -6 route show default dev "$wired" 2> /dev/null | awk '{ print $3; exit }')
 expect "which reach the network's router" \
@@ -336,7 +336,7 @@ expect "which reach the network's router" \
 # ── The desktop ──────────────────────────────────────────────────────────────
 echo
 echo "The desktop:"
-session() { loginctl list-sessions --no-legend 2> /dev/null | grep -qw shadow; }
+session() { grep -qw shadow <<< "$(loginctl list-sessions --no-legend 2> /dev/null)"; }
 if within 120 session; then ok "the live user is logged in without being asked"; else bad "the live user is logged in without being asked" "sessions: [$(loginctl list-sessions --no-legend 2>&1 | paste -sd';')]"; fi
 compositor() { pgrep -u shadow -x Hyprland; }
 if within 120 compositor; then
@@ -364,7 +364,7 @@ else
     bad "the background is the living one" "what it said:" "$(journalctl -b -t shadowos-sky --no-pager -o cat -n 4 2>&1 | cut -c1-200)" \
         "drawing instead: [$(pgrep -u shadow -l -x 'hyprpaper|swaybg' | paste -sd' ')]"
 fi
-layer() { as_shadow hyprctl -i 0 layers | grep -q 'namespace: shadowos-sky'; }
+layer() { grep -q 'namespace: shadowos-sky' <<< "$(as_shadow hyprctl -i 0 layers)"; }
 if within 30 layer; then ok "Hyprland has it behind the windows"; else bad "Hyprland has it behind the windows" "$(as_shadow hyprctl -i 0 layers 2>&1 | head -n 8)"; fi
 
 ip netns add bt-sky
@@ -379,7 +379,7 @@ listener=$!
 # Held open by a program of the live user's, long enough to be looked at.
 as_shadow bash -c 'exec 3<> /dev/tcp/10.97.0.1/4433 && exec sleep 600' > /dev/null 2>&1 &
 holder=$!
-connected() { ss -Htn state established dst 10.97.0.1 | grep -q .; }
+connected() { [[ -n $(ss -Htn state established dst 10.97.0.1) ]]; }
 within 20 connected
 
 run as_shadow shadowos-sky --status --wait 2
@@ -723,6 +723,8 @@ went "it switches on"
 says "with the Tor-only firewall"                          "$said" 'Firewall: only Tor may leave'
 says "and USB devices blocked from now on"                 "$said" 'USBGuard: devices plugged in from now on are blocked'
 expect "Tor is running"                                    "$(systemctl is-active tor.service 2>&1)" active
+# What privacy mode looks for in Tor's log to tell someone their clock is wrong.
+expect "Tor still names the clock in the words the mode looks for" "$(grep -qa "an accurate clock to work" /usr/bin/tor && echo yes)" yes
 expect "USBGuard is running"                               "$(systemctl is-active usbguard.service 2>&1)" active
 expect "the keyboards that were there are still in use"    "$(usb_state "$first_keyboard"), $(usb_state "${plugged:-none}")" "in use, in use"
 plug_in
