@@ -10,10 +10,11 @@
 #   - the hardening it lists is in force on the kernel it booted;
 #   - shadow-vpn, as installed, connects a tunnel, and nothing leaves around it;
 #   - privacy mode, as installed, lets nothing leave except through Tor;
-#   - Wi-Fi, on a simulated adapter and access point: joining works, the
-#     hardware address is made up, the machine's name is not sent, the IPv6
-#     link-local address is new each time, and ghost mode forgets a network
-#     joined while it lasts;
+#   - Wi-Fi, on simulated adapters and an access point: an adapter plugged in
+#     is taken up, joining works, nothing goes out on the air with the address
+#     an adapter was made with or with an ID made from it, the machine's name
+#     is not sent, the addresses are new each time, and ghost mode forgets a
+#     network joined while it lasts;
 #   - a USB device plugged in works, except while privacy mode is on: then it
 #     is blocked, and stays blocked.
 #
@@ -33,6 +34,8 @@ patience=$(cat "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.boot-test.patien
 
 OUTSIDE=10.0.2.2
 work=/run/shadowos-boot-test
+# tshark may read captures in /tmp and nowhere else (AppArmor sees to that).
+air=$(mktemp -d /tmp/shadowos-boot-test.XXXXXX)
 mkdir -p "$work"
 chmod 700 "$work"
 
@@ -161,10 +164,11 @@ expect "no account lets anybody in with an SSH key" \
     "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""
 expect "the SSH server is off"                             "$(systemctl is-enabled sshd.service 2>&1) $(systemctl is-active sshd.service 2>&1)" "disabled inactive"
 # An app store, a second set of Qt, a whole browser engine nothing shows, a
-# Windows-share client, a log watcher with nothing to watch, a memory wiper
+# Windows-share client, a log watcher with nothing to watch, a second program
+# to run Wi-Fi, a memory wiper
 # the kernel has made redundant: each was on the image once.
 expect "what was taken off for want of a use is not back" \
-    "$(pacman -Qq flatpak qt5-base qt6-webengine smbclient fail2ban secure-delete 2> /dev/null | paste -sd' ')" ""
+    "$(pacman -Qq flatpak qt5-base qt6-webengine smbclient fail2ban iwd secure-delete 2> /dev/null | paste -sd' ')" ""
 expect "nothing is set to download software by itself" \
     "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v pip pip3 2> /dev/null | wc -l)" "0 0"
 
@@ -311,6 +315,29 @@ if within 30 temporary; then ok "and a temporary one, for connections out"; else
 router=$(ip -6 route show default dev "$wired" 2> /dev/null | awk '{ print $3; exit }')
 expect "which reach the network's router" \
     "$([[ -n $router ]] && ping -6 -c 1 -W $(( 3 * patience )) -I "$wired" "$router" > /dev/null 2>&1 && echo reached || echo "router [$router] not reached")" reached
+# A network may hand out IPv6 settings to whoever asks (DHCPv6; the test's
+# offers it), and who asks gives an ID. NetworkManager's own choice is one made
+# from the machine's ID, the same on every network for good. So the connection
+# comes up twice, and the test looks at what was asked with.
+asked_with() {
+    local capture
+    tcpdump -i "$wired" -s 0 -U -w - "udp dst port 547" > "$air/dhcpv6.pcap" 2> /dev/null &
+    capture=$!
+    sleep 1
+    nmcli -w $(( 60 * patience )) connection up "$(nmcli -g GENERAL.CONNECTION device show "$wired" 2> /dev/null)" > /dev/null 2>&1
+    has_asked() { [[ -n $(tshark -r "$air/dhcpv6.pcap" -T fields -e dhcpv6.duid.bytes 2> /dev/null) ]]; }
+    within 30 has_asked || true
+    kill "$capture" 2> /dev/null
+    wait "$capture" 2> /dev/null
+    tshark -r "$air/dhcpv6.pcap" -T fields -e dhcpv6.duid.bytes 2> /dev/null | tail -n 1
+}
+once=$(asked_with)
+again=$(asked_with)
+if [[ -n $once && -n $again && $once != "$again" ]]; then
+    ok "asking for IPv6 settings, it gives a new ID each time"
+else
+    bad "asking for IPv6 settings, it gives a new ID each time" "[$once] then [$again]"
+fi
 
 # ── The desktop ──────────────────────────────────────────────────────────────
 echo
@@ -673,7 +700,7 @@ mount --bind / "$under"
 mount --make-private "$under"
 sudo -u shadow sh -c 'echo kept > "$HOME/from-before.txt"'
 complaining=$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)
-ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager /var/lib/iwd /etc/NetworkManager/system-connections"
+ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager /etc/NetworkManager/system-connections"
 before=$work/ghost-before
 touch "$before"
 sleep 1
@@ -686,10 +713,10 @@ expect "the home directory is in memory, its owner's alone, with no devices and 
     "$(findmnt -n -o FSTYPE /home/shadow 2>&1) $(stat -c '%U %a' /home/shadow) $(findmnt -n -o OPTIONS /home/shadow | tr ',' '\n' | grep -cxE 'nosuid|nodev')" "tmpfs shadow 700 2"
 expect "it starts as a new account's does, without what was in the real one" \
     "$([[ -e /home/shadow/.config/hypr/hyprland.lua ]] && echo settings) $([[ -e /home/shadow/from-before.txt ]] && echo old || echo new)" "settings new"
-expect "the audit log, /var/tmp, and NetworkManager's and iwd's records of networks are in memory too" \
-    "$(for place in $ghost_places; do findmnt -n -o FSTYPE "$place" 2>&1; done | paste -sd' ')" "tmpfs tmpfs tmpfs tmpfs tmpfs"
+expect "the audit log, /var/tmp, and NetworkManager's records of networks are in memory too" \
+    "$(for place in $ghost_places; do findmnt -n -o FSTYPE "$place" 2>&1; done | paste -sd' ')" "tmpfs tmpfs tmpfs tmpfs"
 expect "each as it was: /var/tmp anybody's to write in, the others root's alone" \
-    "$(stat -c '%a' /var/tmp) $(for place in /var/log/audit /var/lib/NetworkManager /var/lib/iwd /etc/NetworkManager/system-connections; do stat -c '%U %a' "$place"; done | paste -sd' ')" "1777 root 700 root 700 root 700 root 700"
+    "$(stat -c '%a' /var/tmp) $(for place in /var/log/audit /var/lib/NetworkManager /etc/NetworkManager/system-connections; do stat -c '%U %a' "$place"; done | paste -sd' ')" "1777 root 700 root 700 root 700"
 expect "NetworkManager has everything it had" \
     "$(comm -23 <(ls -A "$under/var/lib/NetworkManager" | sort) <(ls -A /var/lib/NetworkManager | sort) | paste -sd' ')" ""
 # Switching the mode on gave the network adapter a new address and connected
@@ -759,80 +786,84 @@ umount "$under" 2> /dev/null
 
 # ── Wi-Fi ────────────────────────────────────────────────────────────────────
 # Most machines join networks over Wi-Fi, and the test's machine has no Wi-Fi
-# adapter. The kernel can make two (mac80211_hwsim): radios that hear only
-# each other. One is the test bench's access point, with a DHCP server behind
-# it (systemd-networkd, which is on the image and otherwise not used); the
-# other is the machine's adapter, used the way a person uses one.
+# adapter. The kernel can make some (mac80211_hwsim): radios that hear only
+# each other, and a device, hwsim0, on which everything they send can be read,
+# as anybody near a real one can with a receiver. So the test does not take
+# the settings' word for what goes out: it listens.
 echo
-echo "Wi-Fi, on a simulated adapter:"
+echo "Wi-Fi, on simulated adapters:"
 unknown_keys=$(journalctl -b -u NetworkManager --no-pager -o cat 2> /dev/null | grep -F "config: unknown key" | sed 's/.*unknown key //' | sort -u)
 expect "NetworkManager reads every line of its configuration" "$(paste -sd';' <<< "$unknown_keys")" ""
 wifi_ifaces() { iw dev 2> /dev/null | awk '$1 == "Interface" { print $2 }' | sort; }
-# iwd takes an adapter over: it removes the interface the kernel made and
-# makes its own, with a made-up address. Ready is when NetworkManager has both
-# from iwd, waiting to be used.
-wifi_ready() { [[ $(wifi_ifaces | wc -l) == 2 && $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 2 ]]; }
-# One adapter plugged in while ShadowOS runs, as a USB Wi-Fi adapter is.
-modprobe mac80211_hwsim radios=1 2> /dev/null
-ready_wifi() { nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | awk -F: '$2 == "wifi" && $3 == "disconnected" { print $1 }'; }
-one_ready() { [[ $(ready_wifi | wc -l) == 1 ]]; }
-if within 30 one_ready; then
-    plugged=$(ready_wifi)
-    expect "an adapter plugged in while it runs is taken up, with a made-up address" \
-        "$([[ $(cat "/sys/class/net/$plugged/address") != "$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$plugged/phy80211/name")/macaddress")" ]] && echo made-up)" made-up
-else
-    bad "an adapter plugged in while it runs is taken up, with a made-up address" \
-        "$(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' ')" \
-        "$(journalctl -b -u iwd -o cat --no-pager -n 200 2> /dev/null | grep -E 'NEW_INTERFACE|DEL_INTERFACE|default interface|failed|error' | tail -n 5 | paste -sd'; ')"
-fi
-rmmod mac80211_hwsim 2> /dev/null
-gone() { [[ -z $(wifi_ifaces) ]]; }
-within 10 gone || true
+wifi_waiting() { nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | awk -F: '$2 == "wifi" && $3 == "disconnected" { print $1 }' | sort; }
+# taken_up <how many>: that many adapters, each with one interface, and
+# NetworkManager has every one of them waiting to be used.
+taken_up() { [[ $(wifi_ifaces | wc -l) == "$1" && $(wifi_waiting) == "$(wifi_ifaces)" ]]; }
+no_wifi() { [[ -z $(wifi_ifaces) ]]; }
+# The addresses the adapters were made with. The simulated ones have three each.
+built_in() { cat /sys/class/ieee80211/*/addresses 2> /dev/null | sort -u; }
+address() { cat "/sys/class/net/$1/address" 2> /dev/null; }
+# plug_in <how many> [option of the module...]: and listen from then on.
+plugged_in=0
+plug_in() {
+    local radios=$1
+    shift
+    plugged_in=$((plugged_in + 1))
+    modprobe mac80211_hwsim radios="$radios" "$@" 2> /dev/null
+    ip link set hwsim0 up 2> /dev/null
+    tcpdump -i hwsim0 -s 0 -U -w - > "$air/$plugged_in.pcap" 2> /dev/null &
+    built_in >> "$work/built-in"
+}
+unplug() { rmmod mac80211_hwsim 2> /dev/null; within 10 no_wifi || true; }
 
-# The test bench's two radios. The kernel makes both at the same moment,
-# with an interface each, and iwd replaces each interface with one of its
-# own. Doing both at once it can ask for a name the other still uses: the
-# kernel refuses (iwd logs "NEW_INTERFACE failed: Too many open files in
-# system", the kernel's error for a name in use), and that radio is left
-# with no interface until iwd starts again. It happened on the first load in
-# about half the KVM boots. One adapter plugged in alone, as above, did not
-# meet it in the six tries measured. So the bench loads both, and then starts
-# iwd again.
-modprobe mac80211_hwsim radios=2 2> /dev/null
-sleep 2
-# Stopped, and NetworkManager seen to have let the adapters go, so that what
-# follows is about the iwd that starts now.
-systemctl stop iwd 2> /dev/null
-let_go() { [[ $(nmcli -t -f TYPE,STATE device 2> /dev/null | grep -cx 'wifi:disconnected') == 0 ]]; }
-within 20 let_go || true
-systemctl start iwd 2> /dev/null
-if within 60 wifi_ready; then
-    ok "iwd and NetworkManager take up the Wi-Fi adapters there when iwd starts"
+# Plugged in while ShadowOS runs, as a USB adapter is, again and again: one,
+# and two at the same moment; and of both kinds there are, those with a
+# device of their own for pairing with phones and printers and those without.
+stuck="" shown=""
+for round in 1 2; do
+    for kind in "1 support_p2p_device=1" "1 support_p2p_device=0" "2 support_p2p_device=1" "2 support_p2p_device=0"; do
+        read -r radios option <<< "$kind"
+        plug_in "$radios" "$option"
+        if within 30 taken_up "$radios"; then
+            for dev in $(wifi_ifaces); do
+                grep -qxF "$(address "$dev")" <<< "$(built_in)" && shown+=" $dev:$(address "$dev")"
+            done
+            # Long enough to look for networks, which is what is listened to.
+            sleep 2
+        else
+            stuck+=" [round $round, $kind: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' '), interfaces $(wifi_ifaces | paste -sd' ')]"
+        fi
+        unplug
+    done
+done
+expect "adapters plugged in while it runs are taken up, one or two at a time ($plugged_in times)" "${stuck# }" ""
+expect "none of them shows the hardware address it was made with" "${shown# }" ""
+
+# Two adapters from here on. One is the test bench's access point, with a
+# DHCP server behind it (systemd-networkd, which is on the image and otherwise
+# not used); the other is the machine's, used the way a person uses one.
+plug_in 2
+if within 60 taken_up 2; then
     ap=$(wifi_ifaces | head -n 1)
     sta=$(wifi_ifaces | tail -n 1)
 else
-    bad "iwd and NetworkManager take up the Wi-Fi adapters there when iwd starts" "adapters: [$(wifi_ifaces | paste -sd' ')]" \
+    bad "the two adapters of the test bench are taken up" "adapters: [$(wifi_ifaces | paste -sd' ')]" \
         "$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | paste -sd' ')"
     ap="" sta=""
 fi
 if [[ -n $sta ]]; then
-    sta_mac=$(cat "/sys/class/net/$sta/address")
-    sta_own=$(cat "/sys/class/ieee80211/$(cat "/sys/class/net/$sta/phy80211/name")/macaddress")
-    expect "its hardware address is a made-up one, not the adapter's own" \
-        "$([[ $sta_mac != "$sta_own" ]] && echo made-up) $(( (0x${sta_mac:0:2} & 2) ? 1 : 0 ))" "made-up 1"
-
     psk=correct-horse-battery
-    # ap_up <network name>: the access point, WPA2 with a password. Tried
-    # until iwd says it is broadcasting: right after iwd has started, an
-    # access point NetworkManager asks for can fail to come up.
-    ap_started() { iwctl ap list 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -qE "^[[:space:]]*$ap[[:space:]]+yes"; }
+    # ap_up <network name>: the access point, WPA2 with a password.
+    ap_started() {
+        [[ $(iw dev "$ap" info 2> /dev/null) == *"type AP"* \
+            && $(nmcli -t -f GENERAL.STATE connection show bt-ap 2> /dev/null) == *activated* ]]
+    }
     ap_up() {
-        local try
-        for try in 1 2 3; do
+        for _ in 1 2 3; do
             nmcli connection delete bt-ap > /dev/null 2>&1
             nmcli connection add save no type wifi ifname "$ap" con-name bt-ap autoconnect no ssid "$1" mode ap \
-                wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" ipv4.method manual ipv4.addresses 10.77.0.1/24 \
-                ipv6.method disabled > /dev/null 2>&1 \
+                wifi.band bg wifi.channel 1 wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" \
+                ipv4.method manual ipv4.addresses 10.77.0.1/24 ipv6.method disabled > /dev/null 2>&1 \
                 && nmcli -w $(( 60 * patience )) connection up bt-ap > /dev/null 2>&1
             within 10 ap_started && return 0
         done
@@ -841,17 +872,18 @@ if [[ -n $sta ]]; then
     }
     # join <network name>: what a person does, with NetworkManager's own tool.
     join() {
-        local i
-        for i in $(seq 1 $(( 15 * patience ))); do
+        for _ in $(seq 1 $(( 15 * patience ))); do
             nmcli device wifi rescan ifname "$sta" > /dev/null 2>&1
-            nmcli -t -f SSID device wifi list ifname "$sta" 2> /dev/null | grep -qxF "$1" && break
+            grep -qxF "$1" <<< "$(nmcli -t -f SSID device wifi list ifname "$sta" 2> /dev/null)" && break
             sleep 2
         done
         nmcli -w $(( 90 * patience )) device wifi connect "$1" password "$psk" ifname "$sta"
     }
     address_of() { ip -4 -o addr show dev "$1" 2> /dev/null | awk '{ print $4; exit }'; }
     link_local_of() { ip -6 -o addr show dev "$1" scope link 2> /dev/null | grep -v tentative | awk '{ print $4; exit }'; }
-    known() { iwctl known-networks list 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -cw -- "$1"; }
+    # The hardware address whoever runs the network sees.
+    seen_by_ap() { iw dev "$ap" station dump 2> /dev/null | awk '$1 == "Station" { print $2 }' | paste -sd' '; }
+    known() { nmcli -t -f NAME connection show 2> /dev/null | grep -cxF -- "$1"; }
     ap_up shadowtest
     mkdir -p /run/systemd/network
     printf '[Match]\nName=%s\n[Network]\nAddress=10.77.0.1/24\nDHCPServer=yes\nConfigureWithoutCarrier=yes\n[DHCPServer]\nPoolOffset=10\nPoolSize=20\nEmitDNS=no\nEmitRouter=no\n' \
@@ -860,7 +892,7 @@ if [[ -n $sta ]]; then
     # The access point's DHCP server runs on this machine, behind its firewall.
     nft insert rule inet shadowos input iifname "$ap" udp dport 67 accept 2> /dev/null
 
-    tcpdump -i "$ap" -n -vvv -l -U "udp port 67 and ether src $sta_mac" > "$work/wifi-dhcp.txt" 2>&1 &
+    tcpdump -i "$ap" -n -vvv -l -U "udp dst port 67" > "$work/wifi-dhcp.txt" 2>&1 &
     capture=$!
     run join shadowtest
     if (( rc == 0 )) && [[ $(address_of "$sta") == 10.77.0.* ]]; then
@@ -868,6 +900,9 @@ if [[ -n $sta ]]; then
     else
         bad "it joins a network with a password (WPA2), and is given an address" "it ended with $rc and said: $said" "address: [$(address_of "$sta")]"
     fi
+    first_seen=$(seen_by_ap)
+    expect "whoever runs the network sees a made-up hardware address, not the adapter's own" \
+        "$([[ $first_seen =~ ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$ ]] && ! grep -qxF "$first_seen" <<< "$(built_in)" && echo made-up || echo "[$first_seen]") $(( (0x0${first_seen:0:2} & 2) ? 1 : 0 ))" "made-up 1"
     sleep 2
     kill "$capture" 2> /dev/null
     wait "$capture" 2> /dev/null
@@ -882,18 +917,35 @@ if [[ -n $sta ]]; then
     # solicitations and neighbour discovery). Made from a key kept on the disk
     # and the profile, it would be the same at every visit to a network, which
     # undoes the made-up hardware address for whoever runs that network.
+    has_link_local() { [[ -n $(link_local_of "$sta") ]]; }
+    within 30 has_link_local || true
     first=$(link_local_of "$sta")
     nmcli device disconnect "$sta" > /dev/null 2>&1
     run nmcli -w $(( 90 * patience )) connection up shadowtest
-    has_link_local() { [[ -n $(link_local_of "$sta") ]]; }
     within 30 has_link_local || true
     second=$(link_local_of "$sta")
+    second_seen=$(seen_by_ap)
     if [[ -n $first && -n $second && $first != "$second" ]]; then
         ok "joined again, it has a new IPv6 link-local address"
     else
         bad "joined again, it has a new IPv6 link-local address" "[$first] then [$second]; joining again ended with $rc: $said" \
             "$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2> /dev/null | grep ':wifi:' | paste -sd' ')"
     fi
+    if [[ -n $first_seen && -n $second_seen && $first_seen != "$second_seen" ]]; then
+        ok "and a new hardware address: the network cannot tell that it was there before"
+    else
+        bad "and a new hardware address: the network cannot tell that it was there before" "[$first_seen] then [$second_seen]"
+    fi
+
+    # The README's way to let one network know the machine again.
+    nmcli connection modify shadowtest connection.stable-id '${CONNECTION}' wifi.cloned-mac-address stable > /dev/null 2>&1
+    nmcli -w $(( 90 * patience )) connection up shadowtest > /dev/null 2>&1
+    kept=$(seen_by_ap)
+    nmcli device disconnect "$sta" > /dev/null 2>&1
+    nmcli -w $(( 90 * patience )) connection up shadowtest > /dev/null 2>&1
+    expect "a network can be given one made-up address to keep, as the README says" \
+        "$([[ -n $kept && $kept == "$(seen_by_ap)" ]] && ! grep -qxF "$kept" <<< "$(built_in)" && echo kept || echo "[$kept] then [$(seen_by_ap)]")" kept
+    nmcli connection modify shadowtest connection.stable-id '' wifi.cloned-mac-address '' > /dev/null 2>&1
 
     # Ghost mode keeps no record of a network joined while it lasts.
     under=$work/under-wifi
@@ -902,8 +954,6 @@ if [[ -n $sta ]]; then
     mount --make-private "$under"
     run env SUDO_USER=shadow shadow-mode ghost
     went "ghost mode switches on"
-    # Ghost mode started iwd again, which takes the adapters over anew.
-    within 60 wifi_ready || true
     # Switching on gives every adapter a new hardware address, the access
     # point's included, which stops it. The test bench starts it again, and
     # lets its DHCP server through the Tor firewall: the access point is not
@@ -921,24 +971,46 @@ if [[ -n $sta ]]; then
     expect "while the mode lasts, it is known"                 "$(known ghostnet)" 1
     remembered() { grep -rlaF -e ghostnet ${ghost_uuid:+-e "$ghost_uuid"} "$@" 2> /dev/null | paste -sd' '; }
     expect "and none of it is on the disk" \
-        "$(remembered "$under/var/lib/iwd" "$under/etc/NetworkManager" "$under/var/lib/NetworkManager" | sed "s|$under||g")" ""
+        "$(remembered "$under/etc" "$under/var" | sed "s|$under||g")" ""
     run shadow-mode normal
     went "ghost mode switches off"
     expect "the network joined in it is forgotten" \
-        "$(known ghostnet) $(nmcli -t -f NAME connection show 2> /dev/null | grep -cx ghostnet) [$(remembered /var/lib/iwd /etc/NetworkManager /var/lib/NetworkManager)]" "0 0 []"
-    expect "the one joined before it is still known" \
-        "$(known shadowtest) $(nmcli -t -f NAME connection show 2> /dev/null | grep -cx shadowtest)" "1 1"
+        "$(known ghostnet) [$(remembered /etc /var)]" "0 []"
+    expect "the one joined before it is still known"           "$(known shadowtest)" 1
     umount "$under" 2> /dev/null
 
     # The test bench goes.
     nmcli connection delete bt-ap shadowtest > /dev/null 2>&1
-    iwctl known-networks shadowtest forget > /dev/null 2>&1
     handle=$(nft -a list chain inet shadowos input 2> /dev/null | awk -v i="$ap" 'index($0, "iifname \"" i "\" udp dport 67") { print $NF }')
     [[ -n $handle ]] && nft delete rule inet shadowos input handle "$handle" 2> /dev/null
     rm -f /run/systemd/network/10-boot-test-ap.network
     systemctl stop systemd-networkd systemd-networkd.socket 2> /dev/null
-    rmmod mac80211_hwsim 2> /dev/null
 fi
+unplug
+wait_for_listeners() { ! pgrep -f 'tcpdump -i hwsim0' > /dev/null; }
+within 10 wait_for_listeners || true
+
+# What a receiver nearby would have heard in all of that: the plug-ins, the
+# looking for networks, the joining, ghost mode. Every frame names its sender.
+senders=$(for heard in "$air"/[0-9]*.pcap; do tcpdump -r "$heard" -e -n 2> /dev/null; done | grep -o -E '(SA|TA):[0-9a-f:]{17}' | cut -d: -f2- | sort | uniq -c)
+sort -u -o "$work/built-in" "$work/built-in"
+if [[ -z $senders ]]; then
+    bad "on the air, no adapter ever used the address it was made with" "nothing was heard at all, so there is nothing to go by"
+else
+    expect "on the air, no adapter ever used the address it was made with ($(awk '{ n += $1 } END { print n }' <<< "$senders") frames heard)" \
+        "$(awk '{ print $2 }' <<< "$senders" | grep -xFf "$work/built-in" | paste -sd' ')" ""
+fi
+# A scan can carry an offer to pair with phones and printers, and that offer an
+# ID. One that is there again after the address has changed says that this is
+# the same machine, whatever its address.
+scans=$(for heard in "$air"/[0-9]*.pcap; do tshark -r "$heard" -Y 'wlan.fc.type_subtype == 4' -T fields -e wps.uuid_e -e wlan.sa 2> /dev/null; done)
+if [[ -z $scans ]]; then
+    bad "nor did a scan carry an ID that outlives the address" "no scan was heard, so there is nothing to go by"
+else
+    expect "nor did a scan carry an ID that outlives the address ($(wc -l <<< "$scans") scans from $(awk '{ print $NF }' <<< "$scans" | sort -u | wc -l) addresses heard)" \
+        "$(awk 'NF > 1' <<< "$scans" | sort -u | awk '{ n[$1]++ } END { for (id in n) if (n[id] > 1) print id " with " n[id] " addresses" }' | paste -sd';')" ""
+fi
+rm -rf "$air"
 
 shadow-vpn forget boottest > /dev/null 2>&1
 ip netns del bt-server 2> /dev/null

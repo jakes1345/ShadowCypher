@@ -370,7 +370,9 @@ while IFS= read -r line; do
     err "NetworkManager reads this as not set, and sends the machine's name: ${line#"$PROFILE"/}"
 done < <(grep -HnE '^[[:space:]]*ipv[46]\.dhcp-send-hostname[[:space:]]*=' "$NM_CONF"/*.conf 2>/dev/null \
             | grep -vE '=[[:space:]]*(-1|0|1)[[:space:]]*$' || true)
-for setting in 'ipv4.dhcp-send-hostname=0' 'ipv6.dhcp-send-hostname=0' 'connection.stable-id=${RANDOM}'; do
+for setting in 'ipv4.dhcp-send-hostname=0' 'ipv6.dhcp-send-hostname=0' 'connection.stable-id=${RANDOM}' \
+    'ipv6.dhcp-duid=stable-uuid' 'ethernet.cloned-mac-address=random' 'wifi.cloned-mac-address=random' \
+    'wifi.scan-rand-mac-address=yes'; do
     cat "$NM_CONF"/*.conf 2>/dev/null | grep -qxF "$setting" \
         || err "NetworkManager is not told $setting (etc/NetworkManager/conf.d)"
 done

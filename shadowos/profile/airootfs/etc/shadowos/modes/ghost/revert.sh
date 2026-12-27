@@ -29,14 +29,15 @@ rm -f "$MODE_STATE/ghost-user"
 # again. Lazily where a program still has a file open: it keeps that file
 # until it closes it, and nothing of it reaches the disk.
 #
-# The order matters: NetworkManager and iwd write down what they know, and
-# what they know of the session has to go to memory, not to the disk.
+# The order matters: NetworkManager (and iwd, on a system from an earlier
+# image that still runs Wi-Fi with it) writes down what it knows, and
+# what it knows of the session has to go to memory, not to the disk.
 #  1. The saved connections first, and NetworkManager reads them again: a
 #     network joined in the session is forgotten, and Wi-Fi leaves it if it
 #     is still connected. What NetworkManager writes about that goes to its
 #     records, which are still in memory.
-#  2. iwd is stopped while its directory is still the one in memory, since
-#     it writes down the networks it knows as it stops.
+#  2. iwd, where there is one, is stopped while its directory is still the
+#     one in memory, since it writes down the networks it knows as it stops.
 #  3. Everything else, then iwd again, on the disk's networks.
 drop() {
     findmnt -n -t tmpfs "$1" >/dev/null 2>&1 || return 0
