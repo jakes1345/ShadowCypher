@@ -517,6 +517,10 @@ heard_own() { looked_up | grep -x listening.invalid; }
 within 20 heard_own || true
 expect "left alone, the machine looks up nothing but a time server" \
     "$(looked_up | grep -c -x listening.invalid) [$(looked_up | grep -vxE 'listening\.invalid|([0-3]\.)?arch\.pool\.ntp\.org' | paste -sd' ')]" "1 []"
+# AppArmor keeps tshark to capture files: one of those opens wherever it is, and
+# a file of another name does not.
+reads() { install -o shadow -m 600 "$air/asked.pcap" "/home/shadow/$1"; sudo -u shadow tshark -r "/home/shadow/$1" -c 1 2> /dev/null | wc -l; }
+expect "tshark opens a capture in the home directory, and nothing that is not one" "$(reads capture.pcapng) $(reads letter.txt)" "1 0"
 for how in key launcher link; do
     if opens "$how"; then ok "the browser opens ($how)"; else bad "the browser opens ($how)" "$(browser_trouble "$how")"; fi
     close_browser

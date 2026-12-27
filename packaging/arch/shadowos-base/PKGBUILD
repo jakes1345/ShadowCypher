@@ -27,6 +27,7 @@ optdepends=(
 backup=(
     'etc/sysctl.d/99-shadowos.conf'
     'etc/modprobe.d/99-shadowos-blacklist.conf'
+    'etc/apparmor.d/local/tshark'
 )
 install=shadowos-base.install
 options=('!strip' '!debug')
@@ -47,6 +48,10 @@ package() {
     # protocols and filesystems.
     install -Dm644 "$AIROOTFS/etc/modprobe.d/99-shadowos-blacklist.conf" \
         "$pkgdir/etc/modprobe.d/99-shadowos-blacklist.conf"
+
+    # tshark may open captures in the home directory, not only in /tmp.
+    install -Dm644 "$AIROOTFS/etc/apparmor.d/local/tshark" \
+        "$pkgdir/etc/apparmor.d/local/tshark"
 
     # Polkit rules, where packages put theirs. /etc/polkit-1/rules.d, where the
     # ISO has this file, is the admin's own directory and belongs to the
