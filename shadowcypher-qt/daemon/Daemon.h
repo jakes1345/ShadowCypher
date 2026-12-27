@@ -27,7 +27,7 @@ using Socket = QLocalSocket;
 
 // ── CounterIntel scan state ───────────────────────────────────────────────────
 struct CiCheck {
-    QString status;   // "ok" | "warning" | "alert" | "pending" | "error"
+    QString status;   // "ok" | "warning" | "alert" | "unknown" | "info" | "pending" | "error"
     QString detail;
 };
 struct CiState {
@@ -59,7 +59,7 @@ private:
     QJsonValue handleGetDevices();
     QJsonValue handleGetIncidents();
     QJsonValue handleTriggerScan();
-    QJsonValue handleAiChat(const QJsonObject& p);
+    void startAiChat(QIODevice* sock, const QJsonValue& id, const QJsonObject& p);
     QJsonValue handleGetAiModel();
     QJsonValue handleCveFeedRecent(const QJsonObject& p);
     QJsonValue handleCveFeedSearch(const QJsonObject& p);
@@ -106,6 +106,8 @@ private:
     QSet<QIODevice*>    m_authed;     // sockets that have passed token auth
 #endif
     shadow::NativeTools m_tools;
+    QString            m_ollamaUrl;    // Settings → Ollama endpoint
+    QString            m_ollamaModel;  // Settings → model, empty for the first installed
     QElapsedTimer      m_uptime;
     QString            m_stateDir;
     QString            m_statePath;

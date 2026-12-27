@@ -1,4 +1,6 @@
 #include "Daemon.h"
+#include "../core/CounterIntel.h"
+#include "../core/LanInfo.h"
 #include "../core/Process.h"
 #include "../core/RemoteAccess.h"
 #include <QCoreApplication>
@@ -7,10 +9,13 @@
 #include <QFileDevice>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QPointer>
 #include <QProcess>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSslCertificate>
+#include <QSslSocket>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QDateTime>
@@ -42,11 +47,12 @@ Daemon::Daemon(QObject* parent) : QObject(parent) {
                   QStringLiteral("shadowcypher"), QStringLiteral("config"));
     QJsonObject toolCfg;
     toolCfg[QStringLiteral("api_key")]     = cfg.value(QStringLiteral("auth/api_key")).toString();
-    toolCfg[QStringLiteral("ollama_url")]  = cfg.value(QStringLiteral("ollama/endpoint"),
-                                                        QStringLiteral("http://127.0.0.1:11434")).toString();
-    const QString ollamaModel = cfg.value(QStringLiteral("ollama/model")).toString();
-    if (!ollamaModel.isEmpty())
-        toolCfg[QStringLiteral("ollama_model")] = ollamaModel;
+    m_ollamaUrl = cfg.value(QStringLiteral("ollama/endpoint"),
+                            QStringLiteral("http://127.0.0.1:11434")).toString();
+    m_ollamaModel = cfg.value(QStringLiteral("ollama/model")).toString();
+    toolCfg[QStringLiteral("ollama_url")]  = m_ollamaUrl;
+    if (!m_ollamaModel.isEmpty())
+        toolCfg[QStringLiteral("ollama_model")] = m_ollamaModel;
 
     m_tools = shadow::NativeTools(toolCfg);
 
@@ -215,6 +221,13 @@ void Daemon::onReadyRead() {
         }
 #endif
 
+        // A local model can take minutes to answer: run it off this thread so
+        // every other call keeps being answered meanwhile.
+        if (method == QStringLiteral("ai_chat")) {
+            startAiChat(sock, id, params);
+            continue;
+        }
+
         try {
             const QJsonValue result = dispatch(method, params);
             respond(sock, id, result);
@@ -242,7 +255,6 @@ QJsonValue Daemon::dispatch(const QString& method, const QJsonObject& params) {
     if (method == QStringLiteral("get_devices"))             return handleGetDevices();
     if (method == QStringLiteral("get_incidents"))           return handleGetIncidents();
     if (method == QStringLiteral("trigger_scan"))            return handleTriggerScan();
-    if (method == QStringLiteral("ai_chat"))                 return handleAiChat(params);
     if (method == QStringLiteral("get_ai_model"))            return handleGetAiModel();
     if (method == QStringLiteral("cve_feed_recent"))         return handleCveFeedRecent(params);
     if (method == QStringLiteral("cve_feed_search"))         return handleCveFeedSearch(params);
@@ -267,14 +279,12 @@ QJsonValue Daemon::handleGetTacticalSummary() {
         std::count_if(m_incidents.begin(), m_incidents.end(), [](const QJsonValue& v) {
             return v.toObject().value(QStringLiteral("status")).toString() == QStringLiteral("open");
         }));
-    const double uptimeSec = static_cast<double>(m_uptime.elapsed()) / 1000.0;
+    // Only what the daemon actually knows. Ghost mode has its own call
+    // (ghost_mode_status), which runs systemctl and is too slow to poll here.
     QJsonObject obj;
-    obj[QStringLiteral("active_missions")]   = active;
-    obj[QStringLiteral("uptime")]            = QString::number(static_cast<int>(uptimeSec)) + QStringLiteral("s");
-    obj[QStringLiteral("threat_hits")]       = m_incidents.size();
-    obj[QStringLiteral("integrity")]         = QStringLiteral("ok");
-    obj[QStringLiteral("stealth_active")]    = false;
-    obj[QStringLiteral("relay_connected")]   = false;
+    obj[QStringLiteral("open_incidents")]  = active;
+    obj[QStringLiteral("incidents_total")] = m_incidents.size();
+    obj[QStringLiteral("uptime_seconds")]  = static_cast<double>(m_uptime.elapsed() / 1000);
     return obj;
 }
 
@@ -336,26 +346,48 @@ QJsonValue Daemon::handleTriggerScan() {
     return obj;
 }
 
-QJsonValue Daemon::handleAiChat(const QJsonObject& p) {
+void Daemon::startAiChat(QIODevice* sock, const QJsonValue& id, const QJsonObject& p) {
     const QString message = p.value(QStringLiteral("message")).toString();
-    if (message.isEmpty())
-        throw shadow::Error(QStringLiteral("message is required"));
-
-    // This blocks — run in the caller's thread (IPC calls are already non-blocking
-    // from the GUI's perspective since it uses async IpcClient)
-    const QJsonObject resp = m_tools.chat(message);
-    return resp;
+    if (message.trimmed().isEmpty()) {
+        respondError(sock, id, QStringLiteral("message is required"));
+        return;
+    }
+    const QPointer<QIODevice> peer(sock);
+    QtConcurrent::run([this, peer, id, message]() {
+        QJsonObject result;
+        QString error;
+        int code = -32601;
+        try {
+            result = m_tools.chat(message);   // const, safe from another thread
+        } catch (const shadow::Error& e) {
+            error = QString::fromUtf8(e.what());
+        } catch (const std::exception& e) {
+            error = QString::fromUtf8(e.what());
+            code = -32603;
+        }
+        // Answer from the daemon's own thread, where the socket lives, and only
+        // if the app is still connected.
+        QMetaObject::invokeMethod(this, [this, peer, id, result, error, code]() {
+            if (!peer) return;
+            if (error.isEmpty()) respond(peer, id, result);
+            else respondError(peer, id, error, code);
+        }, Qt::QueuedConnection);
+    });
 }
 
 QJsonValue Daemon::handleGetAiModel() {
-    // Ask Ollama which model is loaded
+    // Ask the configured Ollama server (Settings → Ollama endpoint) which models it has
+    QString base = m_ollamaUrl;
+    while (base.endsWith(QLatin1Char('/'))) base.chop(1);
     try {
         const QJsonObject tags = shadow::NativeTools::request(
-            QUrl(QStringLiteral("http://127.0.0.1:11434/api/tags")));
+            QUrl(base + QStringLiteral("/api/tags")), {}, false, {}, {}, 5000);
         const QJsonArray models = tags.value(QStringLiteral("models")).toArray();
         if (!models.isEmpty()) {
             QJsonObject obj;
-            obj[QStringLiteral("model")] = models[0].toObject().value(QStringLiteral("name")).toString();
+            obj[QStringLiteral("model")] = m_ollamaModel.isEmpty()
+                ? models[0].toObject().value(QStringLiteral("name")).toString()
+                : m_ollamaModel;
             return obj;
         }
     } catch (...) {}
@@ -703,85 +735,115 @@ QJsonValue Daemon::handleCounterIntelStatus() {
 
 // ── Counter-Intel checks ──────────────────────────────────────────────────────
 
+// Every check says "ok" only after it has looked. One that cannot look says
+// "unknown" and why, so the page never shows green for something unchecked.
+
 CiCheck Daemon::checkArpSpoofing() {
-    // Look for duplicate IPs with different MACs in the ARP table
-    const shadow::ProcessResult r = shadow::runProcess(
-        QStringLiteral("ip"), {QStringLiteral("-j"), QStringLiteral("neigh"), QStringLiteral("show")});
-    if (r.exitCode != 0) return {QStringLiteral("error"), QStringLiteral("ip neigh failed")};
+    shadow::ProcessResult r;
+    try {
+        r = shadow::runProcess(
+            QStringLiteral("ip"), {QStringLiteral("-j"), QStringLiteral("neigh"), QStringLiteral("show")}, {}, 5000);
+    } catch (const std::exception&) {
+        return {QStringLiteral("unknown"), QStringLiteral("Could not read the neighbour table (the ip command is missing)")};
+    }
+    if (r.exitCode != 0)
+        return {QStringLiteral("unknown"), QStringLiteral("Could not read the neighbour table (ip neigh failed)")};
 
     const QJsonArray neighbors = shadow::NativeTools::parseNeighbors(r.out);
-    QMap<QString, QString> ipToMac;
-    QStringList conflicts;
-    for (const QJsonValue& v : neighbors) {
-        const QJsonObject n = v.toObject();
-        const QString ip  = n.value(QStringLiteral("ip")).toString();
-        const QString mac = n.value(QStringLiteral("mac")).toString();
-        if (ip.isEmpty() || mac.isEmpty()) continue;
-        if (ipToMac.contains(ip) && ipToMac[ip] != mac)
-            conflicts.append(ip + QStringLiteral(" (") + ipToMac[ip] + QStringLiteral(" vs ") + mac + QStringLiteral(")"));
-        else
-            ipToMac[ip] = mac;
+    const shadow::DefaultRoute route = shadow::defaultRoute();
+    const QString gateway = route.gateway.isNull() ? QString() : route.gateway.toString();
+    const shadow::NeighVerdict v = shadow::judgeNeighbours(neighbors, gateway);
+    switch (v.kind) {
+    case shadow::NeighVerdict::Unknown:
+        return {QStringLiteral("unknown"), gateway.isEmpty()
+            ? QStringLiteral("No IPv4 default route, so there is no router to check")
+            : QStringLiteral("The router (%1) is not in the neighbour table yet, so there is nothing to compare").arg(gateway)};
+    case shadow::NeighVerdict::Clean:
+        return {QStringLiteral("ok"),
+                QStringLiteral("The router (%1) is at %2 and no other address uses that MAC. "
+                               "A spoof aimed only at other devices would not show from here.")
+                    .arg(gateway, v.gatewayMac)};
+    case shadow::NeighVerdict::Suspicious:
+        break;
     }
-
-    if (!conflicts.isEmpty())
-        return {QStringLiteral("alert"),
-                QStringLiteral("ARP conflict detected: ") + conflicts.join(QStringLiteral(", "))};
-    return {QStringLiteral("ok"), QStringLiteral("No ARP conflicts detected")};
+    return {QStringLiteral("alert"),
+            QStringLiteral("The router's address %1 and %2 share one MAC (%3): another device may be "
+                           "answering for the router (ARP spoofing). Some routers and extenders use one "
+                           "MAC for several addresses; check which device %2 is.")
+                .arg(gateway, v.sharedWith.join(QStringLiteral(", ")), v.gatewayMac)};
 }
 
 CiCheck Daemon::checkPromiscuous() {
-    QStringList promiscIfaces;
 #ifndef Q_OS_WIN
+    QStringList promiscIfaces;
     const QDir sysnet(QStringLiteral("/sys/class/net"));
-    for (const QString& iface : sysnet.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    const QStringList ifaces = sysnet.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System);
+    int read = 0;
+    for (const QString& iface : ifaces) {
         QFile f(QStringLiteral("/sys/class/net/") + iface + QStringLiteral("/flags"));
         if (!f.open(QIODevice::ReadOnly)) continue;
+        ++read;
         const QString flags = QString::fromUtf8(f.readAll()).trimmed();
         bool ok = false;
         const ulong v = flags.toULong(&ok, 16);
         if (ok && (v & 0x100)) // IFF_PROMISC
             promiscIfaces.append(iface);
     }
-#endif
+    if (read == 0)
+        return {QStringLiteral("unknown"), QStringLiteral("Could not read interface flags from /sys/class/net")};
     if (!promiscIfaces.isEmpty())
         return {QStringLiteral("alert"),
                 QStringLiteral("Promiscuous interfaces: ") + promiscIfaces.join(QStringLiteral(", "))};
-    return {QStringLiteral("ok"), QStringLiteral("No promiscuous interfaces")};
+    return {QStringLiteral("ok"), QStringLiteral("No interface is in promiscuous mode")};
+#else
+    return {QStringLiteral("unknown"), QStringLiteral("Not checked on Windows")};
+#endif
 }
 
 CiCheck Daemon::checkDnsLeak() {
 #ifndef Q_OS_WIN
     QFile resolv(QStringLiteral("/etc/resolv.conf"));
     if (!resolv.open(QIODevice::ReadOnly))
-        return {QStringLiteral("error"), QStringLiteral("Cannot read /etc/resolv.conf")};
+        return {QStringLiteral("unknown"), QStringLiteral("Cannot read /etc/resolv.conf")};
+    QStringList servers = shadow::parseResolvConf(resolv.readAll());
+    QString via;
 
-    QStringList nameservers;
-    for (const QString& line : QString::fromUtf8(resolv.readAll()).split('\n')) {
-        const QString t = line.trimmed();
-        if (t.startsWith(QStringLiteral("nameserver"))) {
-            const QString ns = t.section(QStringLiteral(" "), 1, 1).trimmed();
-            if (!ns.isEmpty()) nameservers.append(ns);
+    // Behind systemd-resolved, resolv.conf names only its stub at 127.0.0.53;
+    // the servers queries really go to are resolved's own.
+    if (shadow::onlyResolvedStub(servers)) {
+        via = QStringLiteral(" (through systemd-resolved)");
+        servers.clear();
+        try {
+            const shadow::ProcessResult r = shadow::runProcess(
+                QStringLiteral("resolvectl"), {QStringLiteral("dns")}, {}, 5000);
+            if (r.exitCode == 0) servers = shadow::parseResolvectlDns(r.out);
+        } catch (const std::exception&) {}   // no resolvectl: try resolved's own file
+        if (servers.isEmpty()) {
+            QFile upstream(QStringLiteral("/run/systemd/resolve/resolv.conf"));
+            if (upstream.open(QIODevice::ReadOnly))
+                servers = shadow::parseResolvConf(upstream.readAll());
         }
+        if (servers.isEmpty())
+            return {QStringLiteral("unknown"),
+                    QStringLiteral("DNS goes to systemd-resolved, and its upstream servers could not be read")};
     }
+    if (servers.isEmpty())
+        return {QStringLiteral("unknown"), QStringLiteral("No DNS servers are configured")};
 
-    // Check if any nameserver is external (not loopback or private)
     QStringList external;
-    for (const QString& ns : nameservers) {
-        if (!ns.startsWith(QStringLiteral("127.")) &&
-            !ns.startsWith(QStringLiteral("10.")) &&
-            !ns.startsWith(QStringLiteral("192.168.")) &&
-            !ns.startsWith(QStringLiteral("172.")) &&
-            ns != QStringLiteral("::1"))
-            external.append(ns);
-    }
+    for (const QString& ns : servers)
+        if (!shadow::isLocalResolver(ns)) external.append(ns);
 
     if (!external.isEmpty())
         return {QStringLiteral("warning"),
-                QStringLiteral("External DNS servers detected: ") + external.join(QStringLiteral(", "))};
+                QStringLiteral("DNS goes straight to servers outside your network%1: %2. They, and anyone "
+                               "on the way, see every name you look up unless DNS is encrypted or tunnelled.")
+                    .arg(via, external.join(QStringLiteral(", ")))};
     return {QStringLiteral("ok"),
-            QStringLiteral("DNS uses local/private resolvers: ") + nameservers.join(QStringLiteral(", "))};
+            QStringLiteral("DNS goes to local resolvers only%1: %2. Where they forward to is not visible from here.")
+                .arg(via, servers.join(QStringLiteral(", ")))};
 #else
-    return {QStringLiteral("ok"), QStringLiteral("DNS check not available on Windows")};
+    return {QStringLiteral("unknown"), QStringLiteral("Not checked on Windows")};
 #endif
 }
 
@@ -809,70 +871,80 @@ CiCheck Daemon::checkTrafficAnomaly() {
     QThread::msleep(2000);
     readRxBytes(after);
 
+    if (before.isEmpty() || after.isEmpty())
+        return {QStringLiteral("unknown"), QStringLiteral("Could not read /proc/net/dev")};
+
     QStringList high;
     for (auto it = after.begin(); it != after.end(); ++it) {
-        const quint64 prev = before.value(it.key(), 0);
+        if (it.key() == QStringLiteral("lo") || !before.contains(it.key())) continue;
+        const quint64 prev = before.value(it.key());
+        if (it.value() < prev) continue;   // counter reset
         const double mbps  = static_cast<double>(it.value() - prev) / 2.0 / 1e6;
         if (mbps > 100.0)
             high.append(it.key() + QStringLiteral(" (") + QString::number(mbps, 'f', 1) + QStringLiteral(" MB/s)"));
     }
 
+    // Heavy traffic is worth a look, not proof of anything: a big download looks the same.
     if (!high.isEmpty())
-        return {QStringLiteral("alert"), QStringLiteral("High traffic: ") + high.join(QStringLiteral(", "))};
-    return {QStringLiteral("ok"), QStringLiteral("No traffic anomalies detected")};
+        return {QStringLiteral("warning"),
+                QStringLiteral("Over 100 MB/s coming in on ") + high.join(QStringLiteral(", "))
+                    + QStringLiteral(". Fine if you are downloading something large; otherwise find out what.")};
+    return {QStringLiteral("ok"), QStringLiteral("No interface received more than 100 MB/s in a 2-second sample")};
 #else
-    return {QStringLiteral("ok"), QStringLiteral("Traffic check not available on Windows")};
+    return {QStringLiteral("unknown"), QStringLiteral("Not checked on Windows")};
 #endif
 }
 
 CiCheck Daemon::checkRogueDhcp() {
-    // Check journal for multiple DHCP offers from different sources
-    const shadow::ProcessResult r = shadow::runProcess(
-        QStringLiteral("journalctl"),
-        {QStringLiteral("-u"), QStringLiteral("NetworkManager"), QStringLiteral("-u"), QStringLiteral("dhcpcd"),
-         QStringLiteral("--since"), QStringLiteral("1 hour ago"), QStringLiteral("-o"), QStringLiteral("short"),
-         QStringLiteral("--no-pager"), QStringLiteral("-q")},
-        {}, 10000);
-
-    if (r.exitCode != 0 && r.out.isEmpty())
-        return {QStringLiteral("ok"), QStringLiteral("No DHCP log available")};
-
-    const QString log = QString::fromUtf8(r.out);
-    const int offerCount = log.count(QStringLiteral("DHCPOFFER"), Qt::CaseInsensitive);
-    if (offerCount > 2)
-        return {QStringLiteral("warning"),
-                QString::number(offerCount) + QStringLiteral(" DHCP offers seen — possible rogue DHCP server")};
-    return {QStringLiteral("ok"), QStringLiteral("DHCP appears normal")};
+    // Seeing a second DHCP server means asking for offers on UDP port 68,
+    // which needs administrator rights; this daemon runs as you. (The old
+    // check counted DHCPOFFER lines in the journal, which every renewal
+    // writes, and said "ok" when there was no journal at all.)
+    return {QStringLiteral("unknown"),
+            QStringLiteral("Not checked: listening for DHCP offers needs administrator rights, and the "
+                           "desktop daemon runs without them")};
 }
 
 CiCheck Daemon::checkSslInterception() {
-    // Check for non-standard CAs in system trust store that look suspicious
-    const shadow::ProcessResult r = shadow::runProcess(
-        QStringLiteral("trust"), {QStringLiteral("list"), QStringLiteral("--filter=ca-anchor")},
-        {}, 10000);
+    const QString host = QStringLiteral("www.google.com");
+    if (!QSslSocket::supportsSsl())
+        return {QStringLiteral("unknown"), QStringLiteral("No TLS library is available to the daemon")};
 
-    if (r.exitCode != 0)
-        return {QStringLiteral("ok"), QStringLiteral("Cannot inspect CA store (trust tool unavailable)")};
-
-    // Look for recently added CAs (in the past 30 days would need file stat — skip for now)
-    const QString output = QString::fromUtf8(r.out);
-    const int caCount = output.count(QStringLiteral("pkcs11:"));
-    QJsonObject obj;
-    return {QStringLiteral("ok"),
-            QString::number(caCount) + QStringLiteral(" CAs in trust store — manual review recommended if unfamiliar")};
+    shadow::TlsObservation o;
+    QSslSocket sock;
+    QStringList errors;
+    // Look at the chain even when it does not verify: that is the interesting case.
+    QObject::connect(&sock, &QSslSocket::sslErrors, [&](const QList<QSslError>& list) {
+        for (const QSslError& e : list) errors.append(e.errorString());
+        sock.ignoreSslErrors();
+    });
+    sock.connectToHostEncrypted(host, 443);
+    if (sock.waitForEncrypted(10000)) {
+        o.connected = true;
+        o.verified  = errors.isEmpty();
+        o.issuerOrg = sock.peerCertificate().issuerInfo(QSslCertificate::Organization).join(QStringLiteral(", "));
+        o.error     = errors.join(QStringLiteral("; "));
+        sock.disconnectFromHost();
+    } else {
+        o.error = sock.errorString();
+    }
+    const shadow::CheckVerdict v = shadow::judgeTlsInterception(o, host);
+    return {v.status, v.detail};
 }
 
 CiCheck Daemon::checkOsintSelf() {
-    // Get public IP and do a basic check
+    // Not a test: it shows the public address the internet sees, nothing more.
     try {
         const QJsonObject resp = shadow::NativeTools::request(
             QUrl(QStringLiteral("https://api.ipify.org?format=json")), {}, false, {}, {}, 10000);
         const QString ip = resp.value(QStringLiteral("ip")).toString();
         if (ip.isEmpty())
-            return {QStringLiteral("ok"), QStringLiteral("Could not determine public IP")};
-        return {QStringLiteral("ok"), QStringLiteral("Public IP: ") + ip};
+            return {QStringLiteral("unknown"), QStringLiteral("Could not determine the public IP")};
+        return {QStringLiteral("info"),
+                QStringLiteral("The internet sees you as %1. Nothing is checked against breach or "
+                               "exposure data here; use the OSINT page for that.").arg(ip)};
     } catch (...) {
-        return {QStringLiteral("ok"), QStringLiteral("OSINT check skipped (offline?)")};
+        return {QStringLiteral("unknown"), QStringLiteral("Could not determine the public IP (offline?)")};
     }
 }
 
