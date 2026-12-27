@@ -12,7 +12,6 @@ depends=(
     'nftables' 'tor' 'macchanger'
     'shadowos-tor-transports'   # shadow-bridges: lyrebird (obfs4) and the built-in bridge list
     'gnupg' 'tar' 'xz'  # shadow-torbrowser checks the Tor Project's signature, then unpacks
-    'pacman-contrib'    # checkupdates: shadow-update, shadow-update-count
     'jq'                # shadow-leak-test, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn
     'bind'              # dig: shadow-leak-test asks who answers name lookups
     'sudo'              # shadow-mode, shadow-update and others run their privileged steps through it
@@ -24,12 +23,8 @@ optdepends=(
     'foot: a terminal for shadow-term (it tries ghostty, kitty, foot, alacritty)'
     'ollama: shadow-ai-overlay and shadowos-ai-setup'
     'openssh: shadow-help-me opens its SSH server as a Tor onion service'
-    'torsocks: shadow-update --over-tor'
     'wireguard-tools: shadow-vpn import, up and down'
     'openresolv: shadow-vpn up, for a tunnel that sets its own DNS server'
-    'flatpak: shadow-update also updates Flatpak apps, if you have installed any'
-    'mpv: shadow-stream'
-    'yt-dlp: shadow-stream'
     'networkmanager: Wi-Fi entry in shadow-settings'
     'pavucontrol: audio entry in shadow-settings'
     'power-profiles-daemon: power profile entry in shadow-settings'
@@ -98,9 +93,6 @@ package() {
         "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-vpn.conf"
     install -Dm644 "$AIROOTFS/etc/systemd/system/tor.service.d/shadowos-first-stream.conf" \
         "$pkgdir/usr/lib/systemd/system/tor.service.d/shadowos-first-stream.conf"
-
-    install -Dm644 "$AIROOTFS/etc/systemd/user/shadowos-welcome.service" \
-        "$pkgdir/usr/lib/systemd/user/shadowos-welcome.service"
 
     # polkit actions for pkexec shadow-mode, shadow-bios and shadow-bridges. The rules in
     # shadowos-base refer to them, and allow_gui is what lets the mode picker

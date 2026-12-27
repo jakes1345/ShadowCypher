@@ -28,8 +28,8 @@ MODES=(
     "normal|daily driver: full network, encrypted DNS, firewall on"
     "privacy|everything through Tor, random hardware addresses, sandboxed browsers"
     "ghost|privacy plus: home folder, logs and networks kept in memory, USB locked"
-    "dev|full CPU speed, until the next restart"
-    "gaming|full CPU speed, until the next restart"
+    "dev|full CPU speed, ports 3000, 8080, 8443 and 9000 open, until the next restart"
+    "gaming|full CPU speed, the background at rest, until the next restart"
 )
 # Each of these has its resolvers in dnscrypt-proxy.toml, and dns-test.sh runs
 # dnscrypt-proxy on every one of them. A choice whose resolvers are not in that
@@ -168,7 +168,7 @@ apply_dns() {
     fi
 }
 apply_mode() {
-    # dev and gaming are a CPU setting, which shadow-mode does not put back
+    # dev and gaming are for the moment: shadow-mode does not put them back
     # after a restart.
     local until="kept across restarts"
     [[ $MODE == dev || $MODE == gaming ]] && until="until the next restart"

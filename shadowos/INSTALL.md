@@ -67,7 +67,7 @@ Or use the friendly wrapper:
 shadow-update
 ```
 
-It shows ShadowOS-specific updates separately, gracefully refuses to update over clearnet when you're in `privacy`/`ghost` mode, and prompts you to reboot if the kernel was upgraded.
+It lists ShadowOS's own packages separately, shows which security advisories an update fixes, goes through Tor in `privacy` and `ghost` mode, and says when a new kernel needs a restart.
 
 ## Add ShadowOS to an existing Arch install
 
@@ -92,8 +92,8 @@ Once installed, switch the OS's security posture instantly:
 ```bash
 shadow-mode privacy    # everything through Tor or not at all, MAC randomized, browsers in firejail
 shadow-mode ghost      # privacy, plus home, logs and network records in memory, USB locked
-shadow-mode dev        # docker daemon up, normal firewall
-shadow-mode gaming     # performance CPU governor, GameMode
+shadow-mode dev        # normal, with the CPU at full speed and ports 3000, 8080, 8443 and 9000 open
+shadow-mode gaming     # the CPU at full speed, the living background at rest
 shadow-mode normal     # daily driver (default)
 ```
 

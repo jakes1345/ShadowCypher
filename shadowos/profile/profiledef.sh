@@ -28,7 +28,6 @@ file_permissions=(
   ["/etc/usbguard/usbguard-daemon.conf"]="0:0:0600"
   ["/etc/usbguard/rules.conf"]="0:0:0600"
   # Core scripts
-  ["/usr/local/bin/shadow-stream"]="0:0:0755"
   ["/usr/local/bin/shadow-mode"]="0:0:0755"
   ["/usr/local/bin/shadow-mode-bar"]="0:0:0755"
   ["/usr/local/bin/shadowos-setup"]="0:0:0755"
@@ -54,7 +53,6 @@ file_permissions=(
   ["/usr/local/bin/shadowos-secureboot"]="0:0:0755"
   ["/usr/local/bin/shadowos-ai-setup"]="0:0:0755"
   ["/usr/local/bin/shadowos-diag"]="0:0:0755"
-  ["/usr/local/bin/shadowos-update-gui"]="0:0:0755"
   ["/usr/local/bin/shadowos-vpn-killswitch"]="0:0:0755"
   ["/usr/local/bin/shadowos-tor-first-stream"]="0:0:0755"
   ["/usr/local/bin/shadowos-mac-randomize"]="0:0:0755"
@@ -75,4 +73,5 @@ file_permissions=(
   ["/etc/shadowos/modes/gaming/apply.sh"]="0:0:0755"
   ["/etc/shadowos/modes/gaming/revert.sh"]="0:0:0755"
   ["/etc/shadowos/modes/_network_open.sh"]="0:0:0755"
+  ["/etc/shadowos/modes/_cpu.sh"]="0:0:0755"
 )

@@ -10,7 +10,6 @@ entries=(
     "Bluetooth"
     "Audio"
     "Display & monitors"
-    "Appearance (GTK theme)"
     "Personality mode"
     "Tor Browser"
     "Tor bridges"
@@ -43,20 +42,20 @@ case "$pick" in
         exec shadow-term -e nmtui
         ;;
     "Bluetooth")
-        if command -v blueman-manager >/dev/null; then
-            exec blueman-manager
-        fi
-        notify-send "Bluetooth" "Install blueman or connect a BT adapter" 2>/dev/null || true
+        # Everything Bluetooth needs is typed into one small program.
+        exec shadow-term --title bluetooth -e bash -c '
+            echo "  scan on              look for devices nearby"
+            echo "  pair <address>       pair with one of them, then: connect <address>"
+            echo "  devices              what is known    remove <address>  forget it"
+            echo "  quit                 done"
+            echo
+            exec bluetoothctl'
         ;;
     "Audio")
         exec pavucontrol
         ;;
     "Display & monitors")
         run_term "display" "hyprctl monitors; echo; echo 'Tip: set monitors and layout in ~/.config/hypr/user.lua, then run: hyprctl reload'"
-        ;;
-    "Appearance (GTK theme)")
-        command -v nwg-look >/dev/null && exec nwg-look
-        notify-send "Appearance" "nwg-look not found" 2>/dev/null || true
         ;;
     "Personality mode")
         exec shadow-mode picker

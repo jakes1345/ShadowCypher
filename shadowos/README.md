@@ -199,10 +199,8 @@ Disk encryption is chosen in the installer and is on by default (see "Install to
 | `normal` | Removes the Tor firewall, stops Tor if a mode started it, and reloads the base nftables rules (inbound dropped except rate-limited SSH) |
 | `privacy` | Loads the Tor firewall (below), starts Tor, randomizes MAC addresses, opens LibreWolf, Firefox and Chromium in a sandbox (firejail), whichever way they are opened: of your home directory they see their own profile and `Downloads`, stops Avahi and CUPS, and has USBGuard block USB devices plugged in from then on (below) |
 | `ghost` | Everything in `privacy`, plus: a home directory, a system log and an audit log that live in memory, with `/var/tmp`, the records of networks, and the Wi-Fi networks joined, which are forgotten when the mode ends (see "What ghost mode keeps off the disk"), USBGuard allowing only the devices in use at that moment, AppArmor in enforce mode, Bluetooth and the webcam driver off, and a random hostname |
-| `dev` | `normal` networking, performance CPU governor, starts Docker and the Podman socket if installed, opens ports 3000, 8080, 8443 and 9000, and 5432 and 6379 on loopback only |
-| `gaming` | Performance CPU governor and Feral GameMode if installed |
-
-There is also a `pentest` script in `etc/shadowos/modes/`, but `shadow-mode` doesn't accept it as a mode yet.
+| `dev` | `normal`, plus: the CPU at full speed, ports 3000, 8080, 8443 and 9000 open to the network, and Docker started if you installed it |
+| `gaming` | The CPU at full speed, and the living background at rest. Networking is as in `normal` |
 
 ### What privacy and ghost mode guarantee
 

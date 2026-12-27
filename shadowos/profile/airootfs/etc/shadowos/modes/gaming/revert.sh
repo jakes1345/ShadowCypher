@@ -1,15 +1,7 @@
 #!/usr/bin/env bash
-# gaming revert — restore balanced CPU, stop gamemode
+# gaming revert — the CPU runs as it did.
 set -e
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_cpu.sh
 
-# CPU governor → balanced/schedutil
-if command -v cpupower >/dev/null 2>&1; then
-    cpupower frequency-set -g schedutil 2>/dev/null \
-        || cpupower frequency-set -g powersave 2>/dev/null \
-        || true
-fi
-
-# Stop gamemode service
-systemctl stop gamemoded.service 2>/dev/null || true
-
-echo "  ✓ Gaming mode reverted"
+cpu_as_before

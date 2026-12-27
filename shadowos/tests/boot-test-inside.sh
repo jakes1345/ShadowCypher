@@ -762,6 +762,8 @@ expect "shadow-leak-test finds nothing that gives the machine away" \
 nft delete table inet shadow_privacy 2> /dev/null
 run as_shadow shadow-leak-test
 expect "and says so when the mode's firewall is gone"      "$rc $(grep -c '✗ a test packet left this machine without Tor' <<< "$said")" "1 1"
+run as_shadow shadow-update --check
+expect "nor does shadow-update fetch anything then"         "$rc $(grep -c 'Nothing was fetched' <<< "$said")" "1 1"
 shadow-mode firewall > /dev/null 2>&1
 expect "which is loaded again and holds"                   "$(reaches $OUTSIDE) $(shadow-mode check; echo $?)" "no 0"
 run shadow-vpn up boottest
@@ -809,6 +811,36 @@ run shadow-mode normal
 went "and off again"
 expect "with USBGuard stopped, not failed"                 "$(systemctl is-active usbguard.service 2>&1)" inactive
 
+# ── Developer and gaming mode ────────────────────────────────────────────────
+echo
+echo "Developer and gaming mode, as installed:"
+ip netns add bt-lan
+ip link add bt-dev type veth peer name bt-devpeer netns bt-lan
+ip addr add 10.96.0.2/24 dev bt-dev
+ip link set bt-dev up
+ip -n bt-lan addr add 10.96.0.1/24 dev bt-devpeer
+ip -n bt-lan link set bt-devpeer up
+nc -lk 0.0.0.0 3000 > /dev/null 2>&1 &
+listeners=$!
+nc -lk 0.0.0.0 3001 > /dev/null 2>&1 &
+listeners+=" $!"
+served() { [[ $(ss -H -ltn 'sport = :3000 or sport = :3001' | wc -l) == 2 ]]; }
+within 10 served || true
+# Another machine on the network, asking for a port of this one.
+from_lan() { ip netns exec bt-lan timeout $((5 * patience)) bash -c "exec 3<> /dev/tcp/10.96.0.2/$1" 2> /dev/null && echo open || echo closed; }
+expect "in normal mode, what listens here is not reached from the network" "$(from_lan 3000) $(from_lan 3001)" "closed closed"
+run shadow-mode dev
+went "dev mode switches on"
+expect "a port it says is open is, and another is not"     "$(from_lan 3000) $(from_lan 3001)" "open closed"
+run shadow-mode gaming
+went "gaming mode switches on"
+expect "the port is closed again with dev mode gone"       "$(from_lan 3000)" closed
+run shadow-mode normal
+went "and normal mode switches back"
+# shellcheck disable=SC2086
+kill $listeners 2> /dev/null
+ip netns del bt-lan 2> /dev/null
+
 # ── Ghost mode ───────────────────────────────────────────────────────────────
 # Privacy mode with nothing kept. It says that the home directory, the system
 # log, the audit log, /var/tmp and NetworkManager's record of networks live in
@@ -828,6 +860,23 @@ mount --make-private "$under"
 sudo -u shadow sh -c 'echo kept > "$HOME/from-before.txt"'
 complaining=$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)
 ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager /etc/NetworkManager/system-connections"
+# A Bluetooth radio, simulated, that is switched on, and a webcam's driver. (It
+# loads without a webcam.)
+bluetooth() {
+    local radio
+    for radio in /sys/class/rfkill/*; do
+        [[ $(cat "$radio/type" 2> /dev/null) == bluetooth ]] && { [[ $(< "$radio/soft") == 0 ]] && echo on || echo off; }
+    done | paste -sd' '
+}
+webcam() { [[ -d /sys/module/uvcvideo ]] && echo driver || echo none; }
+modprobe hci_vhci 2> /dev/null
+exec 7<> /dev/vhci
+printf '\xff\x00' >&7
+there_is_bluetooth() { [[ -n $(bluetooth) ]]; }
+within 10 there_is_bluetooth || true
+rfkill unblock bluetooth
+modprobe uvcvideo 2> /dev/null
+expect "there is a Bluetooth radio, switched on, and a webcam's driver" "$(bluetooth) $(webcam)" "on driver"
 before=$work/ghost-before
 touch "$before"
 sleep 1
@@ -835,6 +884,15 @@ sleep 1
 run env SUDO_USER=shadow shadow-mode ghost
 went "it switches on"
 expect "and says that freed memory is wiped"               "$(grep -c 'Memory is wiped as it is released' <<< "$said") $(grep -c 'NOT wiped' <<< "$said")" "1 0"
+expect "it says that Bluetooth and the webcam are off, and they are" \
+    "$(grep -cE '✓ (Bluetooth|Webcam) off' <<< "$said") $(bluetooth) $(webcam)" "2 off none"
+exec 8<> /dev/vhci
+printf '\xff\x00' >&8
+two_radios() { [[ $(bluetooth) == *" "* ]]; }
+within 10 two_radios || true
+expect "a Bluetooth radio plugged in now stays off, and the webcam's driver is refused" \
+    "$(bluetooth) $(modprobe uvcvideo 2> /dev/null && echo loaded || echo refused) $(webcam)" "off off refused none"
+exec 8>&-
 expect "shadow-mode check agrees that nothing can leave"   "$(shadow-mode check; echo $?)" 0
 expect "the home directory is in memory, its owner's alone, with no devices and no programs that run as root" \
     "$(findmnt -n -o FSTYPE /home/shadow 2>&1) $(stat -c '%U %a' /home/shadow) $(findmnt -n -o OPTIONS /home/shadow | tr ',' '\n' | grep -cxE 'nosuid|nodev')" "tmpfs shadow 700 2"
@@ -879,16 +937,19 @@ else
 fi
 # What may be written to the disk in a session: Tor's own state (the relays
 # it has chosen to enter the network through, which it keeps on purpose), the
-# time of the clock and of the last run of a timer, and the mode's record of
-# itself.
+# time of the clock and of the last run of a timer, whether a radio is blocked, and
+# the mode's record of itself.
 written=$(find "$under" -xdev \( -type f -o -type l \) -newer "$stamp" 2> /dev/null | sed "s|^$under||" \
-    | grep -vE '^/var/lib/tor/|^/var/lib/systemd/(timesync/clock|random-seed|timers/[^/]+)$|^/var/lib/shadowos/' | sort)
+    | grep -vE '^/var/lib/tor/|^/var/lib/systemd/(timesync/clock|random-seed|timers/[^/]+|rfkill/[^/]+)$|^/var/lib/shadowos/' | sort)
 expect "none of it was written to the disk" "$(paste -sd' ' <<< "$written")" ""
 expect "and the disk does not hold a word of it" \
     "$(grep -rlaF "$marker" "$under/var" "$under/etc" "$under/home" "$under/root" 2> /dev/null | sed "s|^$under||" | paste -sd' ')" ""
 
 run shadow-mode normal
 went "it switches off"
+expect "Bluetooth is on again, as it was, and a webcam would work" \
+    "$(bluetooth) $(modprobe uvcvideo 2> /dev/null && webcam)" "on driver"
+exec 7>&-
 expect "the home directory is the real one again, with what was in it" \
     "$(findmnt -n -t tmpfs /home/shadow | wc -l) $(cat /home/shadow/from-before.txt 2>&1)" "0 kept"
 expect "what the session kept there is gone, and so is its temporary file" \

@@ -19,8 +19,8 @@ optdepends=(
     'apparmor: ghost mode puts the loaded profiles in enforce mode'
     'dnscrypt-proxy: encrypted DNS outside privacy and ghost mode, where Tor resolves names'
     'conntrack-tools: normal mode clears tracked connections when it reopens the network'
-    'cpupower: dev and gaming mode set the performance governor'
-    'gamemode: gaming mode'
+    'power-profiles-daemon: dev and gaming mode set the CPU to full speed with it'
+    'python-gobject: powerprofilesctl, which they call'
     'docker: dev mode'
     'openssh: shadowos-harden can harden its server'
 )
@@ -79,13 +79,10 @@ package() {
     install -Dm644 "$startdir/sshd-hardening.conf" \
         "$pkgdir/usr/share/shadowos/hardening/sshd.conf"
 
-    # Two more of the ISO's hardening files are deliberately not packaged.
-    # They suit a machine installed from the ISO and would break one that was
-    # not:
+    # One more of the ISO's hardening files is deliberately not packaged. It suits
+    # a machine installed from the ISO and would break one that was not:
     #  - /etc/security/limits.d/99-shadowos.conf caps every user at 1024
     #    processes, which a browser and an IDE together can exceed.
-    #  - /etc/modprobe.d/99-shadowos-hardening.conf holds sysctl settings
-    #    written as module options, which modprobe does not apply.
 
     # Mode scripts. The whole tree: apply.sh sources ../_network_open.sh and
     # shadow-mode runs the previous mode's revert.sh. Executable, as on the ISO.

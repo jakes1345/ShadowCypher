@@ -282,7 +282,7 @@ done
 
 # ── 11. Mode scripts ────────────────────────────────────────────────────────
 section "11. MODE SCRIPTS"
-for m in normal dev pentest privacy ghost; do
+for m in normal privacy ghost dev gaming; do
   f="$AIRFS/etc/shadowos/modes/$m/apply.sh"
   if [[ -f "$f" ]]; then
     if bash -n "$f" 2>/dev/null; then pass "$m mode"; else fail "$m mode: bash syntax"; fi

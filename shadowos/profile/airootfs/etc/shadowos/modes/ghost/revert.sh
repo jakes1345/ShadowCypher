@@ -109,9 +109,14 @@ if [[ -e $MODE_STATE/usbguard-rules.before-ghost ]]; then
 fi
 
 # ── Radios and camera ────────────────────────────────────────────────────────
-rfkill unblock bluetooth 2>/dev/null || true
+# Bluetooth comes back only if it was on before.
+if [[ $(cat "$MODE_STATE/bluetooth.before-ghost" 2>/dev/null || echo 1) != 0 ]]; then
+    rfkill unblock bluetooth 2>/dev/null || true
+fi
+rm -f "$MODE_STATE/bluetooth.before-ghost" /run/modprobe.d/shadowos-ghost.conf
 systemctl is-enabled --quiet bluetooth 2>/dev/null && systemctl start bluetooth 2>/dev/null || true
-modprobe uvcvideo 2>/dev/null || true
+# udev loads the driver again if there is a webcam: video is USB's class 0e.
+udevadm trigger --action=add --subsystem-match=usb --attr-match=bInterfaceClass=0e 2>/dev/null || true
 
 # ── Hostname ─────────────────────────────────────────────────────────────────
 if [[ -f /var/lib/shadowos/ghost-pre-hostname ]]; then

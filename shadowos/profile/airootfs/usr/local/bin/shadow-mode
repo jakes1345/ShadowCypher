@@ -34,8 +34,9 @@ usage() {
               browsers sandboxed, new USB devices blocked
   ${GREEN}ghost${RESET}       Privacy, plus a home directory and system log that live in memory,
               USB locked to what is plugged in, Bluetooth and webcam off
-  ${GREEN}dev${RESET}         Performance CPU, development ports open, containers started
-  ${GREEN}gaming${RESET}      Performance CPU, GameMode
+  ${GREEN}dev${RESET}         The CPU at full speed, ports 3000, 8080, 8443 and 9000 open to the
+              network, Docker started if you installed it
+  ${GREEN}gaming${RESET}      The CPU at full speed, the living background at rest
 
   ${GREEN}status${RESET}      Show the mode, and test whether it holds
   ${GREEN}check${RESET}       For scripts: exit 0 if nothing can leave except through Tor

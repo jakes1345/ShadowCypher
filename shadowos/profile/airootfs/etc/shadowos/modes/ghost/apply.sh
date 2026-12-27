@@ -171,11 +171,38 @@ if [[ ! -e /etc/systemd/journald.conf.d/00-shadowos-ghost.conf ]]; then
 fi
 
 # ── Radios and camera ────────────────────────────────────────────────────────
+# Each is looked at afterwards: what is said here is how it is.
+bluetooth_radios() {
+    local radio
+    for radio in /sys/class/rfkill/*; do
+        [[ $(cat "$radio/type" 2>/dev/null) == bluetooth ]] || continue
+        [[ $(cat "$radio/soft") == 1 || $(cat "$radio/hard") == 1 ]] && echo off || echo on
+    done
+}
+# Whether it was on is for revert.sh, which leaves it the way it was.
+if [[ -z $boot && ! -e $MODE_STATE/bluetooth.before-ghost ]]; then
+    { bluetooth_radios | grep -cx on || true; } > "$MODE_STATE/bluetooth.before-ghost"
+fi
+# For every Bluetooth radio, and for one plugged in later.
 rfkill block bluetooth 2>/dev/null || true
 systemctl stop bluetooth 2>/dev/null || true
-echo "  ✓ Bluetooth off"
+if grep -qx on <<< "$(bluetooth_radios)"; then
+    echo "  ! Bluetooth is still on: rfkill list bluetooth"
+else
+    echo "  ✓ Bluetooth off"
+fi
+
+# The driver goes, and is refused if anything asks for it while the mode lasts.
+mkdir -p /run/modprobe.d
+printf '# Written by ghost mode, removed when it ends.\nblacklist uvcvideo\ninstall uvcvideo /usr/bin/false\n' \
+    > /run/modprobe.d/shadowos-ghost.conf
 modprobe -r uvcvideo 2>/dev/null || true
-echo "  ✓ Webcam driver unloaded"
+if [[ -d /sys/module/uvcvideo ]]; then
+    echo "  ! The webcam is still on, because a program is using it. Close that program,"
+    echo "    then run: sudo shadow-mode ghost"
+else
+    echo "  ✓ Webcam off: its driver is unloaded, and is not let back in"
+fi
 
 # ── Hostname ─────────────────────────────────────────────────────────────────
 # A random one, so the local network cannot tell this session from the name.
