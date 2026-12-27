@@ -151,7 +151,7 @@ ctest --test-dir sky/_build --output-on-failure
 ./flash-usb.sh out/shadowos-*.iso
 ```
 
-The script lists removable drives, asks which one to use and refuses non-removable disks. If there's a `.sha256` file next to the ISO it checks it first, and after writing it reads back the first 1 GB to verify.
+The script lists removable drives, asks which one to use and refuses non-removable disks. It compares the ISO with the `.sha256` file or the `SHA256SUMS` next to it, and without either says what its checksum is. After writing it reads back the first 1 GB to verify.
 
 ## Install to disk
 

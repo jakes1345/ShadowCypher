@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# shadowos-diag — bundle every relevant log into one tarball.
-# Run from the live ISO, then scp the output to the host for analysis.
+# shadowos-diag — one file with what somebody needs to find out what is wrong with
+# this machine: this start's logs, the desktop's, and what is running. It stays
+# here until you give it to somebody.
 set -e
+umask 077
 
 OUT="/tmp/shadowos-diag-$(date +%s).tar.gz"
 WORK="$(mktemp -d)"
@@ -13,7 +15,9 @@ journalctl -b --user > "$WORK/journal/user-current-boot.log" 2>&1 || true
 journalctl -b -p err > "$WORK/journal/errors-only.log" 2>&1 || true
 
 # Hyprland logs
-cp -a /home/shadow/.cache/hyprland/ "$WORK/hyprland/" 2>/dev/null || true
+for log in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/hypr/*/hyprland.log; do
+    [[ -r $log ]] && cp "$log" "$WORK/hyprland/" || true
+done
 hyprctl monitors > "$WORK/hyprland/monitors.txt" 2>&1 || true
 hyprctl clients  > "$WORK/hyprland/clients.txt"  2>&1 || true
 hyprctl version  > "$WORK/hyprland/version.txt"  2>&1 || true
@@ -33,5 +37,7 @@ cat /proc/cmdline > "$WORK/system/cmdline.txt" 2>&1 || true
 tar -czf "$OUT" -C "$WORK" .
 rm -rf "$WORK"
 
+echo "It names this machine's network addresses, the devices in it and the networks it"
+echo "has joined since it started. Look through it before you give it to somebody:"
+echo "  tar -xzf $OUT -C <an empty folder>"
 echo "diagnostic bundle: $OUT"
-echo "from host:  scp -P 2222 shadow@localhost:$OUT ."

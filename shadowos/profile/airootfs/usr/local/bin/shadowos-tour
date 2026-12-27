@@ -35,10 +35,12 @@ printf "  ${S}Current mode:${R} ${G}${B}%s${R}\n" "$(cat /var/lib/shadowos/curre
 pause
 
 # ── 2. modes ─────────────────────────────────────────────────────────────────
-header "Three modes"
+header "Modes"
 row "normal"  "daily driver — full network, all apps, no restrictions"
 row "privacy" "everything through Tor or not at all, MAC randomized, firejail around browsers"
 row "ghost"   "privacy, plus a home directory and system log in memory, USB locked"
+row "dev"     "normal, with the CPU at full speed and a few ports open"
+row "gaming"  "normal, with the CPU at full speed"
 printf "\n  ${S}Each mode is a profile in${R} /etc/shadowos/modes/<name>/ ${S}that hot-swaps\n"
 printf "  the firewall, Tor, a few services and the theme accent. Switching back\n"
 printf "  puts back what the mode changed. privacy and ghost survive a reboot.${R}\n"

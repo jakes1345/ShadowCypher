@@ -90,9 +90,7 @@ case "$pick" in
         fi
         ;;
     "System diagnostics")
-        bundle=$(shadowos-diag 2>/dev/null | tail -1 | awk '{print $NF}')
-        notify-send "Diagnostics saved" "${bundle:-/tmp/shadowos-diag-*.tar.gz}" 2>/dev/null || true
-        run_term "diag" "shadowos-diag; ls -lh /tmp/shadowos-diag-*.tar.gz 2>/dev/null | tail -3"
+        run_term "diag" "shadowos-diag"
         ;;
     "Welcome guide")
         exec /usr/local/bin/shadowos-welcome --again

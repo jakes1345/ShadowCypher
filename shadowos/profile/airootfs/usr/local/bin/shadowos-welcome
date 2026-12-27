@@ -43,7 +43,7 @@ cat <<'EOF'
 EOF
 printf "${R}   ${S}ShadowCypher  ·  sovereign personal security${R}\n\n"
 line
-printf "\n${W}${B}Welcome.${R} ${S}ShadowOS has three modes. Pick one now, switch any time.${R}\n\n"
+printf "\n${W}${B}Welcome.${R} ${S}Three modes to start in. Pick one now, switch any time.${R}\n\n"
 printf "  ${G}${B}normal${R}    daily driver — full network, all apps, no restrictions\n"
 printf "  ${G}${B}privacy${R}   everything through Tor or not at all, MAC randomized, sandboxed browsers\n"
 printf "  ${G}${B}ghost${R}     privacy, plus a home directory and system log kept in memory, USB locked\n\n"

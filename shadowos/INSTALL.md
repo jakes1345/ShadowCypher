@@ -4,26 +4,32 @@ ShadowOS ships as a bootable ISO that doubles as a **live system** (try it witho
 
 ## Quick install
 
-### 1. Download the ISO
+### 1. Get the ISO
+
+There is no public download yet. You build the ISO from the source, on any computer with Docker. It downloads some 750 packages and takes an hour or more:
 
 ```bash
-curl -fLO https://shadowcypher.site/downloads/shadowos-latest.iso
-curl -fLO https://shadowcypher.site/downloads/shadowos-latest.iso.sha256
-sha256sum -c shadowos-latest.iso.sha256
+git clone https://github.com/jakes1345/ShadowCypher
+cd ShadowCypher/shadowos
+./build-docker.sh
 ```
 
-Expected: `shadowos-latest.iso: OK`
+It ends up in `out/`, as `shadowos-<version>-<date>-x86_64.iso`. The [README](README.md#build) says what the build does, and how to run it on Arch without Docker.
+
+If somebody gives you an ISO instead, have them tell you its SHA-256 some other way than with the file, and compare it with what this says:
+
+```bash
+sha256sum shadowos-*.iso
+```
 
 ### 2. Write to USB (8GB+ drive)
 
 ```bash
-# Linux / macOS — use the bundled helper
-git clone https://github.com/jakes1345/ShadowCypher
-cd ShadowCypher/shadowos
-./flash-usb.sh ~/Downloads/shadowos-latest.iso
+# Linux: the script lists removable drives and asks which one to use
+./flash-usb.sh out/shadowos-*.iso
 
 # or use dd directly
-sudo dd if=shadowos-latest.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=shadowos.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 On Windows, use **Rufus** or **balenaEtcher**. Pick "DD mode" if asked.
@@ -109,16 +115,16 @@ Or open the wofi picker: **Super + M**
 
 ## Troubleshooting
 
-**ISO won't boot:** verify SHA256 again, try a different USB stick, try the "stock kernel" GRUB entry.
+**The ISO does not start:** compare its SHA-256 again, try another USB stick, or pick "stock kernel (fallback)" in the boot menu.
 
-**No Wi-Fi after install:** run `nmtui` to connect. We ship `network-manager-applet` for tray-based connection management.
+**No Wi-Fi:** `Super + I`, then "Wi-Fi & connections", or `nmtui` in a terminal. If no networks are listed, `nmcli device` says whether the adapter was found.
 
-**Hyprland is black after login:** older Intel GPUs need `WLR_RENDERER=pixman`. Add `hl.env("WLR_RENDERER", "pixman")` to `~/.config/hypr/user.lua`.
+**The screen stays black after login:** `Ctrl + Alt + F3` opens a text console. Log in there and run `shadowos-diag`: it writes the logs that say why into one file.
 
 **No network in privacy mode:** nothing leaves the machine until Tor has connected, which can take a minute. `shadow-mode status` says whether the firewall holds and `journalctl -fu tor` shows Tor's progress. A network that blocks Tor, or one with a login page, will not work in this mode: `shadow-mode normal` opens the network again.
 
 ## Where to get help
 
-- Docs: https://shadowcypher.site/docs.html
+- What ShadowOS does and how: [README.md](README.md)
 - Issues: https://github.com/jakes1345/ShadowCypher/issues
 - Chat: ShadowCypher's built-in Community Chat (login with your shadowcypher.site API key)

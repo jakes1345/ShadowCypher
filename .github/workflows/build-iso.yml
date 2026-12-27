@@ -232,6 +232,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Rename ISO to include version
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          cd /tmp/iso-out
+          for f in shadowos-*.iso; do
+            mv "$f" "${f%.iso}-${TAG}.iso"
+          done
+
       - name: Generate checksums
         run: |
           cd /tmp/iso-out
@@ -240,6 +248,8 @@ jobs:
           ls -lh
           cat SHA256SUMS
 
+      # Last, once the names and the checksums are final: a signature is for
+      # one file as it is.
       - name: Sign ISO (optional — skipped if secret not set)
         env:
           SHADOWOS_SIGNING_KEY: ${{ secrets.SHADOWOS_SIGNING_KEY }}
@@ -255,16 +265,6 @@ jobs:
           gpg --batch --yes --armor --detach-sign \
             --local-user "$SHADOWOS_SIGNING_KEY_ID" SHA256SUMS
           ls -lh *.asc
-
-      - name: Rename ISO to include version
-        run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          cd /tmp/iso-out
-          for f in shadowos-*.iso; do
-            mv "$f" "${f%.iso}-${TAG}.iso"
-          done
-          sha256sum *.iso > SHA256SUMS
-          ls -lh
 
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
