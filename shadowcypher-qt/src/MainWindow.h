@@ -5,6 +5,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QProcess>
+#include <functional>
 #include "ipc/IpcClient.h"
 
 class MainWindow : public QMainWindow {
@@ -16,6 +17,8 @@ private slots:
     void onNavChanged(int row);
     void onIpcConnected();
     void onIpcDisconnected();
+    void openSignIn();
+    void fillAccountPages();
 
 private:
     IpcClient*     m_ipc;
@@ -27,6 +30,12 @@ private:
     void buildSidebar(QWidget* parent);
     void buildPages();
     void applyWindowStyle();
+
+    // Mail, Drive, Calendar and Chat need an account. Signed out, each shows a
+    // "sign in" prompt; the real page is made once there is a key.
+    struct AccountPage { QStackedWidget* holder; std::function<QWidget*()> make; };
+    QList<AccountPage> m_accountPages;
+    QWidget* accountPage(const QString& name, std::function<QWidget*()> make);
 
     struct NavItem { QString icon; QString label; };
     static constexpr int PAGE_DASHBOARD     = 0;

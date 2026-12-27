@@ -13,7 +13,9 @@
 class LoginDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit LoginDialog(ApiClient* api, QWidget* parent = nullptr);
+    // atStartup: the way out reads "use offline" (the local tools work without
+    // an account) rather than "cancel".
+    explicit LoginDialog(ApiClient* api, QWidget* parent = nullptr, bool atStartup = true);
 
 private slots:
     void startBrowserSignIn();
@@ -27,6 +29,7 @@ private:
     enum Page { Start = 0, Waiting = 1, Key = 2 };
 
     ApiClient* m_api;
+    bool       m_atStartup;
 
     QStackedWidget* m_stack;
     QPushButton* m_browserBtn;
