@@ -772,6 +772,7 @@ systemctl restart nftables.service
 expect "the machine's own firewall being loaded again leaves it closed" "$(reaches $OUTSIDE)" no
 run shadow-mode normal
 went "normal mode switches back"
+ending=$said
 expect "the browser is opened as it was installed again" \
     "$(browser_entry) $([[ -e /usr/local/bin/librewolf ]] && echo "a link by its name" || echo "nothing by its name")" \
     "/usr/share/applications/librewolf.desktop nothing by its name"
@@ -793,7 +794,7 @@ expect "and so is USBGuard"                                "$(systemctl is-activ
 # USBGuard leaves the controllers holding back whatever is plugged in. The
 # mode has to undo that, or no USB device would work again until a restart.
 expect "the controllers let new devices in again"          "$(controllers_let_in)" 1
-says "it says that the blocked keyboard stays off"       "$said" '1 USB device that was blocked stays off until it is plugged in again'
+says "it says that the blocked keyboard stays off"       "$ending" '1 USB device that was blocked stays off until it is plugged in again'
 expect "which it does: the mode ending lets nothing in"    "$(usb_state "${blocked:-none}")" "authorized=0, no driver"
 plug_in
 if [[ -n $plugged ]] && within 30 usb_works "$plugged"; then
