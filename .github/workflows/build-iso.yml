@@ -111,6 +111,20 @@ jobs:
               bash /src/shadowos/tests/dns-test.sh
             '
 
+      # shadow-torbrowser downloads the browser when somebody asks for it, and
+      # people rely on what it lets in. Only the Tor Project
+      # can sign a release, so this is tried on the one that is current today,
+      # and then on copies an attacker might offer in its place.
+      - name: Test that Tor Browser is installed only when the Tor Project signed it
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed curl gnupg jq tar xz
+              bash /src/shadowos/tests/torbrowser-test.sh
+            '
+
       # The ISO is some 780 packages, and one connection a mirror dropped while
       # they were downloaded used to end the build. build.sh now fetches them
       # first with fetch-packages.sh, which tries again. This runs that script

@@ -784,6 +784,28 @@ run shadow-vpn up boottest
 expect "a VPN tunnel is refused in this mode"              "$rc $(ip link show dev boottest > /dev/null 2>&1 && echo up || echo none)" "1 none"
 systemctl restart nftables.service
 expect "the machine's own firewall being loaded again leaves it closed" "$(reaches $OUTSIDE)" no
+# Bridges: Tor has to start the program that disguises its traffic, from inside
+# the service it is confined to, and the firewall has to hold as it does. (None
+# of them can be reached from here, so that Tor connects is not shown.)
+torrc() { sha256sum < /etc/tor/torrc; }
+torrc_before=$(torrc)
+disguise() { [[ $(ps -o user= -C lyrebird 2> /dev/null | sort -u) == tor ]]; }
+no_disguise() { ! pgrep -x lyrebird; }
+run shadow-bridges use "192.0.2.1:443; id"
+expect "a line that is not a bridge changes nothing"       "$rc $([[ $(torrc) == "$torrc_before" ]] && echo same || echo changed)" "1 same"
+run shadow-bridges builtin
+went "the bridges that ship with Tor Browser can be switched on"
+expect "all of them"                                       "$(shadow-bridges state)" "built-in obfs4 bridges ($(jq '.bridges.obfs4 | length' /usr/share/shadowos/tor/pt_config.json))"
+if within 60 disguise; then
+    ok "Tor runs the program that disguises them, as its own user"
+else
+    bad "Tor runs the program that disguises them, as its own user" "tor is $(systemctl is-active tor); lyrebird: [$(ps -o user=,pid= -C lyrebird | paste -sd,)]" \
+        "$(journalctl -b -u tor --no-pager -o cat -n 6 | cut -c1-200)"
+fi
+expect "with bridges nothing leaves beside Tor either"     "$(reaches $OUTSIDE) $(shadow-mode check; echo $?)" "no 0"
+run shadow-bridges off
+went "they can be switched off"
+expect "which leaves Tor's settings as they were"          "$([[ $(torrc) == "$torrc_before" ]] && echo same || echo changed) $(within 30 no_disguise && echo stopped || echo running)" "same stopped"
 run shadow-mode normal
 went "normal mode switches back"
 ending=$said
