@@ -607,6 +607,51 @@ run shadow-vpn lock off
 went "lock off opens it"
 expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
 
+# ── Remote help ──────────────────────────────────────────────────────────────
+# shadow-help-me gives somebody this account for a while, over Tor. There is
+# no Tor network here, so the login goes to where the onion service would hand
+# it: the session's own SSH server, inside the machine.
+echo
+echo "Remote help:"
+accepted=$(sshd -G 2>&1)
+expect "the SSH server, if it were on, would take keys only, for any account but root" \
+    "$(grep -cxE '(password|kbdinteractive)authentication no|permitrootlogin no' <<< "$accepted") [$(grep -iE '^allowusers|deprecated|unsupported|bad config' <<< "$accepted" | paste -sd' ')]" "3 []"
+from_outside() { ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' '; }
+own_password=$(getent shadow shadow | cut -d: -f2)
+run env SUDO_USER=shadow shadow-help-me 60
+went "a session opens"
+told=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said")
+one_time=$(grep -oE '\b[A-Z2-7]{4}(-[A-Z2-7]{4}){3}\b' <<< "$told" | head -n 1)
+help_port=$(sed -n 's/^HiddenServicePort 22 127\.0\.0\.1://p' /etc/tor/torrc.d/shadowos-help-me.conf 2> /dev/null)
+expect "with an onion address and a password for the helper" \
+    "$(grep -cE '^ *address +[a-z2-7]{56}\.onion$' <<< "$told") ${#one_time}" "1 19"
+expect "no port is open to the network, and the machine's own SSH server is still off" \
+    "[$(from_outside)] $(systemctl is-active sshd.service 2>&1)" "[] inactive"
+printf '#!/bin/sh\ncat %s\n' "$work/said-over-the-phone" > "$work/askpass"
+chmod 700 "$work/askpass"
+helper() {
+    printf '%s\n' "$2" > "$work/said-over-the-phone"
+    SSH_ASKPASS="$work/askpass" SSH_ASKPASS_REQUIRE=force timeout $((30 * patience)) \
+        ssh -p "${help_port:-1}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+        -o NumberOfPasswordPrompts=1 -o PreferredAuthentications=password "$1@127.0.0.1" id -un < /dev/null 2>&1
+}
+expect "the helper gets in with it"                        "$(helper shadow "$one_time")" shadow
+expect "not with another one, and not as root"             "$(helper shadow AAAA-BBBB-CCCC-DDDD | grep -c 'Permission denied') $(helper root "$one_time" | grep -c 'Permission denied')" "1 1"
+run shadow-help-me-stop
+went "shadow-help-me-stop ends it"
+left_of_it() {
+    ls -d /run/shadow-help-me /etc/tor/torrc.d/shadowos-help-me.conf /var/lib/tor/shadowos-help-me /var/lib/shadowos/help-me.state 2> /dev/null
+    ss -H -ltn "sport = :${help_port:-1}"
+    [[ $(getent shadow shadow | cut -d: -f2) == "$own_password" ]] || echo "the one-time password"
+}
+expect "nothing is left of it, and the account has its own password again" "$(left_of_it | paste -sd' ')" ""
+run env SUDO_USER=shadow shadow-help-me 1
+help_port=$(sed -n 's/^HiddenServicePort 22 127\.0\.0\.1://p' /etc/tor/torrc.d/shadowos-help-me.conf 2> /dev/null)
+nothing_left() { [[ -z $(left_of_it) ]]; }
+expect "a session of one minute is there"                  "$rc $(nothing_left && echo no || echo yes)" "0 yes"
+within 100 nothing_left || true
+expect "and ends by itself"                                "$(left_of_it | paste -sd' ')" ""
+
 # ── USB devices ──────────────────────────────────────────────────────────────
 # The machine has a USB controller with a keyboard on it. For each "plug_in"
 # here, boot-test.sh outside plugs in one more: it watches for the line that

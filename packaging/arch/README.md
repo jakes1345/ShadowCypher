@@ -107,7 +107,7 @@ sudo shadowos-harden undo
 Some of what the ISO does would break a system that was not installed from it:
 
 - **The installer.** `shadowos-install`, `shadowos-install-to-disk`, the polkit action and the "Install ShadowOS" menu entry belong to the live medium.
-- **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-ins** are written for the live session: one allows password logins, the other lets only a user called `shadow` in. `shadowos-harden` is how an installed system gets both.
+- **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-in** takes keys only, which would lock out an admin who logs in with a password. `shadowos-harden` is how a system that was not installed from the ISO gets both; it checks for a key first.
 - **The process limit.** The ISO caps every user at 1024 processes, which a browser and an IDE together can exceed.
 - **`/etc/hostname`.** The ISO's names the live system.
 - **`/usr/local/bin`.** It belongs to the admin of an installed system, so the scripts the ISO keeps there are installed in `/usr/bin`.

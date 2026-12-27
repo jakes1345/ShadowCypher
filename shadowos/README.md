@@ -445,6 +445,12 @@ Limits worth knowing:
 
 The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message (`cat /etc/motd`); `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
 
+## Letting somebody help you
+
+`shadow-help-me` lets somebody you trust log in to this machine for a while: 60 minutes, or the number you give it, up to 240. It starts an SSH server for that alone, which listens inside the machine and is reached through a Tor onion service, so no port is open to the network and your address is not given away. It prints three things to read out to them: the onion address, your user name and a one-time password. They need a machine with Tor.
+
+They get your account, with everything in it, and with the one-time password they can use `sudo` as you can. Until the session ends, that password is also yours, for the screen lock and `sudo`. `shadow-help-me-stop` ends it at once, logs them out and gives you your own password back; so do the end of the time and a restart.
+
 An installed system has no automatic login. Its login screen starts with the name of the account that logged in last, or of the only account there is, and the name can be typed over.
 
 ## Themes and wallpapers

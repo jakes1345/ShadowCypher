@@ -29,19 +29,6 @@ systemctl disable usbguard.service 2>/dev/null || true
 systemctl enable systemd-zram-setup@zram0.service 2>/dev/null || true
 systemctl set-default graphical.target
 
-# ── SSH hardening ─────────────────────────────────────────────────────────────
-mkdir -p /etc/ssh/sshd_config.d
-cat > /etc/ssh/sshd_config.d/99-shadowos-hardening.conf <<'SSHCONF'
-PasswordAuthentication no
-PermitRootLogin no
-PubkeyAuthentication yes
-X11Forwarding no
-AllowTcpForwarding no
-PrintMotd yes
-MaxAuthTries 3
-LoginGraceTime 30
-SSHCONF
-
 # ── OS identity ───────────────────────────────────────────────────────────────
 cat > /etc/lsb-release <<'LSB'
 LSB_VERSION=1.4

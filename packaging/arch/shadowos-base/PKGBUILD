@@ -68,10 +68,11 @@ package() {
     #  - The faillock values are the ISO's. They cannot be installed as
     #    /etc/security/faillock.conf: that file is pam's, and pacman refuses a
     #    package that brings a file another package owns.
-    #  - The sshd settings are written for an installed system. The ISO's own
-    #    drop-ins are for the live session (password logins on, or logins
-    #    limited to the "shadow" user), and a drop-in overrides the admin's
-    #    sshd_config, so those stay on the ISO.
+    #  - The sshd settings take keys only. The ISO has them in place from the
+    #    start, with the server off. On a system with an admin who logs in
+    #    with a password they would lock that admin out, and a drop-in
+    #    overrides sshd_config, so there shadowos-harden applies them, after
+    #    a look for a key.
     install -Dm755 "$startdir/shadowos-harden" "$pkgdir/usr/bin/shadowos-harden"
     install -Dm644 "$AIROOTFS/etc/security/faillock.conf" \
         "$pkgdir/usr/share/shadowos/hardening/faillock.conf"

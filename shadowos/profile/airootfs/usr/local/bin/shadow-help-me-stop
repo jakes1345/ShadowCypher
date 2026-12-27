@@ -13,6 +13,9 @@ set -uo pipefail
 
 HS_DIR=/var/lib/tor/shadowos-help-me
 HS_CONF=/etc/tor/torrc.d/shadowos-help-me.conf
+UNIT=shadow-help-me-sshd.service
+RUN=/run/shadow-help-me
+# What a session of an earlier ShadowOS gave the machine's own SSH server.
 SSHD_OVERRIDE=/etc/ssh/sshd_config.d/99-help-me.conf
 STATE=/var/lib/shadowos/help-me.state
 
@@ -29,7 +32,7 @@ for option in "$@"; do
 done
 say() { (( quiet )) || echo "$@"; }
 
-if [[ ! -e $STATE && ! -e $SSHD_OVERRIDE && ! -e $HS_CONF && ! -e $HS_DIR ]]; then
+if [[ ! -e $STATE && ! -e $SSHD_OVERRIDE && ! -e $HS_CONF && ! -e $HS_DIR && ! -e $RUN ]]; then
     say "No remote-help session is open."
     exit 0
 fi
@@ -51,17 +54,13 @@ if [[ -n $user && $(recorded password_saved) == 1 ]]; then
     fi
 fi
 
-# No more logins: the password rule for sshd and the onion service both go.
+# No more logins: the onion service goes, and the session's SSH server below.
 rm -f "$SSHD_OVERRIDE" "$HS_CONF"
-rm -rf "$HS_DIR"
+rm -rf "$HS_DIR" "$RUN"
 
 if (( ! boot )); then
-    if [[ $(recorded started_sshd) == 1 ]]; then
-        # It was not running before the session; it does not stay on after it.
-        systemctl stop sshd 2> /dev/null || true
-    else
-        systemctl try-reload-or-restart sshd 2> /dev/null || true
-    fi
+    systemctl stop "$UNIT" 2> /dev/null || true
+    systemctl reset-failed "$UNIT" 2> /dev/null || true
     if [[ $(recorded started_tor) == 1 ]]; then
         systemctl stop tor 2> /dev/null || true
     else
