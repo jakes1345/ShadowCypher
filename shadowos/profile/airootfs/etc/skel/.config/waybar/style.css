@@ -172,7 +172,7 @@ window#waybar.empty #window {
 }
 
 #custom-updates.no-updates,
-#custom-updates.offline { color: #484f58; }
+#custom-updates.old { color: #8b949e; }
 #custom-updates.updates { color: #f4a261; }
 #custom-updates.updates.shadowos { color: #00e0a4; }
 

@@ -39,6 +39,10 @@ work=/run/shadowos-boot-test
 air=$(mktemp -d /tmp/shadowos-boot-test.XXXXXX)
 mkdir -p "$work"
 chmod 700 "$work"
+# Every name anything on this machine looks up goes to the resolver on the
+# loopback device. Listened to from here on; read before the test opens
+# anything itself.
+tcpdump -i lo -s 0 -U -w - "dst port 53" > "$air/asked.pcap" 2> /dev/null &
 
 failed=0 total=0
 ok()   { total=$((total + 1)); printf '  ok    %s\n' "$1"; }
@@ -172,6 +176,10 @@ expect "what was taken off for want of a use is not back" \
     "$(pacman -Qq flatpak qt5-base qt6-webengine smbclient fail2ban iwd secure-delete 2> /dev/null | paste -sd' ')" ""
 expect "nothing is set to download software by itself" \
     "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v pip pip3 2> /dev/null | wc -l)" "0 0"
+# What stays on the machine: old temporary files, the index of the manual, and
+# a look at the password files.
+expect "no timer runs that would contact anybody" \
+    "$(systemctl list-timers --all --no-legend 2> /dev/null | grep -oE '[^ ]+\.timer' | grep -vxE 'systemd-tmpfiles-clean\.timer|man-db\.timer|shadow\.timer' | sort -u | paste -sd' ')" ""
 
 # ── Its hardening ────────────────────────────────────────────────────────────
 echo
@@ -489,6 +497,18 @@ browser_trouble() {
     printf '%s\n' "it runs [$(way "$1")]; processes: [$(browser | paste -sd' ')]" \
         "$(grep -a 'apparmor="DENIED"' /var/log/audit/audit.log 2> /dev/null | grep -i librewolf | tail -n 2 | cut -c1-230)"
 }
+# Nobody has done anything yet but log in, and the bar is up, which is where
+# something once asked shadowcypher.site and an Arch mirror every quarter of
+# an hour. The test's own lookup shows that it was listening.
+bar() { pgrep -u shadow -x waybar; }
+within 60 bar || true
+sleep 5
+getent hosts listening.invalid > /dev/null 2>&1
+looked_up() { tshark -r "$air/asked.pcap" -Y 'dns.flags.response == 0' -T fields -e dns.qry.name 2> /dev/null | sort -u; }
+heard_own() { looked_up | grep -x listening.invalid; }
+within 20 heard_own || true
+expect "left alone, the machine looks up nothing but a time server" \
+    "$(looked_up | grep -c -x listening.invalid) [$(looked_up | grep -vxE 'listening\.invalid|([0-3]\.)?arch\.pool\.ntp\.org' | paste -sd' ')]" "1 []"
 for how in key launcher link; do
     if opens "$how"; then ok "the browser opens ($how)"; else bad "the browser opens ($how)" "$(browser_trouble "$how")"; fi
     close_browser
