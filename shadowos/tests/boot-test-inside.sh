@@ -781,9 +781,9 @@ no_wifi() { [[ -z $(wifi_ifaces) ]]; }
 # The addresses the adapters were made with. The simulated ones have three each.
 built_in() { cat /sys/class/ieee80211/*/addresses 2> /dev/null | sort -u; }
 address() { cat "/sys/class/net/$1/address" 2> /dev/null; }
-# plug_in <how many> [option of the module...]: and listen from then on.
+# add_radios <how many> [option of the module...]: and listen from then on.
 plugged_in=0
-plug_in() {
+add_radios() {
     local radios=$1
     shift
     plugged_in=$((plugged_in + 1))
@@ -792,7 +792,7 @@ plug_in() {
     tcpdump -i hwsim0 -s 0 -U -w - > "$air/$plugged_in.pcap" 2> /dev/null &
     built_in >> "$work/built-in"
 }
-unplug() { rmmod mac80211_hwsim 2> /dev/null; within 10 no_wifi || true; }
+remove_radios() { rmmod mac80211_hwsim 2> /dev/null; within 10 no_wifi || true; }
 
 # Plugged in while ShadowOS runs, as a USB adapter is, again and again: one,
 # and two at the same moment; and of both kinds there are, those with a
@@ -801,7 +801,7 @@ stuck="" shown=""
 for round in 1 2; do
     for kind in "1 support_p2p_device=1" "1 support_p2p_device=0" "2 support_p2p_device=1" "2 support_p2p_device=0"; do
         read -r radios option <<< "$kind"
-        plug_in "$radios" "$option"
+        add_radios "$radios" "$option"
         if within 30 taken_up "$radios"; then
             for dev in $(wifi_ifaces); do
                 grep -qxF "$(address "$dev")" <<< "$(built_in)" && shown+=" $dev:$(address "$dev")"
@@ -811,7 +811,7 @@ for round in 1 2; do
         else
             stuck+=" [round $round, $kind: $(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | paste -sd' '), interfaces $(wifi_ifaces | paste -sd' ')]"
         fi
-        unplug
+        remove_radios
     done
 done
 expect "adapters plugged in while it runs are taken up, one or two at a time ($plugged_in times)" "${stuck# }" ""
@@ -820,7 +820,7 @@ expect "none of them shows the hardware address it was made with" "${shown# }" "
 # Two adapters from here on. One is the test bench's access point, with a
 # DHCP server behind it (systemd-networkd, which is on the image and otherwise
 # not used); the other is the machine's, used the way a person uses one.
-plug_in 2
+add_radios 2
 if within 60 taken_up 2; then
     ap=$(wifi_ifaces | head -n 1)
     sta=$(wifi_ifaces | tail -n 1)
@@ -1001,7 +1001,7 @@ EOF
     rm -f /run/systemd/network/10-boot-test-ap.network
     systemctl stop systemd-networkd systemd-networkd.socket 2> /dev/null
 fi
-unplug
+remove_radios
 wait_for_listeners() { ! pgrep -f 'tcpdump -i hwsim0' > /dev/null; }
 within 10 wait_for_listeners || true
 
