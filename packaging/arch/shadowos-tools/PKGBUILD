@@ -13,7 +13,8 @@ depends=(
     'shadowos-tor-transports'   # shadow-bridges: lyrebird (obfs4) and the built-in bridge list
     'gnupg' 'tar' 'xz'  # shadow-torbrowser checks the Tor Project's signature, then unpacks
     'pacman-contrib'    # checkupdates: shadow-update, shadow-update-count
-    'jq'                # shadow-score, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn
+    'jq'                # shadow-leak-test, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn
+    'bind'              # dig: shadow-leak-test asks who answers name lookups
     'sudo'              # shadow-mode, shadow-update and others run their privileged steps through it
 )
 optdepends=(

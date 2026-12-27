@@ -1,68 +1,160 @@
 #!/usr/bin/env bash
-# shadow-leak-test — verify nothing's leaking your real identity.
-# Checks public IP, DNS server, WebRTC, IPv6, and torcheck.
-set -e
+# shadow-leak-test — what this machine gives away about you, measured now.
+#
+#   shadow-leak-test            measure it on this machine
+#   shadow-leak-test --online   also ask the Tor Project's check page which
+#                               address it sees
+#
+# In privacy and ghost mode the check page is asked either way: the question
+# goes through Tor. In the other modes it would see your own address, so it is
+# asked only when you say --online.
+#
+# Each line is something that was tried or read just now, not a setting that
+# is meant to see to it:
+#   ✓  tried, and it gives nothing away
+#   ✗  it gives something away
+#   ?  it could not be told, and why
+# Ends with 0 when nothing was found that gives you away, and 1 when something
+# was.
+set -uo pipefail
 
-TEAL='\033[38;2;0;224;164m'
-RED='\033[38;2;255;107;107m'
-YELLOW='\033[38;2;255;200;87m'
-DIM='\033[2m'
-BOLD='\033[1m'
-RESET='\033[0m'
+TEAL=$'\e[38;2;0;224;164m'; RED=$'\e[38;2;255;107;107m'; YELLOW=$'\e[38;2;255;200;87m'
+DIM=$'\e[2m'; BOLD=$'\e[1m'; RESET=$'\e[0m'
+[[ -t 1 || -n ${FORCE_COLOR:-} ]] || { TEAL=""; RED=""; YELLOW=""; DIM=""; BOLD=""; RESET=""; }
 
-echo -e "${BOLD}ShadowOS  ·  leak surface check${RESET}"
+online=0
+case ${1:-} in
+    "") ;;
+    --online) online=1 ;;
+    -h | --help) sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) echo "usage: shadow-leak-test [--online]" >&2; exit 2 ;;
+esac
+
+leaks=0 unsure=0
+good()   { echo "  ${TEAL}✓${RESET} $1"; }
+leak()   { leaks=$((leaks + 1)); echo "  ${RED}✗${RESET} $1"; shift; for more in "$@"; do echo "      $more"; done; }
+cannot() { unsure=$((unsure + 1)); echo "  ${YELLOW}?${RESET} $1"; shift; for more in "$@"; do echo "      $more"; done; }
+note()   { echo "    ${DIM}$1${RESET}"; }
+
+mode=$({ tr -d '[:space:]' < /var/lib/shadowos/current-mode; } 2> /dev/null)
+mode=${mode:-normal}
+case $mode in privacy | ghost) tor_mode=1 ;; *) tor_mode=0 ;; esac
+
+echo "${BOLD}What this machine gives away, in $mode mode${RESET}"
+
+# ── What leaves the machine ──────────────────────────────────────────────────
 echo
-
-# --- Public IP ---
-echo -e "${TEAL}▸${RESET} public IP"
-ip4=$(curl -fsSL --max-time 6 https://api.ipify.org 2>/dev/null || echo "?")
-ip6=$(curl -fsSL --max-time 6 https://api64.ipify.org 2>/dev/null || echo "?")
-echo "    v4: $ip4"
-echo "    v6: $ip6"
-[[ "$ip6" != "?" && "$ip6" != "$ip4" ]] && echo -e "    ${YELLOW}⚠ ipv6 reachable — disable if you want a single egress identity${RESET}"
-
-# --- Geo ---
-echo
-echo -e "${TEAL}▸${RESET} geolocation"
-geo=$(curl -fsSL --max-time 6 "https://ipapi.co/$ip4/json/" 2>/dev/null || echo "{}")
-echo "    $(echo "$geo" | jq -r '"\(.city // "?"), \(.region // "?") — \(.country_name // "?") · \(.org // "?")"' 2>/dev/null)"
-
-# --- Tor check ---
-echo
-echo -e "${TEAL}▸${RESET} tor"
-torcheck=$(curl -fsSL --max-time 8 https://check.torproject.org/api/ip 2>/dev/null || echo "{}")
-istor=$(echo "$torcheck" | jq -r '.IsTor // false' 2>/dev/null)
-if [[ "$istor" == "true" ]]; then
-    echo -e "    ${TEAL}✓${RESET} traffic exits via Tor"
+echo "Connections"
+if (( tor_mode )); then
+    # shadow-mode check tries to send a packet past Tor.
+    if shadow-mode check; then
+        good "nothing leaves except through Tor: a test packet was refused"
+    else
+        leak "a test packet left this machine without Tor" \
+            "The mode says $mode, but its firewall is not there. Load it again: shadow-mode $mode"
+    fi
 else
-    echo -e "    ${YELLOW}⚠${RESET} not routed through Tor (use ${BOLD}shadow-mode privacy${RESET} or ${BOLD}shadow-mode ghost${RESET})"
+    note "Websites and your internet provider see your own address in this mode."
+    note "Through Tor: SUPER+M, and pick privacy or ghost."
 fi
 
-# --- DNS resolver ---
-echo
-echo -e "${TEAL}▸${RESET} DNS resolver"
-resolver=$(getent hosts shadowos-leak-canary.invalid 2>&1 | head -1 || true)
-sysres=$(grep -E "^nameserver" /etc/resolv.conf 2>/dev/null | awk '{print $2}' | tr '\n' ' ')
-echo "    /etc/resolv.conf nameserver(s): ${sysres:-unset}"
-if systemctl is-active --quiet dnscrypt-proxy 2>/dev/null; then
-    echo -e "    ${TEAL}✓${RESET} dnscrypt-proxy active"
-else
-    echo -e "    ${YELLOW}⚠${RESET} dnscrypt-proxy inactive — your queries are plaintext"
+# ── What the other side sees ─────────────────────────────────────────────────
+if (( tor_mode || online )); then
+    seen=$(curl -fsS --max-time 25 https://check.torproject.org/api/ip 2> /dev/null)
+    address=$(jq -r '.IP // empty' <<< "${seen:-null}" 2> /dev/null)
+    by_tor=$(jq -r '.IsTor // false' <<< "${seen:-null}" 2> /dev/null)
+    if [[ -z $address ]]; then
+        cannot "the Tor Project's check page did not answer" \
+            "$( (( tor_mode )) && echo "Tor may still be connecting: journalctl -fu tor" || echo "Is there a network?")"
+    elif [[ $by_tor == true ]]; then
+        good "websites see a Tor relay's address, not yours: $address"
+    elif (( tor_mode )); then
+        leak "websites see $address, which is not a Tor relay's"
+    else
+        note "Websites see this address: $address"
+    fi
 fi
 
-# --- WebRTC ---
+# ── Who is asked for names ───────────────────────────────────────────────────
 echo
-echo -e "${TEAL}▸${RESET} WebRTC (browser-level leak)"
-echo -e "    ${DIM}firefox is hardened via /etc/skel/.mozilla/.../user.js (media.peerconnection.enabled=false)${RESET}"
+echo "Name lookups (DNS)"
+if (( tor_mode )); then
+    # An address where nobody answers questions. In these modes the firewall
+    # hands every lookup to Tor, whoever it was meant for, so an answer from
+    # there can only have come from Tor.
+    if [[ -n $(dig +short +time=12 +tries=1 @192.0.2.1 check.torproject.org A 2> /dev/null | grep -E '^[0-9.]+$') ]]; then
+        good "lookups go to Tor, whichever resolver a program asks"
+    else
+        cannot "Tor did not answer a lookup" "It may still be connecting: journalctl -fu tor"
+    fi
+else
+    asked=$(awk '$1 == "nameserver" { print $2; exit }' /etc/resolv.conf 2> /dev/null)
+    # Quad9 answers this name with the way the question reached it.
+    how=$(dig +short +time=6 +tries=2 TXT proto.on.quad9.net. 2> /dev/null | tr -d '".' | head -n 1)
+    case "$asked $how" in
+        127.*\ do53* | ::1\ do53*) leak "lookups go out unencrypted ($how)" "Whoever runs the network can read which sites you look up." ;;
+        127.*\ ?* | ::1\ ?*) good "lookups go out encrypted, to Quad9 ($how)" ;;
+        127.*\  | ::1\ ) cannot "nobody answered a lookup" "Is there a network? systemctl status dnscrypt-proxy" ;;
+        \ *) leak "no resolver is set (/etc/resolv.conf)" ;;
+        *) cannot "lookups go to $asked, which is not this machine's own encrypted resolver" \
+            "Right for a VPN that brings its own; otherwise whoever runs $asked can read them." ;;
+    esac
+fi
 
-# --- Interfaces ---
+# ── What the local network sees ──────────────────────────────────────────────
 echo
-echo -e "${TEAL}▸${RESET} interfaces"
-for iface in $(ls /sys/class/net/ | grep -v lo); do
-    addr=$(cat "/sys/class/net/$iface/address" 2>/dev/null)
-    state=$(cat "/sys/class/net/$iface/operstate" 2>/dev/null)
-    echo "    $iface  $addr  ($state)"
+echo "Hardware addresses"
+cards=0
+for card in /sys/class/net/*; do
+    # Cards, not tunnels and bridges and the loopback device.
+    [[ -e $card/device || -e $card/phy80211 ]] || continue
+    name=${card##*/}
+    now=$(< "$card/address")
+    cards=$((cards + 1))
+    if [[ -r $card/phy80211/addresses ]]; then
+        own=$(< "$card/phy80211/addresses")
+    else
+        # ip names the address a card was made with when it shows another.
+        own=$(ip -o link show dev "$name" 2> /dev/null | sed -n 's/.* permaddr \([0-9a-f:]*\).*/\1/p')
+        # An address with this bit set was not given to it by its maker.
+        [[ -n $own ]] || (( 0x${now:0:2} & 2 )) || own=$now
+    fi
+    if grep -qxF "$now" <<< "$own"; then
+        leak "$name shows the address it was made with: $now" \
+            "It is the same on every network. A new one: reconnect, or shadow-mode $mode"
+    else
+        good "$name shows a made-up address: $now"
+    fi
 done
+(( cards )) || note "No network card found."
+
+# ── The browser ──────────────────────────────────────────────────────────────
+if (( tor_mode )); then
+    outside=""
+    for pid in $(pgrep -u "$(id -u)" -x 'librewolf|firefox|chromium' 2> /dev/null); do
+        # One in the sandbox has a filesystem of its own.
+        [[ $(readlink "/proc/$pid/ns/mnt" 2> /dev/null) == "$(readlink "/proc/$$/ns/mnt")" ]] && outside=$(< "/proc/$pid/comm")
+    done
+    if [[ -n $outside ]]; then
+        echo
+        echo "Browser"
+        leak "$outside is open outside its sandbox, and can read your files" "Close it and open it again."
+    fi
+fi
 
 echo
-echo -e "${DIM}done.${RESET}"
+if (( leaks )); then
+    echo "${BOLD}${RED}$leaks found that give you away.${RESET}"
+    exit 1
+fi
+if (( unsure )); then
+    echo "${BOLD}Nothing found that gives you away, but $unsure could not be told.${RESET}"
+elif (( tor_mode )); then
+    echo "${BOLD}${TEAL}Nothing found that gives you away.${RESET}"
+else
+    echo "${BOLD}Nothing found beyond what this mode gives away.${RESET}"
+fi
+if (( tor_mode )); then
+    note "What you type into a website, and an account you sign in to, tell it who you are in any mode."
+fi
+exit 0

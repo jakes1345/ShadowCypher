@@ -132,12 +132,6 @@ Include = /etc/pacman.d/shadowos-mirrorlist
 PACMANCONF
 fi
 
-# ── Apparmor profiles ─────────────────────────────────────────────────────────
-if command -v aa-enforce >/dev/null 2>&1; then
-    aa-enforce /etc/apparmor.d/usr.bin.librewolf 2>/dev/null || true
-    aa-enforce /etc/apparmor.d/usr.bin.signal-desktop 2>/dev/null || true
-fi
-
 # ── Initial mode = normal ─────────────────────────────────────────────────────
 /etc/shadowos/modes/normal/apply.sh 2>/dev/null || true
 mkdir -p /var/lib/shadowos
@@ -163,7 +157,7 @@ cat > /etc/motd <<MOTD
   Quick reference:
    shadow-mode <name>    switch mode: normal | privacy | ghost | dev | gaming
    shadow-help-me [min]  SSH over Tor .onion for remote access
-   shadow-leak-test      verify no identity leaks
+   shadow-leak-test      what this machine gives away about you, measured now
    shadow-update         update packages (respects current mode)
    shadowos-diag         bundle system logs for debugging
    shadowos-install      install ShadowOS to disk
