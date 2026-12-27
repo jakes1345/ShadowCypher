@@ -87,7 +87,7 @@ This adds the `[shadowos]` repo to pacman and installs `shadowos-meta` which pul
 
 ## Default credentials
 
-The live system's user is `shadow`. Its password is made up at random when the ISO is built, so no two builds share one. `cat /etc/motd` shows it: you need it for `sudo`, and to unlock the screen if it locks. Root has no password and cannot log in.
+The live system's user is `shadow`. Its password is made up at every start, and the welcome guide shows it. You need it for `sudo`, and to unlock the screen if it locks: write it down, or look it up again with `Super + I`, "Password of this live session". Root has no password and cannot log in.
 
 None of this reaches an installed system. The installer leaves the live account behind and creates the account you choose, with the password you choose.
 

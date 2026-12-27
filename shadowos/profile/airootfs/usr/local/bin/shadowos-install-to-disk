@@ -58,6 +58,9 @@ STEPS=9
 LIVE_ONLY=(
     /etc/shadowos/live-iso
     /etc/shadowos/live-password
+    /etc/systemd/system/shadowos-live-password.service
+    /etc/systemd/system/multi-user.target.wants/shadowos-live-password.service
+    /usr/local/bin/shadowos-live-password
     /etc/sddm.conf.d/live-autologin.conf
     /etc/polkit-1/rules.d/48-shadowos-live.rules
     /usr/share/polkit-1/actions/org.shadowcypher.installer.policy

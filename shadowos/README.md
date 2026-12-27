@@ -441,7 +441,7 @@ Limits worth knowing:
 
 ## Live session login
 
-The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is generated randomly when the image is built, saved in `/etc/shadowos/live-password` and shown in the login message (`cat /etc/motd`); `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
+The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is made up at every start, so nobody else with a copy of the same ISO knows it. The welcome guide shows it, and the settings (`Super+I`) and `/etc/shadowos/live-password` again later; `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
 
 ## Letting somebody help you
 

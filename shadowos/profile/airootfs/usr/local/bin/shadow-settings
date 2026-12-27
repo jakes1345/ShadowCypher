@@ -23,6 +23,7 @@ entries=(
 )
 # The installer is part of the live medium only.
 if command -v shadowos-install >/dev/null && [[ -e /etc/shadowos/live-iso ]]; then
+    entries+=("Password of this live session")
     entries+=("Install ShadowOS to disk")
 fi
 
@@ -94,6 +95,9 @@ case "$pick" in
         ;;
     "Welcome guide")
         exec /usr/local/bin/shadowos-welcome --again
+        ;;
+    "Password of this live session")
+        run_term "password" "cat /etc/shadowos/live-password"
         ;;
     "Install ShadowOS to disk")
         exec shadowos-install

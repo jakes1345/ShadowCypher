@@ -72,13 +72,10 @@ fi
 # ── Live user ─────────────────────────────────────────────────────────────────
 useradd -m -G wheel,audio,video,storage,network -s /usr/bin/zsh shadow || true
 
-# Random live password
-LIVE_PASS=$(cat /proc/sys/kernel/random/uuid | tr -d '-' | head -c 16)
-echo "shadow:${LIVE_PASS}" | chpasswd
+# It has no password in the image, and nobody can use one to log in, until the
+# live system starts and makes one up (shadowos-live-password.service).
 passwd -l root
 mkdir -p /etc/shadowos
-echo "$LIVE_PASS" > /etc/shadowos/live-password
-chmod 600 /etc/shadowos/live-password
 chage -M 99999 -E -1 -I -1 shadow 2>/dev/null || true
 echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/wheel
 
@@ -132,12 +129,11 @@ sed -i 's/Arch Linux/ShadowOS/g' /etc/issue || true
 echo "ShadowOS \\r (\\l)" > /etc/issue
 
 # ── MOTD ─────────────────────────────────────────────────────────────────────
-LIVE_PASS_SHOW=$(cat /etc/shadowos/live-password 2>/dev/null || echo "(see /etc/shadowos/live-password)")
 cat > /etc/motd <<MOTD
 
   ShadowOS 3.0.0 — LIVE SESSION
   ─────────────────────────────────────────────
-   User: shadow   Password: ${LIVE_PASS_SHOW}
+   User: shadow   Password: new at every start, in /etc/shadowos/live-password
    SSH: key-only (add pubkey → ~/.ssh/authorized_keys)
 
   Quick reference:

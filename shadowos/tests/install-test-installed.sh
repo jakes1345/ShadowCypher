@@ -145,6 +145,7 @@ echo "Nothing of the live session is left:"
 expect "the live account does not exist"                   "$(getent passwd shadow | wc -l) $(there /home/shadow)" "0 no"
 left=""
 for path in /etc/shadowos/live-iso /etc/shadowos/live-password \
+            /etc/systemd/system/shadowos-live-password.service /usr/local/bin/shadowos-live-password \
             /etc/sddm.conf.d/live-autologin.conf /etc/polkit-1/rules.d/48-shadowos-live.rules \
             /usr/local/bin/shadowos-install /usr/local/bin/shadowos-installer /usr/local/bin/shadowos-install-to-disk \
             /usr/share/applications/install-shadowos.desktop /usr/share/polkit-1/actions/org.shadowcypher.installer.policy; do

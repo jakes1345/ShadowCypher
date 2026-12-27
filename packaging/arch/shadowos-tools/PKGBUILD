@@ -43,6 +43,7 @@ sha256sums=()
 _live_only=(
     shadowos-install            # starts the installer, which only the ISO has
     shadowos-install-to-disk    # the installer itself: copies the live image to a disk
+    shadowos-live-password      # makes up the live account's password at every start
 )
 # Programs an older build.sh compiled into the checkout, beside the scripts. A
 # checkout an ISO was built in then may still have them, and they are not this

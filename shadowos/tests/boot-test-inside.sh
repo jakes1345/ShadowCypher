@@ -231,6 +231,14 @@ else
 fi
 
 expect "root cannot log in with a password"                "$(passwd -S root 2> /dev/null | awk '{ print $2 }')" L
+# The live account's password is made up at every start. One in the image would
+# be the same for everybody who has a copy of it.
+image=/run/archiso/airootfs
+expect "the image holds no password for the live account"  "$(awk -F: '$1 == "shadow" { print ($2 ~ /^[!*]/ ? "locked" : "has one") }' "$image/etc/shadow" 2>&1) $([[ -e $image/etc/shadowos/live-password ]] && echo "and a file with it" || echo "and no file")" "locked and no file"
+live_password=$(cat /etc/shadowos/live-password 2> /dev/null)
+expect "this start made one up, which only that account can read, and sudo takes it" \
+    "$([[ $live_password =~ ^[a-z]{12}$ ]] && echo "12 letters" || echo "[$live_password]") $(stat -c '%U %a' /etc/shadowos/live-password 2>&1) $(sudo -u shadow sudo -k -S -p '' id -u <<< "$live_password" 2>&1 | tail -n 1)" \
+    "12 letters shadow 400 0"
 listening=$(ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' ')
 expect "nothing listens for connections from other machines" "$listening" ""
 # The kernel zeroes memory the moment it is released, so what a closed program

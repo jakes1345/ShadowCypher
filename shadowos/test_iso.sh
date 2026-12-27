@@ -459,6 +459,9 @@ do
 done
 # Each of these exists on the live medium only; the installer has to know.
 for f in \
+  /etc/shadowos/live-password \
+  /usr/local/bin/shadowos-live-password \
+  /etc/systemd/system/shadowos-live-password.service \
   /etc/sddm.conf.d/live-autologin.conf \
   /etc/polkit-1/rules.d/48-shadowos-live.rules \
   /usr/share/applications/install-shadowos.desktop
