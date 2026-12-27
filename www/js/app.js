@@ -690,13 +690,13 @@
                 cliPrint('Checkout canceled.', 'var(--warning)');
                 history.replaceState(null, '', window.location.pathname);
             }
-            // Deep-link: ?nav=mail or ?nav=chat (used by push notifications)
+            // Deep-link: ?nav=<page> (mail, chat, pricing, account, … — push
+            // notifications and the homepage's plan buttons use it). The
+            // DOMContentLoaded handler above already opened the page; this
+            // makes sure it is still showing after sign-in, then tidies the URL.
             const navParam = params.get('nav');
-            if (navParam === 'mail') {
-                navTo('mail', document.getElementById('nav-mail'));
-                history.replaceState(null, '', window.location.pathname);
-            } else if (navParam === 'chat') {
-                navTo('chat', document.getElementById('nav-chat'));
+            if (navParam && document.getElementById('page-' + navParam)) {
+                navTo(navParam, document.getElementById('nav-' + navParam));
                 history.replaceState(null, '', window.location.pathname);
             }
             // Poll unread count when logged in
