@@ -13,7 +13,8 @@
 #   - Wi-Fi, on simulated adapters and an access point: an adapter plugged in
 #     is taken up, joining works, nothing goes out on the air with the address
 #     an adapter was made with or with an ID made from it, the machine's name
-#     is not sent, the addresses are new each time, and ghost mode forgets a
+#     is not sent, the addresses and the ID it gives when it asks for IPv6
+#     settings are new each time, and ghost mode forgets a
 #     network joined while it lasts;
 #   - a USB device plugged in works, except while privacy mode is on: then it
 #     is blocked, and stays blocked.
@@ -315,29 +316,6 @@ if within 30 temporary; then ok "and a temporary one, for connections out"; else
 router=$(ip -6 route show default dev "$wired" 2> /dev/null | awk '{ print $3; exit }')
 expect "which reach the network's router" \
     "$([[ -n $router ]] && ping -6 -c 1 -W $(( 3 * patience )) -I "$wired" "$router" > /dev/null 2>&1 && echo reached || echo "router [$router] not reached")" reached
-# A network may hand out IPv6 settings to whoever asks (DHCPv6; the test's
-# offers it), and who asks gives an ID. NetworkManager's own choice is one made
-# from the machine's ID, the same on every network for good. So the connection
-# comes up twice, and the test looks at what was asked with.
-asked_with() {
-    local capture
-    tcpdump -i "$wired" -s 0 -U -w - "udp dst port 547" > "$air/dhcpv6.pcap" 2> /dev/null &
-    capture=$!
-    sleep 1
-    nmcli -w $(( 60 * patience )) connection up "$(nmcli -g GENERAL.CONNECTION device show "$wired" 2> /dev/null)" > /dev/null 2>&1
-    has_asked() { [[ -n $(tshark -r "$air/dhcpv6.pcap" -T fields -e dhcpv6.duid.bytes 2> /dev/null) ]]; }
-    within 30 has_asked || true
-    kill "$capture" 2> /dev/null
-    wait "$capture" 2> /dev/null
-    tshark -r "$air/dhcpv6.pcap" -T fields -e dhcpv6.duid.bytes 2> /dev/null | tail -n 1
-}
-once=$(asked_with)
-again=$(asked_with)
-if [[ -n $once && -n $again && $once != "$again" ]]; then
-    ok "asking for IPv6 settings, it gives a new ID each time"
-else
-    bad "asking for IPv6 settings, it gives a new ID each time" "[$once] then [$again]"
-fi
 
 # ── The desktop ──────────────────────────────────────────────────────────────
 echo
@@ -863,7 +841,7 @@ if [[ -n $sta ]]; then
             nmcli connection delete bt-ap > /dev/null 2>&1
             nmcli connection add save no type wifi ifname "$ap" con-name bt-ap autoconnect no ssid "$1" mode ap \
                 wifi.band bg wifi.channel 1 wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk" \
-                ipv4.method manual ipv4.addresses 10.77.0.1/24 ipv6.method disabled > /dev/null 2>&1 \
+                ipv4.method manual ipv4.addresses 10.77.0.1/24 ipv6.method link-local > /dev/null 2>&1 \
                 && nmcli -w $(( 60 * patience )) connection up bt-ap > /dev/null 2>&1
             within 10 ap_started && return 0
         done
@@ -886,11 +864,39 @@ if [[ -n $sta ]]; then
     known() { nmcli -t -f NAME connection show 2> /dev/null | grep -cxF -- "$1"; }
     ap_up shadowtest
     mkdir -p /run/systemd/network
-    printf '[Match]\nName=%s\n[Network]\nAddress=10.77.0.1/24\nDHCPServer=yes\nConfigureWithoutCarrier=yes\n[DHCPServer]\nPoolOffset=10\nPoolSize=20\nEmitDNS=no\nEmitRouter=no\n' \
-        "$ap" > /run/systemd/network/10-boot-test-ap.network
+    # It offers IPv6 as well, and says that there are more settings to ask for
+    # (DHCPv6).
+    cat > /run/systemd/network/10-boot-test-ap.network << EOF
+[Match]
+Name=$ap
+[Network]
+Address=10.77.0.1/24
+DHCPServer=yes
+ConfigureWithoutCarrier=yes
+IPv6SendRA=yes
+[DHCPServer]
+PoolOffset=10
+PoolSize=20
+EmitDNS=no
+EmitRouter=no
+[IPv6SendRA]
+OtherInformation=yes
+RouterLifetimeSec=0
+EmitDNS=no
+[IPv6Prefix]
+Prefix=fd77::/64
+EOF
     systemctl start systemd-networkd 2> /dev/null
     # The access point's DHCP server runs on this machine, behind its firewall.
     nft insert rule inet shadowos input iifname "$ap" udp dport 67 accept 2> /dev/null
+
+    # Who asks for IPv6 settings gives an ID. NetworkManager's own choice is one
+    # made from the machine's ID, the same on every network for good.
+    # listen_v6 <name>, then asked_with <name>: the ID given since.
+    listen_v6() { tcpdump -i "$ap" -s 0 -U -w - "udp dst port 547" > "$air/dhcpv6-$1.pcap" 2> /dev/null & }
+    ids_given() { tshark -r "$air/dhcpv6-$1.pcap" -T fields -e dhcpv6.duid.bytes 2> /dev/null | grep . | sort -u; }
+    asked_with() { within 20 ids_given "$1" || true; ids_given "$1" | paste -sd' '; }
+    listen_v6 first
 
     tcpdump -i "$ap" -n -vvv -l -U "udp dst port 67" > "$work/wifi-dhcp.txt" 2>&1 &
     capture=$!
@@ -920,11 +926,14 @@ if [[ -n $sta ]]; then
     has_link_local() { [[ -n $(link_local_of "$sta") ]]; }
     within 30 has_link_local || true
     first=$(link_local_of "$sta")
+    first_id=$(asked_with first)
     nmcli device disconnect "$sta" > /dev/null 2>&1
+    listen_v6 second
     run nmcli -w $(( 90 * patience )) connection up shadowtest
     within 30 has_link_local || true
     second=$(link_local_of "$sta")
     second_seen=$(seen_by_ap)
+    second_id=$(asked_with second)
     if [[ -n $first && -n $second && $first != "$second" ]]; then
         ok "joined again, it has a new IPv6 link-local address"
     else
@@ -935,6 +944,12 @@ if [[ -n $sta ]]; then
         ok "and a new hardware address: the network cannot tell that it was there before"
     else
         bad "and a new hardware address: the network cannot tell that it was there before" "[$first_seen] then [$second_seen]"
+    fi
+
+    if [[ -n $first_id && -n $second_id && $first_id != "$second_id" ]]; then
+        ok "asking for IPv6 settings, it gives a new ID each time"
+    else
+        bad "asking for IPv6 settings, it gives a new ID each time" "[$first_id] then [$second_id]"
     fi
 
     # The README's way to let one network know the machine again.
