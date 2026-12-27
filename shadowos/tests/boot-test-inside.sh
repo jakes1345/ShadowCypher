@@ -816,6 +816,19 @@ for round in 1 2; do
 done
 expect "adapters plugged in while it runs are taken up, one or two at a time ($plugged_in times)" "${stuck# }" ""
 expect "none of them shows the hardware address it was made with" "${shown# }" ""
+# An adapter that is there before Wi-Fi starts, as a built-in one is at boot.
+add_radios 1 support_p2p_device=0
+within 30 taken_up 1 || true
+run systemctl restart wpa_supplicant.service
+sleep 1
+if (( rc == 0 )) && within 60 taken_up 1; then
+    ok "one that is there when Wi-Fi starts is taken up too"
+    sleep 2
+else
+    bad "one that is there when Wi-Fi starts is taken up too" "restarting it ended with $rc: ${said:-nothing said}" \
+        "$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | paste -sd' ')"
+fi
+remove_radios
 
 # Two adapters from here on. One is the test bench's access point, with a
 # DHCP server behind it (systemd-networkd, which is on the image and otherwise
@@ -1016,14 +1029,13 @@ else
         "$(awk '{ print $2 }' <<< "$senders" | grep -xFf "$work/built-in" | paste -sd' ')" ""
 fi
 # A scan can carry an offer to pair with phones and printers, and that offer an
-# ID. One that is there again after the address has changed says that this is
-# the same machine, whatever its address.
+# ID, which says that this is the same machine whatever its address. None may.
 scans=$(for heard in "$air"/[0-9]*.pcap; do tshark -r "$heard" -Y 'wlan.fc.type_subtype == 4' -T fields -e wps.uuid_e -e wlan.sa 2> /dev/null; done)
 if [[ -z $scans ]]; then
-    bad "nor did a scan carry an ID that outlives the address" "no scan was heard, so there is nothing to go by"
+    bad "nor did any scan carry an ID" "no scan was heard, so there is nothing to go by"
 else
-    expect "nor did a scan carry an ID that outlives the address ($(wc -l <<< "$scans") scans from $(awk '{ print $NF }' <<< "$scans" | sort -u | wc -l) addresses heard)" \
-        "$(awk 'NF > 1' <<< "$scans" | sort -u | awk '{ n[$1]++ } END { for (id in n) if (n[id] > 1) print id " with " n[id] " addresses" }' | paste -sd';')" ""
+    expect "nor did any scan carry an ID ($(wc -l <<< "$scans") scans from $(awk '{ print $NF }' <<< "$scans" | sort -u | wc -l) addresses heard)" \
+        "$(awk 'NF > 1 { n[$1]++ } END { for (id in n) print id " in " n[id] " scans" }' <<< "$scans" | paste -sd';')" ""
 fi
 rm -rf "$air"
 

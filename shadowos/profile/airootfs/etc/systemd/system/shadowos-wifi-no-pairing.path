@@ -1,7 +1,0 @@
-# Started by wpa_supplicant.service (its drop-in shadowos.conf says what for).
-# wpa_supplicant makes a socket here for every adapter it is given.
-[Unit]
-Description=Wi-Fi adapters handed to wpa_supplicant
-
-[Path]
-PathChanged=/run/wpa_supplicant

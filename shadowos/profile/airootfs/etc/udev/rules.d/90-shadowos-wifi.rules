@@ -1,0 +1,4 @@
+# A Wi-Fi adapter has appeared. Before anything else hears of it, Wi-Fi Direct
+# is switched off, whose offers put an ID into every scan
+# (/etc/wpa_supplicant/shadowos.conf).
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", RUN+="/usr/bin/bash /etc/wpa_supplicant/shadowos-no-pairing.sh $name"
