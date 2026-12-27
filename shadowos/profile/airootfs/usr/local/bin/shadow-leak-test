@@ -114,12 +114,16 @@ for card in /sys/class/net/*; do
     if [[ -r $card/phy80211/addresses ]]; then
         own=$(< "$card/phy80211/addresses")
     else
-        # ip names the address a card was made with when it shows another.
-        own=$(ip -o link show dev "$name" 2> /dev/null | sed -n 's/.* permaddr \([0-9a-f:]*\).*/\1/p')
-        # An address with this bit set was not given to it by its maker.
-        [[ -n $own ]] || (( 0x${now:0:2} & 2 )) || own=$now
+        # The card itself is asked. (Its first digits do not tell: a virtual
+        # machine's card, and many a USB one, is made with an address that looks
+        # made up.)
+        own=$(macchanger -s "$name" 2> /dev/null | sed -n 's/^Permanent MAC: *\([0-9a-fA-F:]*\).*/\1/p')
+        [[ $own == 00:00:00:00:00:00 ]] && own=""
     fi
-    if grep -qxF "$now" <<< "$own"; then
+    if [[ -z $own ]]; then
+        cannot "$name shows $now, and does not say which address it was made with" \
+            "Compare it with the one printed on the card or the computer."
+    elif grep -qixF "$now" <<< "$own"; then
         leak "$name shows the address it was made with: $now" \
             "It is the same on every network. A new one: reconnect, or shadow-mode $mode"
     else
