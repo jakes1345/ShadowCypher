@@ -169,10 +169,10 @@ done
 choose mullvad
 check "an answer saved when there were others is taken for the default" "$(named_in "$chosen")" "$(named_in "$CONFIG")"
 RESOLVER_STARTS=no choose "${choices[-1]}"
-if cmp -s "$chosen" "$CONFIG"; then
+if [[ $(sha256sum < "$chosen") == "$(sha256sum < "$CONFIG")" ]]; then
     ok "when dnscrypt-proxy does not start with a choice, the file is put back"
 else
-    bad "when dnscrypt-proxy does not start with a choice, the file is put back" "$(diff "$CONFIG" "$chosen" | head -n 6)"
+    bad "when dnscrypt-proxy does not start with a choice, the file is put back" "not in the file as it ships: $(grep -vxFf "$CONFIG" "$chosen" | head -n 6 | paste -sd" ")"
 fi
 check "and shadowos-setup says so, not that it is set"        "$(grep -c 'DNS is back to what it was' <<< "$said") $(grep -c '✓ DNS:' <<< "$said")" "1 0"
 
