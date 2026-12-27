@@ -241,7 +241,7 @@ Ghost mode is privacy mode with nothing kept. While it is on, six places that wo
 |---|---|
 | Your home directory | Your files, the browser's profile and history, the shell's history, what programs remember |
 | The system log | What every program and service reported |
-| The audit log (`/var/log/audit`) | Every service started, every `sudo`, every login. It is still kept for the session (`ausearch` reads it) and ends with it |
+| The audit log (`/var/log/audit`) | Every service started, every `sudo`, every login. It is still kept for the session (`ausearch` reads it) and ends with it. At a boot in ghost mode it is in memory before the audit service starts |
 | `/var/tmp` | Temporary files that are meant to outlive a reboot |
 | NetworkManager's records (`/var/lib/NetworkManager`) | Which networks gave this machine an address and when, and which Wi-Fi access points it has seen |
 | The Wi-Fi networks joined and the connections saved (`/etc/NetworkManager/system-connections`) | Each network's name and password. The ones known before the mode still work during it; one joined during it is forgotten when it ends |
@@ -253,7 +253,6 @@ What it does not do:
 - **Leaving the mode disconnects from a Wi-Fi network joined during it**, because that network is forgotten. Join it again afterwards to keep it.
 - **Tor keeps its state** (`/var/lib/tor`), on purpose: the relays it has chosen to enter the network through are meant to stay the same for months, and choosing new ones every session would make you easier to trace, not harder.
 - **What you save outside your home directory is saved.** Another disk, a USB stick, `/opt`, `/etc`: those are written as usual.
-- **At a boot in ghost mode the audit log is on the disk for the first moments**, until the mode is put back, which is before the network comes up. What is recorded by then is the start of the system's own services.
 - **It does not hide that it was used.** The disk of an installed system shows that ShadowOS is on it, and the mode's own record (which mode is on, the settings it changed and put back) is on the disk so that a reboot comes back up in ghost mode. A live USB with nothing installed leaves nothing on the computer in any mode.
 - **Memory is not written out.** ShadowOS uses compressed memory (zram) for swap and no swap on the disk. If you add a swap partition or file, what is in memory can be written there.
 

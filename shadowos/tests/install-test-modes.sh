@@ -162,11 +162,12 @@ case $mode in
         expect "the machine still has the name made up for ghost mode" "$(hostnamectl hostname 2> /dev/null)" "$(cat "$notes/ghost-name")"
         expect "Bluetooth is blocked, and the webcam's driver is refused" \
             "$(systemctl is-active bluetooth 2> /dev/null) $(modprobe uvcvideo 2> /dev/null && echo loaded || echo refused)" "inactive refused"
-        # What the README admits to: the audit log of the first moments. It
-        # has to stop when the mode is put back, before the network starts.
-        at=$(awk -v up="$(cut -d' ' -f1 /proc/uptime)" -v now="$(date +%s)" -v mono="$(when shadowos-mode-restore.service ActiveEnterTimestampMonotonic)" 'BEGIN { printf "%d", now - up + mono / 1000000 + 1 }')
-        late=$(sed -n 's/.*msg=audit(\([0-9]*\)\..*/\1/p' "$disk"/var/log/audit/audit.log* 2> /dev/null | awk -v at="$at" '$1 > at' | wc -l)
-        expect "the audit log on the disk ends where the mode was put back" "$late" 0
+        # The audit service starts long before the mode is put back, and its log
+        # has to be in memory by then.
+        started=$(awk -v up="$(cut -d" " -f1 /proc/uptime)" -v now="$(date +%s)" 'BEGIN { printf "%d", now - up }')
+        records() { cat "$1"/audit.log* 2> /dev/null | sed -n 's/.*msg=audit(\([0-9]*\)\..*/\1/p' | awk -v from="$started" '$1 >= from' | wc -l; }
+        expect "the audit service writes its log, and not a line of this start is on the disk" \
+            "$(systemctl is-active auditd 2>&1) $(( $(records /var/log/audit) > 0 )) $(records "$disk/var/log/audit")" "active 1 0"
         # The person can log in: the desktop starts in a home made a minute ago.
         session() { [[ -n $(loginctl list-sessions --no-legend 2> /dev/null | awk -v user="$username" '$3 == user && $6 == "user"') ]]; }
         desktop() { session && pgrep -u "$username" -x Hyprland; }

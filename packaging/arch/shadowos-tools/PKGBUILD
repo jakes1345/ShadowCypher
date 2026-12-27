@@ -74,6 +74,8 @@ package() {
     # otherwise be left open exactly when nobody is looking:
     #  - shadowos-mode-restore puts privacy or ghost mode back at boot. Without
     #    it a machine says "privacy" after a reboot with no firewall behind it.
+    #  - shadowos-ghost-audit does, at a boot in ghost mode, for the audit log
+    #    what has to be done before the audit service starts: it goes to memory.
     #  - The drop-ins load the Tor firewall and the VPN lock again after
     #    nftables.service, whose rule file may flush every table.
     #  - shadow-help-me-boot ends a remote-help session a restart cut short;
@@ -82,7 +84,7 @@ package() {
     #    Tor has started. Without it the Tor of this release crashes on the
     #    first connection it refuses, which a port scan of the machine is.
     install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
-    for unit in shadowos-mode-restore shadow-help-me-boot; do
+    for unit in shadowos-mode-restore shadowos-ghost-audit shadow-help-me-boot; do
         install -Dm644 "$AIROOTFS/etc/systemd/system/$unit.service" \
             "$pkgdir/usr/lib/systemd/system/$unit.service"
         ln -s "../$unit.service" \

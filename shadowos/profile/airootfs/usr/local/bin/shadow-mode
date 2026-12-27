@@ -7,6 +7,7 @@
 #   shadow-mode picker      choose from a menu
 #   shadow-mode toggle-tor  start or stop the Tor service
 #   shadow-mode restore     put the mode back (boot; shadowos-mode-restore.service)
+#   shadow-mode memory      the audit log in memory, early (boot; shadowos-ghost-audit.service)
 #   shadow-mode firewall    load the Tor firewall again if the mode calls for it
 #
 # Each mode is a directory in /etc/shadowos/modes with an apply.sh and a
@@ -208,6 +209,18 @@ restore_mode() {
     fi
 }
 
+# memory: run by shadowos-ghost-audit.service before the audit service starts.
+# Only for a boot in ghost mode; see modes/_memory.sh.
+early_memory() {
+    [[ $EUID -eq 0 ]] || { echo "shadow-mode memory has to run as root" >&2; exit 1; }
+    [[ $(current) == ghost ]] || return 0
+    # shellcheck source=/dev/null
+    source "$MODE_DIR/_torwall.sh"
+    # shellcheck source=/dev/null
+    source "$MODE_DIR/_memory.sh"
+    audit_log_in_memory
+}
+
 show_status() {
     local mode leaves=0
     mode=$(current)
@@ -261,6 +274,9 @@ case "${1:-}" in
         ;;
     restore)
         restore_mode
+        ;;
+    memory)
+        early_memory
         ;;
     check)
         # Says nothing; the exit status is the answer.
