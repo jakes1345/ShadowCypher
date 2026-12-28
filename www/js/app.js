@@ -690,13 +690,13 @@
                 cliPrint('Checkout canceled.', 'var(--warning)');
                 history.replaceState(null, '', window.location.pathname);
             }
-            // Deep-link: ?nav=mail or ?nav=chat (used by push notifications)
+            // Deep-link: ?nav=<page> (mail, chat, pricing, account, … — push
+            // notifications and the homepage's plan buttons use it). The
+            // DOMContentLoaded handler above already opened the page; this
+            // makes sure it is still showing after sign-in, then tidies the URL.
             const navParam = params.get('nav');
-            if (navParam === 'mail') {
-                navTo('mail', document.getElementById('nav-mail'));
-                history.replaceState(null, '', window.location.pathname);
-            } else if (navParam === 'chat') {
-                navTo('chat', document.getElementById('nav-chat'));
+            if (navParam && document.getElementById('page-' + navParam)) {
+                navTo(navParam, document.getElementById('nav-' + navParam));
                 history.replaceState(null, '', window.location.pathname);
             }
             // Poll unread count when logged in
@@ -1720,20 +1720,20 @@
             },
             {
                 title: "Shadow Mail — your real email address",
-                desc: "You own handle@shadowcypher.site. Every email sent there is routed directly to your inbox, stored encrypted under your account. No one else can read it — not us, not anyone. Access it from the desktop app or via the API.",
+                desc: "You own handle@shadowcypher.site. Mail sent there lands in your inbox, and once your account has an encryption key (the web app makes one when you sign in) the body is encrypted to it as it arrives and stored that way, so only your browser can open it. Mail from outside reaches our server readable before it's encrypted; mail you send to other providers goes out through Resend unencrypted; subjects and addresses aren't encrypted. Access it from the desktop app or via the API.",
                 code: null,
                 page: null,
             },
             {
                 title: "Encrypted Chat",
-                desc: "Create rooms, set a shared password, and talk. Messages are encrypted with AES-256-GCM before they ever leave your browser. The vault key lives only in memory — never written to disk, never sent to our servers.",
+                desc: "Create rooms and talk. Set a shared room password and messages are encrypted with AES-256-GCM in your browser, readable only by people with the same password; the key lives only in memory and never reaches our servers. Without a password, messages are sent and stored unencrypted, and attachments aren't encrypted yet. The lock button in a room shows which it is.",
                 code: null,
                 page: 'chat',
             },
             {
                 title: "Guardian — Network Monitor",
                 desc: "Drop the lightweight agent on any Linux/macOS machine on your LAN. It scans for devices every 10 minutes, detects new arrivals, and fires real-time alerts when something unexpected shows up.",
-                code: "# One-liner install (run on the target machine):\ncurl -sSL https://shadowcypher.site/agent/install.sh | bash\n# Then init with your API key from Account → API Key",
+                code: "# One-liner install (run on the target machine):\ncurl -fsSL https://shadowcypher.site/agent/install.sh | bash\n# Then init with your API key from Account → API Key",
                 page: 'guardian',
             },
             {
@@ -1756,7 +1756,7 @@
             },
             {
                 title: "You're all set.",
-                desc: "Start by dropping a Guardian agent on your LAN, opening an encrypted chat room, or checking your Shadow Mail inbox from the desktop app. You can relaunch this tour any time from Account → Relaunch Tour.",
+                desc: "Start by dropping a Guardian agent on your LAN, opening a chat room, or checking your Shadow Mail inbox from the desktop app. You can relaunch this tour any time from Account → Relaunch Tour.",
                 code: null,
                 page: null,
             },
@@ -2174,15 +2174,15 @@
             const btn = document.getElementById('chat-vault-btn');
             if (!btn) return;
             if (_vaultKey) {
-                btn.textContent = '🔒 E2E';
-                btn.title = 'End-to-end encryption active — click to change key';
+                btn.textContent = '🔒 ENCRYPTED';
+                btn.title = 'Messages are encrypted with your chat password. Only people with the same password can read them. Attachments are not encrypted. Click to change the password.';
                 btn.style.borderColor = 'rgba(74,222,128,0.4)';
                 btn.style.color = '#4ade80';
             } else {
-                btn.textContent = '🔓 E2E';
-                btn.title = 'Enable end-to-end encryption';
-                btn.style.borderColor = '#333';
-                btn.style.color = '#555';
+                btn.textContent = '🔓 NOT ENCRYPTED';
+                btn.title = 'Messages are sent unencrypted. Click to set a chat password.';
+                btn.style.borderColor = 'rgba(255,184,77,0.35)';
+                btn.style.color = '#ffb84d';
             }
         }
 
@@ -2870,7 +2870,7 @@
                     // Sealed to this account's identity key (mail_crypto.ts); only the unlocked key opens it.
                     if (!_identityKey) {
                         bodyEl.style.padding = '24px';
-                        bodyEl.textContent = 'This message is end-to-end encrypted. Sign out and sign in again with your password to unlock your key and read it.';
+                        bodyEl.textContent = 'This message is encrypted to your key. Sign out and sign in again with your password to unlock your key and read it.';
                         return;
                     }
                     try {

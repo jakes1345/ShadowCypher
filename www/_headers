@@ -20,3 +20,8 @@
 # folder must add the folder here (site_policy.test.ts fails until it does).
 https://shadowcypher.site/*
   Content-Security-Policy: script-src 'wasm-unsafe-eval' https://shadowcypher.site/js/ https://shadowcypher.site/vendor/ https://shadowcypher.site/sw.js https://shadowcypher.site/cdn-cgi/scripts/
+
+# Windows PowerShell 5.1's Invoke-WebRequest returns bytes, not text, for an
+# unknown type, and "iex (iwr ...).Content" then fails. Serve it as text.
+/agent/install.ps1
+  Content-Type: text/plain; charset=utf-8

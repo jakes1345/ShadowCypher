@@ -18,14 +18,14 @@
     <meta property="og:url"         content="https://shadowcypher.site/">
     <meta property="og:title"       content="ShadowCypher — Private internet without a VPN subscription">
     <meta property="og:description" content="Route all traffic through Tor, randomize your MAC, block DNS leaks — no VPN company in the middle. Free, open source, one command.">
-    <meta property="og:image"       content="https://shadowcypher.site/dashboard.png">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
-    <meta name="twitter:card"        content="summary_large_image">
+    <meta property="og:image"       content="https://shadowcypher.site/icon-512.png">
+    <meta property="og:image:width" content="512">
+    <meta property="og:image:height" content="512">
+    <meta name="twitter:card"        content="summary">
     <meta name="twitter:title"       content="ShadowCypher — Private internet without a VPN subscription">
     <meta name="twitter:description" content="Route all traffic through Tor, randomize your MAC, block DNS leaks — no VPN company in the middle. Free, open source, one command.">
     <meta name="keywords" content="vpn alternative, tor vpn, open source vpn, self-hosted vpn, privacy tool, anonymous browsing, tor proxy, ghost mode, mac randomization, dns leak prevention, free vpn alternative, linux privacy">
-    <meta name="twitter:image"       content="https://shadowcypher.site/dashboard.png">
+    <meta name="twitter:image"       content="https://shadowcypher.site/icon-512.png">
     <!-- Canonical -->
     <link rel="canonical" href="https://shadowcypher.site/app/">
     <link href="/vendor/fonts/fonts.css" rel="stylesheet">
@@ -231,7 +231,7 @@
                     <h3 style="font-size:1.1rem;font-weight:700;margin-bottom:10px;">Guardian Agent</h3>
                     <p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.7;margin-bottom:20px;">A lightweight Python daemon that runs on any machine on your LAN. Scans your network every 10 minutes, fingerprints devices, detects threats, and reports to your dashboard and phone.</p>
                     <div style="background:#000;border:1px solid #222;border-radius:4px;padding:10px 14px;font-family:var(--font-mono);font-size:0.72rem;color:#0f0;line-height:1.9;">
-                        <div>curl -sSL https://shadowcypher.site/agent/install.sh | bash</div>
+                        <div>curl -fsSL https://shadowcypher.site/agent/install.sh | bash</div>
                         <div style="color:#555;">shadow-agent init &amp;&amp; shadow-agent run</div>
                     </div>
                 </div>
@@ -405,7 +405,7 @@
                     <div class="mono" style="font-size:0.65rem;color:var(--accent-primary);letter-spacing:4px;margin-bottom:12px;opacity:0.7;">// DESIGN PRINCIPLES</div>
                     <h2 style="font-size:1.8rem;font-weight:700;margin-bottom:20px;">Not built for the cloud.<br>Built for the operator.</h2>
                     <p style="color:var(--text-secondary);line-height:1.8;margin-bottom:20px;">Most security tools phone home. ShadowCypher doesn't. The desktop app keeps working offline, with Ollama for AI and its state in local files. The agent daemon runs on your hardware. You own your data.</p>
-                    <p style="color:var(--text-secondary);line-height:1.8;">When you do use the cloud (dashboard, push alerts), it's a Cloudflare Worker API with a Supabase database behind it. Mail and Drive files are encrypted to a key that never leaves your device.</p>
+                    <p style="color:var(--text-secondary);line-height:1.8;">When you do use the cloud (dashboard, push alerts), it's a Cloudflare Worker API with a Supabase database behind it. Mail and Drive files can be encrypted to a key that never leaves your device: mail is encrypted when it lands, Drive files in your browser before upload. Chat is encrypted only when you set a chat password.</p>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:16px;">
                     <div style="display:flex;gap:16px;align-items:flex-start;">
@@ -545,7 +545,7 @@
                 <div style="margin-bottom:12px;">
                     <div style="font-size:0.7rem;color:#666;margin-bottom:6px;font-family:var(--font-mono);letter-spacing:1px;">STEP 1 — DOWNLOAD &amp; INSTALL</div>
                     <div style="background:#000;border:1px solid #333;padding:12px 16px;border-radius:4px;font-family:var(--font-mono);font-size:0.78rem;color:#0f0;position:relative;">
-                        <span id="install-cmd-1">curl -sSL https://shadowcypher.site/agent/install.sh | bash</span>
+                        <span id="install-cmd-1">curl -fsSL https://shadowcypher.site/agent/install.sh | bash</span>
                         <button data-on-click="copyInstallCmd(1)" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:transparent;border:1px solid #333;color:#888;padding:4px 10px;font-size:0.65rem;cursor:pointer;border-radius:3px;">copy</button>
                     </div>
                 </div>
@@ -665,9 +665,9 @@
                             <span id="chat-online-count">0</span> online
                         </div>
                         <button id="chat-vault-btn" data-on-click="chatShowVaultUnlock()"
-                                title="Enable end-to-end encryption"
-                                style="padding:5px 9px;background:transparent;border:1px solid #333;color:#555;border-radius:4px;cursor:pointer;font-size:0.75rem;line-height:1;font-family:var(--font-mono);letter-spacing:0.5px;transition:all 0.2s;">
-                            🔓 E2E
+                                title="Messages are sent unencrypted. Click to set a chat password."
+                                style="padding:5px 9px;background:transparent;white-space:nowrap;border:1px solid rgba(255,184,77,0.35);color:#ffb84d;border-radius:4px;cursor:pointer;font-size:0.75rem;line-height:1;font-family:var(--font-mono);letter-spacing:0.5px;transition:all 0.2s;">
+                            🔓 NOT ENCRYPTED
                         </button>
                         <button id="chat-room-settings-btn" data-on-click="chatShowRoomSettings()"
                                 title="Room settings"
@@ -684,7 +684,7 @@
                 <div id="chat-messages" style="flex:1;overflow-y:auto;padding:24px;display:flex;flex-direction:column;gap:16px;">
                     <div style="text-align:center;color:var(--text-secondary);font-size:0.75rem;">
                         <p>Select a room to start chatting</p>
-                        <p style="font-size:0.65rem;margin:8px 0 0 0;opacity:0.6;">Messages encrypted with AES-256-GCM</p>
+                        <p style="font-size:0.65rem;margin:8px 0 0 0;opacity:0.6;">Messages are encrypted (AES-256-GCM) only while a chat password is set; the lock button shows which. Attachments aren't encrypted.</p>
                     </div>
                 </div>
                 <!-- Input Area -->
@@ -958,6 +958,7 @@
                 <button id="office-tab-sheets" data-on-click="officeShowTab('sheets')" style="padding:12px 24px;background:transparent;border:none;border-right:1px solid rgba(180,74,255,0.15);cursor:pointer;font-size:0.72rem;font-family:var(--font-mono);letter-spacing:2px;color:#888;">📊 SHEETS</button>
                 <button id="office-tab-slides" data-on-click="officeShowTab('slides')" style="padding:12px 24px;background:transparent;border:none;border-right:1px solid rgba(180,74,255,0.15);cursor:pointer;font-size:0.72rem;font-family:var(--font-mono);letter-spacing:2px;color:#888;">🎞 SLIDES</button>
                 <div style="flex:1;"></div>
+                <div style="padding:12px 20px;font-size:0.68rem;font-family:var(--font-mono);color:var(--warning);align-self:center;letter-spacing:1px;" title="Documents are kept in this browser's local storage. Spreadsheets and slides are not saved: export them to keep them.">SAVED IN THIS BROWSER ONLY · NOT SYNCED</div>
                 <div id="office-save-status" style="padding:12px 20px;font-size:0.68rem;font-family:var(--font-mono);color:#555;align-self:center;letter-spacing:1px;">AUTO-SAVE OFF</div>
             </div>
 
@@ -1129,11 +1130,9 @@
                         <li>Everything in Community</li>
                         <li>24/7 network monitoring</li>
                         <li>ARP spoof alerts</li>
-                        <li>Auto-hardening</li>
-                        <li>Ghost Mode</li>
+                        <li>Hardening checks (firewall, SSH, services)</li>
                         <li>AI security assistant</li>
                         <li>Mobile companion</li>
-                        <li>Family dashboard</li>
                     </ul>
                     <a data-on-click="upgradeTo('guardian_pro')" class="btn-primary" style="width:100%;text-align:center;font-size:0.7rem;padding:15px 20px;cursor:pointer;">SUBSCRIBE — $9.99/mo</a>
                 </div>
@@ -1143,12 +1142,9 @@
                     <div class="price-period">/month</div>
                     <ul class="price-features">
                         <li>Everything in Guardian</li>
-                        <li>AI Autopilot missions</li>
-                        <li>Swarm telemetry cloud</li>
-                        <li>Team collaboration</li>
-                        <li>Report generation</li>
+                        <li>Unlimited devices and scan history</li>
+                        <li>Team and family accounts</li>
                         <li>Priority support</li>
-                        <li>Threat intel feed</li>
                     </ul>
                     <a data-on-click="upgradeTo('operator')" class="btn-primary" style="width:100%;text-align:center;font-size:0.7rem;padding:15px 20px;cursor:pointer;">SUBSCRIBE — $49/mo</a>
                 </div>
@@ -1174,12 +1170,11 @@
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Real-time threat alerts (ARP spoof, new device)</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Devices monitored simultaneously</td><td style="text-align:center;">1</td><td style="text-align:center;">10</td><td style="text-align:center;">Unlimited</td></tr>
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Scan history retention</td><td style="text-align:center;">7 days</td><td style="text-align:center;">90 days</td><td style="text-align:center;">Unlimited</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Auto-hardening (firewall, SSH, services)</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Privacy Mode (Tor + kill-switch)</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Hardening checks (firewall, SSH, services)</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Ghost Mode (Tor + kill-switch, desktop app)</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
                             <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">AI security assistant</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Team accounts + shared dashboards</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">AI Autopilot missions</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td></tr>
-                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Threat intel feed</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td></tr>
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">Team and family accounts</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;color:#666;">—</td><td style="text-align:center;">✅</td></tr>
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.04);"><td style="padding:14px 20px;">CVE threat feed (EPSS + known-exploited)</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td><td style="text-align:center;">✅</td></tr>
                             <tr><td style="padding:14px 20px;">Priority support</td><td style="text-align:center;color:#666;">community</td><td style="text-align:center;">email</td><td style="text-align:center;">email + chat</td></tr>
                         </tbody>
                     </table>
@@ -1355,11 +1350,11 @@
                 </div>
 
                 <div style="margin-bottom: 40px;">
-                    <h3 class="mono" style="font-size: 1rem; color: var(--accent-primary); margin-bottom: 20px;">// Encrypted channels</h3>
+                    <h3 class="mono" style="font-size: 1rem; color: var(--accent-primary); margin-bottom: 20px;">// Chat channels</h3>
                     <div style="display: grid; gap: 10px;">
                         <div style="padding: 15px; background: rgba(180, 74, 255, 0.05); border-left: 3px solid var(--accent-primary); display: flex; justify-content: space-between; align-items: center;">
                             <span class="mono" style="font-size: 0.8rem;">#general</span>
-                            <span style="font-size: 0.6rem; color: var(--success);">End-to-end encrypted</span>
+                            <span style="font-size: 0.6rem; color: var(--text-secondary);">Encrypted with a room password</span>
                         </div>
                         <div style="padding: 15px; background: rgba(255, 255, 255, 0.02); border-left: 3px solid #333; display: flex; justify-content: space-between; align-items: center; opacity: 0.5;">
                             <span class="mono" style="font-size: 0.8rem;">#ops-fleet</span>
@@ -1668,8 +1663,8 @@
     <div id="chat-vault-dialog" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:10000;align-items:center;justify-content:center;padding:20px;">
         <div style="background:#0d0d0d;border:1px solid rgba(180,74,255,0.35);border-radius:8px;width:100%;max-width:380px;padding:32px;position:relative;">
             <div style="font-family:var(--font-mono);font-size:0.6rem;color:var(--accent-primary);letter-spacing:3px;margin-bottom:20px;">// E2E_ENCRYPTION</div>
-            <h2 style="font-size:1.1rem;color:#fff;margin:0 0 8px 0;">Override encryption key <span style="font-size:0.7rem;color:#4ade80;font-family:var(--font-mono);font-weight:400;">[optional]</span></h2>
-            <p style="font-size:0.8rem;color:var(--text-secondary);margin:0 0 24px 0;line-height:1.6;">Your account password already unlocks E2E encryption automatically. Enter a shared room password here if you want a group room where everyone can read each other's messages — everyone must use the same key.</p>
+            <h2 style="font-size:1.1rem;color:#fff;margin:0 0 8px 0;">Chat password</h2>
+            <p style="font-size:0.8rem;color:var(--text-secondary);margin:0 0 24px 0;line-height:1.6;">Messages are encrypted in your browser only while a chat password is set, and only people who use the same password can read them. Signing in with your account password sets one derived from it, which no one else knows. For a room, everyone enters the same room password here. Without one, after a page reload for example, messages are sent and stored unencrypted. Attachments are never encrypted.</p>
             <form data-on-submit="chatUnlockVault(); return false;">
             <input id="chat-vault-password" type="password" placeholder="Room password"
                    style="width:100%;padding:12px;background:rgba(180,74,255,0.06);border:1px solid rgba(180,74,255,0.25);color:#fff;border-radius:6px;font-size:0.9rem;box-sizing:border-box;margin-bottom:8px;" autocomplete="new-password">

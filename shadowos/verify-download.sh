@@ -1,11 +1,28 @@
 #!/bin/bash
+# Checks a downloaded ShadowOS ISO against the signed SHA256SUMS published
+# beside it.
+#
+# No ShadowOS ISO is published yet: you build it from source (INSTALL.md), and
+# an ISO you built yourself has nothing to be checked against. This script is
+# for when releases are published. SHADOWOS_RELEASE_BASE and
+# SHADOWOS_RELEASE_KEY point it at where they will be.
 set -e
+
+RELEASE_BASE="${SHADOWOS_RELEASE_BASE:-https://shadowcypher.site/downloads}"
+RELEASE_KEY="${SHADOWOS_RELEASE_KEY:-https://shadowcypher.site/shadowos_release.pub}"
+
+no_release() {
+    echo "✗ Couldn't download $1"
+    echo "  No ShadowOS ISO has been published yet, so there is nothing to verify"
+    echo "  against. Build the ISO from source instead: see INSTALL.md."
+    exit 1
+}
 
 ISO_FILE="$1"
 
 if [ -z "$ISO_FILE" ]; then
     echo "Usage: $0 <path-to-iso>"
-    echo "Example: $0 shadowos-3.0.0.iso"
+    echo "Example: $0 shadowos-<version>-<date>-x86_64.iso"
     exit 1
 fi
 
@@ -23,11 +40,12 @@ BASEDIR=$(dirname "$ISO_FILE")
 FILENAME=$(basename "$ISO_FILE")
 
 echo "Downloading checksums and signatures..."
-curl -fL "https://shadowcypher.site/downloads/SHA256SUMS" -o "$BASEDIR/SHA256SUMS"
-curl -fL "https://shadowcypher.site/downloads/SHA256SUMS.sig" -o "$BASEDIR/SHA256SUMS.sig"
+curl -fsSL "$RELEASE_BASE/SHA256SUMS" -o "$BASEDIR/SHA256SUMS" || no_release "$RELEASE_BASE/SHA256SUMS"
+curl -fsSL "$RELEASE_BASE/SHA256SUMS.sig" -o "$BASEDIR/SHA256SUMS.sig" || no_release "$RELEASE_BASE/SHA256SUMS.sig"
 
 echo "Importing ShadowCypher release key..."
-curl -fL "https://shadowcypher.site/shadowos_release.pub" | gpg --import --no-tty 2>/dev/null
+KEY="$(curl -fsSL "$RELEASE_KEY")" || no_release "$RELEASE_KEY"
+echo "$KEY" | gpg --import --no-tty 2>/dev/null
 
 echo ""
 echo "Verifying GPG signature on checksums..."

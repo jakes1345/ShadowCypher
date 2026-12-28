@@ -13,12 +13,13 @@
                 return false;
             }
         }
+        // Stripe isn't checked: the site's CSP doesn't allow connections to it,
+        // so a check would always fail. The page links to Stripe's own status.
         async function refresh() {
             const results = await Promise.all([
                 checkOne('api', 'https://api.shadowcypher.site/v1/health', 'api'),
                 checkOne('site', '/manifest.json', 'site'),
                 checkOne('supabase', 'https://umruqwvyipylfslwwozj.supabase.co/auth/v1/health', 'supabase'),
-                checkOne('stripe', 'https://api.stripe.com/healthcheck', 'stripe'),
             ]);
             const allOk = results.every(Boolean);
             document.getElementById('overall-status').innerHTML = allOk

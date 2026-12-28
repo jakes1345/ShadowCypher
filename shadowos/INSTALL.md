@@ -4,26 +4,27 @@ ShadowOS ships as a bootable ISO that doubles as a **live system** (try it witho
 
 ## Quick install
 
-### 1. Download the ISO
+### 1. Build the ISO
+
+There's no ISO to download yet: you build it from source. On an Arch host:
 
 ```bash
-curl -fLO https://shadowcypher.site/downloads/shadowos-latest.iso
-curl -fLO https://shadowcypher.site/downloads/shadowos-latest.iso.sha256
-sha256sum -c shadowos-latest.iso.sha256
+sudo pacman -S archiso base-devel git cmake ninja qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+git clone https://github.com/jakes1345/ShadowCypher
+cd ShadowCypher/shadowos
+sudo ./build.sh
 ```
 
-Expected: `shadowos-latest.iso: OK`
+On any other Linux host with Docker, run `./build-docker.sh` instead. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`. `bash qemu-test.sh` boots it in a virtual machine if you want to try it first. [README.md](README.md#build) has the details.
 
 ### 2. Write to USB (8GB+ drive)
 
 ```bash
-# Linux / macOS — use the bundled helper
-git clone https://github.com/jakes1345/ShadowCypher
-cd ShadowCypher/shadowos
-./flash-usb.sh ~/Downloads/shadowos-latest.iso
+# Linux / macOS — use the bundled helper, from ShadowCypher/shadowos
+./flash-usb.sh out/shadowos-*.iso
 
 # or use dd directly
-sudo dd if=shadowos-latest.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=out/shadowos-<version>-<date>-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 On Windows, use **Rufus** or **balenaEtcher**. Pick "DD mode" if asked.
@@ -109,7 +110,7 @@ Or open the wofi picker: **Super + M**
 
 ## Troubleshooting
 
-**ISO won't boot:** verify SHA256 again, try a different USB stick, try the "stock kernel" GRUB entry.
+**ISO won't boot:** write it to the USB stick again, try a different USB stick, try the "stock kernel" GRUB entry.
 
 **No Wi-Fi after install:** run `nmtui` to connect. We ship `network-manager-applet` for tray-based connection management.
 
