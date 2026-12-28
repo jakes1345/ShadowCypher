@@ -1,0 +1,6 @@
+# ShadowOS: what tar may open besides what its profile lists.
+#
+# The profile allows "/**", every file there is, which leaves out the one
+# directory above them all. So "sudo tar -xf backup.tar -C /", the usual way to
+# put a backup back, ended in "tar: /: Cannot open: Permission denied".
+/ r,

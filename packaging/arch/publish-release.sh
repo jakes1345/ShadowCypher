@@ -40,7 +40,7 @@ gh api "repos/$GH_REPO/releases/tags/$tag" \
 # the same entries, in case the other one is missing.
 : > "$tmp/listed"
 for db in "$REPO_NAME.db" "$REPO_NAME.files"; do
-    if cut -f1 "$tmp/assets.tsv" | grep -qxF "$db"; then
+    if grep -qxF "$db" <<< "$(cut -f1 "$tmp/assets.tsv")"; then
         gh release download "$tag" --pattern "$db" --dir "$tmp/published"
         tar -xOf "$tmp/published/$db" --wildcards '*/desc' |
             awk '/^%FILENAME%$/ { getline; print }' > "$tmp/listed"
@@ -61,7 +61,7 @@ published_sha() {
 new=() leftover=() kept=0
 for f in *.pkg.tar.zst *.pkg.tar.zst.sig; do
     [[ -e $f ]] || continue
-    if ! cut -f1 "$tmp/assets.tsv" | grep -qxF "$f"; then
+    if ! grep -qxF "$f" <<< "$(cut -f1 "$tmp/assets.tsv")"; then
         new+=("$f")
     elif [[ $(published_sha "$f") == "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ]]; then
         kept=$((kept + 1))
@@ -100,7 +100,7 @@ fi
 databases=0
 for f in "$REPO_NAME.files" "$REPO_NAME.files.sig" "$REPO_NAME.db" "$REPO_NAME.db.sig"; do
     [[ -e $f ]] || continue
-    if cut -f1 "$tmp/assets.tsv" | grep -qxF "$f" &&
+    if grep -qxF "$f" <<< "$(cut -f1 "$tmp/assets.tsv")" &&
         [[ $(published_sha "$f") == "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ]]; then
         continue
     fi

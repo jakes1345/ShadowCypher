@@ -43,7 +43,13 @@ cat <<'EOF'
 EOF
 printf "${R}   ${S}ShadowCypher  ·  sovereign personal security${R}\n\n"
 line
-printf "\n${W}${B}Welcome.${R} ${S}ShadowOS has three modes. Pick one now, switch any time.${R}\n\n"
+# On the live system the account has a password nobody has chosen.
+live_password=$(cat /etc/shadowos/live-password 2>/dev/null)
+if [[ -n $live_password ]]; then
+    printf "\n${W}Your password in this live session:${R}  ${G}${B}%s${R}\n" "$live_password"
+    printf "${S}You need it to change the mode and to unlock the screen. It is a new one at every\nstart, and SUPER + I shows it again.${R}\n"
+fi
+printf "\n${W}${B}Welcome.${R} ${S}Three modes to start in. Pick one now, switch any time.${R}\n\n"
 printf "  ${G}${B}normal${R}    daily driver — full network, all apps, no restrictions\n"
 printf "  ${G}${B}privacy${R}   everything through Tor or not at all, MAC randomized, sandboxed browsers\n"
 printf "  ${G}${B}ghost${R}     privacy, plus a home directory and system log kept in memory, USB locked\n\n"

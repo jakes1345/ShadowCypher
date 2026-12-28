@@ -199,7 +199,10 @@ use_bridges() {
         fail "obfs4 needs $TRANSPORT, which is missing.\n  On an installed system it is in the package shadowos-tor-transports."
     fi
     write_bridges "$label" "${lines[@]}"
-    say "${GREEN}✓${RESET} Tor now connects through ${BOLD}$count${RESET} $([[ $label == builtin ]] && echo built-in || echo "of your own") bridge$( (( count == 1 )) || echo s)"
+    local bridges=bridges
+    (( count == 1 )) && bridges=bridge
+    if [[ $label == builtin ]]; then bridges="built-in $bridges"; else bridges+=" of your own"; fi
+    say "${GREEN}✓${RESET} Tor now connects through ${BOLD}$count${RESET} $bridges"
     restart_tor
 }
 

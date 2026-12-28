@@ -39,6 +39,10 @@ work=/run/shadowos-boot-test
 air=$(mktemp -d /tmp/shadowos-boot-test.XXXXXX)
 mkdir -p "$work"
 chmod 700 "$work"
+# Every name anything on this machine looks up goes to the resolver on the
+# loopback device. Listened to from here on; read before the test opens
+# anything itself.
+tcpdump -i lo -s 0 -U -w - "dst port 53" > "$air/asked.pcap" 2> /dev/null &
 
 failed=0 total=0
 ok()   { total=$((total + 1)); printf '  ok    %s\n' "$1"; }
@@ -63,6 +67,16 @@ says() { if grep -qE -- "$3" <<< "$2"; then ok "$1"; else bad "$1" "nothing matc
 reaches() {
     local address=$1 user=${2:-root}
     if runuser -u "$user" -- ping -c 1 -W $(( 3 * patience )) "$address" > /dev/null 2>&1; then echo yes; else echo no; fi
+}
+# nothing_failed <what>: no service has failed; if one has, which, and what it said.
+nothing_failed() {
+    local broken unit
+    broken=$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }')
+    if [[ -z $broken ]]; then ok "$1"; return; fi
+    bad "$1" "failed: $(paste -sd' ' <<< "$broken")"
+    for unit in $broken; do
+        journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
+    done
 }
 # What AppArmor has refused so far to programs that belong to no login: the
 # system's own, and what this test runs. With auditd running the kernel hands
@@ -99,15 +113,7 @@ else
     bad "it finishes starting" "still starting after $(cut -d. -f1 /proc/uptime) seconds, waiting for:" \
         "$(systemctl list-jobs --no-legend --no-pager 2>&1 | head -n 12)"
 fi
-broken=$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }')
-if [[ -z $broken ]]; then
-    ok "nothing it started has failed"
-else
-    bad "nothing it started has failed" "failed: $(paste -sd' ' <<< "$broken")"
-    for unit in $broken; do
-        journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
-    done
-fi
+nothing_failed "nothing it started has failed"
 expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
 
 # ── Its own packages ─────────────────────────────────────────────────────────
@@ -174,6 +180,11 @@ expect "what was taken off for want of a use is not back" \
     "$(pacman -Qq flatpak qt5-base qt6-webengine smbclient fail2ban iwd secure-delete 2> /dev/null | paste -sd' ')" ""
 expect "nothing is set to download software by itself" \
     "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v pip pip3 2> /dev/null | wc -l)" "0 0"
+# What stays on the machine: old temporary files, the index of the manual, and
+# a look at the password files.
+timers=$(systemctl list-units --type=timer --state=active --plain --no-legend 2> /dev/null | awk '{ print $1 }')
+expect "no timer runs that would contact anybody" \
+    "$(grep -cx 'systemd-tmpfiles-clean\.timer' <<< "$timers") [$(grep -vxE 'systemd-tmpfiles-clean\.timer|man-db\.timer|shadow\.timer|' <<< "$timers" | sort -u | paste -sd' ')]" "1 []"
 
 # ── Its hardening ────────────────────────────────────────────────────────────
 echo
@@ -198,7 +209,7 @@ if (( enforced > 0 )); then ok "and enforces its profiles ($enforced of them)"; 
 
 # A setting the kernel does not have is a failure too, with one exception: a
 # kernel built without kexec has no switch to turn kexec off with.
-no_kexec() { [[ -r /proc/config.gz ]] && ! zcat /proc/config.gz | grep -q '^CONFIG_KEXEC_CORE=y'; }
+no_kexec() { [[ -r /proc/config.gz ]] && ! grep -q '^CONFIG_KEXEC_CORE=y' <<< "$(zcat /proc/config.gz)"; }
 wrong=()
 while IFS= read -r line; do
     [[ $line =~ ^[[:space:]]*([a-z][a-z0-9_./-]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]] || continue
@@ -225,6 +236,14 @@ else
 fi
 
 expect "root cannot log in with a password"                "$(passwd -S root 2> /dev/null | awk '{ print $2 }')" L
+# The live account's password is made up at every start. One in the image would
+# be the same for everybody who has a copy of it.
+image=/run/archiso/airootfs
+expect "the image holds no password for the live account"  "$(awk -F: '$1 == "shadow" { print ($2 ~ /^[!*]/ ? "locked" : "has one") }' "$image/etc/shadow" 2>&1) $([[ -e $image/etc/shadowos/live-password ]] && echo "and a file with it" || echo "and no file")" "locked and no file"
+live_password=$(cat /etc/shadowos/live-password 2> /dev/null)
+expect "this start made one up, which only that account can read, and sudo takes it" \
+    "$([[ $live_password =~ ^[a-z]{12}$ ]] && echo "12 letters" || echo "[$live_password]") $(stat -c '%U %a' /etc/shadowos/live-password 2>&1) $(sudo -u shadow sudo -k -S -p '' id -u <<< "$live_password" 2>&1 | tail -n 1)" \
+    "12 letters shadow 400 0"
 listening=$(ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' ')
 expect "nothing listens for connections from other machines" "$listening" ""
 # The kernel zeroes memory the moment it is released, so what a closed program
@@ -259,7 +278,7 @@ cards=0 own=""
 for card in /sys/class/net/*; do
     [[ -d $card/device ]] || continue
     cards=$((cards + 1))
-    ip -o link show dev "${card##*/}" | grep -q ' permaddr ' || own+=" ${card##*/}"
+    grep -q ' permaddr ' <<< "$(ip -o link show dev "${card##*/}")" || own+=" ${card##*/}"
 done
 if (( cards > 0 )) && [[ -z $own ]]; then
     ok "no network card shows the hardware address it was made with"
@@ -278,7 +297,7 @@ expect "by dnscrypt-proxy, which is running"               "$(systemctl is-activ
 # running all the same, so that names can be looked up the moment there is
 # one: started without a network, it must neither wait for one before it
 # listens nor give up.
-answering() { ss -H -lun 'sport = :53' 2> /dev/null | grep -q '127\.0\.0\.1:53 '; }
+answering() { grep -q '127\.0\.0\.1:53 ' <<< "$(ss -H -lun 'sport = :53' 2> /dev/null)"; }
 if within 30 answering; then
     ok "and listening on 127.0.0.1, network or no network"
 else
@@ -291,7 +310,7 @@ echo
 echo "The network:"
 # An address is all there is to wait for: the test's network hands out no
 # gateway, because it leads nowhere.
-connected() { ip -4 -o addr show scope global 2> /dev/null | grep -q ' inet '; }
+connected() { grep -q ' inet ' <<< "$(ip -4 -o addr show scope global 2> /dev/null)"; }
 if within 60 connected; then
     ok "a wired network comes up by itself, with an address from DHCP ($(ip -4 -o addr show scope global 2> /dev/null | awk '{ print $4; exit }'))"
 else
@@ -313,7 +332,7 @@ if within 60 v6; then
 else
     bad "the wired network gives it an IPv6 address too" "it has: $(ip -6 -o addr show dev "$wired" 2>&1 | awk '{ print $4 }' | paste -sd' ')"
 fi
-temporary() { v6 | grep -q temporary; }
+temporary() { grep -q temporary <<< "$(v6)"; }
 if within 30 temporary; then ok "and a temporary one, for connections out"; else bad "and a temporary one, for connections out" "$(v6 | cut -c1-160)"; fi
 router=$(ip -6 route show default dev "$wired" 2> /dev/null | awk '{ print $3; exit }')
 expect "which reach the network's router" \
@@ -322,7 +341,7 @@ expect "which reach the network's router" \
 # ── The desktop ──────────────────────────────────────────────────────────────
 echo
 echo "The desktop:"
-session() { loginctl list-sessions --no-legend 2> /dev/null | grep -qw shadow; }
+session() { grep -qw shadow <<< "$(loginctl list-sessions --no-legend 2> /dev/null)"; }
 if within 120 session; then ok "the live user is logged in without being asked"; else bad "the live user is logged in without being asked" "sessions: [$(loginctl list-sessions --no-legend 2>&1 | paste -sd';')]"; fi
 compositor() { pgrep -u shadow -x Hyprland; }
 if within 120 compositor; then
@@ -350,7 +369,7 @@ else
     bad "the background is the living one" "what it said:" "$(journalctl -b -t shadowos-sky --no-pager -o cat -n 4 2>&1 | cut -c1-200)" \
         "drawing instead: [$(pgrep -u shadow -l -x 'hyprpaper|swaybg' | paste -sd' ')]"
 fi
-layer() { as_shadow hyprctl -i 0 layers | grep -q 'namespace: shadowos-sky'; }
+layer() { grep -q 'namespace: shadowos-sky' <<< "$(as_shadow hyprctl -i 0 layers)"; }
 if within 30 layer; then ok "Hyprland has it behind the windows"; else bad "Hyprland has it behind the windows" "$(as_shadow hyprctl -i 0 layers 2>&1 | head -n 8)"; fi
 
 ip netns add bt-sky
@@ -365,7 +384,7 @@ listener=$!
 # Held open by a program of the live user's, long enough to be looked at.
 as_shadow bash -c 'exec 3<> /dev/tcp/10.97.0.1/4433 && exec sleep 600' > /dev/null 2>&1 &
 holder=$!
-connected() { ss -Htn state established dst 10.97.0.1 | grep -q .; }
+connected() { [[ -n $(ss -Htn state established dst 10.97.0.1) ]]; }
 within 20 connected
 
 run as_shadow shadowos-sky --status --wait 2
@@ -457,6 +476,16 @@ if [[ -n $session_path && -z $missing ]]; then
 else
     bad "every program ShadowCypher runs for its scans and lookups is in the desktop's path" "not found:${missing:- (the session has no path)}" "the path: [$session_path]"
 fi
+# The image has Ollama and no AI model. SUPER+Space has to say so, where it
+# once showed an empty answer, and the setup has to say why it does nothing on
+# the live system.
+run as_shadow shadow-ai-overlay
+# makoctl lists titles only; mako itself also gives the text.
+told() { as_shadow busctl --user call org.freedesktop.Notifications /fr/emersion/Mako fr.emersion.Mako ListNotifications 2>&1 | grep -c 'shadowos-ai-setup'; }
+expect "asked something with no AI model there, it says how to get one" "$rc $(told | sed 's/^[1-9][0-9]*$/told/')" "1 told"
+run shadowos-ai-setup
+expect "which the live system has no room for, and says so" "$rc $(grep -c 'Install ShadowOS first' <<< "$said")" "1 1"
+as_shadow makoctl dismiss --all > /dev/null 2>&1
 # The browser, opened the ways a person opens it: with its key, from the
 # launcher, and by a link in another program. It once opened from the launcher
 # only: an AppArmor profile let it be read by its name, but not started.
@@ -491,6 +520,24 @@ browser_trouble() {
     printf '%s\n' "it runs [$(way "$1")]; processes: [$(browser | paste -sd' ')]" \
         "$(grep -a 'apparmor="DENIED"' /var/log/audit/audit.log 2> /dev/null | grep -i librewolf | tail -n 2 | cut -c1-230)"
 }
+# Nobody has done anything yet but log in, and the bar is up, which is where
+# something once asked shadowcypher.site and an Arch mirror every quarter of
+# an hour. The test's own lookup shows that it was listening.
+bar() { pgrep -u shadow -x waybar; }
+within 60 bar || true
+sleep 5
+getent hosts listening.invalid > /dev/null 2>&1
+looked_up() { tshark -r "$air/asked.pcap" -Y 'dns.flags.response == 0' -T fields -e dns.qry.name 2> /dev/null | sort -u; }
+heard_own() { looked_up | grep -x listening.invalid; }
+within 20 heard_own || true
+expect "left alone, the machine looks up nothing but a time server" \
+    "$(looked_up | grep -c -x listening.invalid) [$(looked_up | grep -vxE 'listening\.invalid|([0-3]\.)?arch\.pool\.ntp\.org' | paste -sd' ')]" "1 []"
+# AppArmor keeps tshark to capture files: one of those opens wherever it is, and
+# a file of another name does not.
+reads() { install -o shadow -m 600 "$air/asked.pcap" "/home/shadow/$1"; sudo -u shadow tshark -r "/home/shadow/$1" -c 1 2> /dev/null | wc -l; }
+expect "tshark opens a capture in the home directory, and nothing that is not one" "$(reads capture.pcapng) $(reads letter.txt)" "1 0"
+# AppArmor keeps an eye on tar too, and / itself is the one place it forgot.
+expect "root can unpack an archive into /, as a backup is put back" "$(tar -cf - -C / etc/hostname 2>&1 | tar -xf - -C / 2>&1; echo "$?")" 0
 for how in key launcher link; do
     if opens "$how"; then ok "the browser opens ($how)"; else bad "the browser opens ($how)" "$(browser_trouble "$how")"; fi
     close_browser
@@ -589,6 +636,51 @@ run shadow-vpn lock off
 went "lock off opens it"
 expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
 
+# ── Remote help ──────────────────────────────────────────────────────────────
+# shadow-help-me gives somebody this account for a while, over Tor. There is
+# no Tor network here, so the login goes to where the onion service would hand
+# it: the session's own SSH server, inside the machine.
+echo
+echo "Remote help:"
+accepted=$(sshd -G 2>&1)
+expect "the SSH server, if it were on, would take keys only, for any account but root" \
+    "$(grep -cixE '(password|kbdinteractive)authentication no|permitrootlogin no' <<< "$accepted") [$(grep -iE '^allowusers|deprecated|unsupported|bad config' <<< "$accepted" | paste -sd' ')]" "3 []"
+from_outside() { ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' '; }
+own_password=$(getent shadow shadow | cut -d: -f2)
+run env SUDO_USER=shadow shadow-help-me 60
+went "a session opens"
+told=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said")
+one_time=$(grep -oE '\b[A-Z2-7]{4}(-[A-Z2-7]{4}){3}\b' <<< "$told" | head -n 1)
+help_port=$(sed -n 's/^HiddenServicePort 22 127\.0\.0\.1://p' /etc/tor/torrc.d/shadowos-help-me.conf 2> /dev/null)
+expect "with an onion address and a password for the helper" \
+    "$(grep -cE '^ *address +[a-z2-7]{56}\.onion$' <<< "$told") ${#one_time}" "1 19"
+expect "no port is open to the network, and the machine's own SSH server is still off" \
+    "[$(from_outside)] $(systemctl is-active sshd.service 2>&1)" "[] inactive"
+printf '#!/bin/sh\ncat %s\n' "$work/said-over-the-phone" > "$work/askpass"
+chmod 700 "$work/askpass"
+helper() {
+    printf '%s\n' "$2" > "$work/said-over-the-phone"
+    SSH_ASKPASS="$work/askpass" SSH_ASKPASS_REQUIRE=force timeout $((30 * patience)) \
+        ssh -p "${help_port:-1}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+        -o NumberOfPasswordPrompts=1 -o PreferredAuthentications=password "$1@127.0.0.1" id -un < /dev/null 2>&1
+}
+expect "the helper gets in with it"                        "$(helper shadow "$one_time")" shadow
+expect "not with another one, and not as root"             "$(helper shadow AAAA-BBBB-CCCC-DDDD | grep -c 'Permission denied') $(helper root "$one_time" | grep -c 'Permission denied')" "1 1"
+run shadow-help-me-stop
+went "shadow-help-me-stop ends it"
+left_of_it() {
+    ls -d /run/shadow-help-me /etc/tor/torrc.d/shadowos-help-me.conf /var/lib/tor/shadowos-help-me /var/lib/shadowos/help-me.state 2> /dev/null
+    ss -H -ltn "sport = :${help_port:-1}"
+    [[ $(getent shadow shadow | cut -d: -f2) == "$own_password" ]] || echo "the one-time password"
+}
+expect "nothing is left of it, and the account has its own password again" "$(left_of_it | paste -sd' ')" ""
+run env SUDO_USER=shadow shadow-help-me 1
+help_port=$(sed -n 's/^HiddenServicePort 22 127\.0\.0\.1://p' /etc/tor/torrc.d/shadowos-help-me.conf 2> /dev/null)
+nothing_left() { [[ -z $(left_of_it) ]]; }
+expect "a session of one minute is there"                  "$rc $(nothing_left && echo no || echo yes)" "0 yes"
+within 100 nothing_left || true
+expect "and ends by itself"                                "$(left_of_it | paste -sd' ')" ""
+
 # ── USB devices ──────────────────────────────────────────────────────────────
 # The machine has a USB controller with a keyboard on it. For each "plug_in"
 # here, boot-test.sh outside plugs in one more: it watches for the line that
@@ -652,6 +744,8 @@ went "it switches on"
 says "with the Tor-only firewall"                          "$said" 'Firewall: only Tor may leave'
 says "and USB devices blocked from now on"                 "$said" 'USBGuard: devices plugged in from now on are blocked'
 expect "Tor is running"                                    "$(systemctl is-active tor.service 2>&1)" active
+# What privacy mode looks for in Tor's log to tell someone their clock is wrong.
+expect "Tor still names the clock in the words the mode looks for" "$(grep -qa "an accurate clock to work" /usr/bin/tor && echo yes)" yes
 expect "USBGuard is running"                               "$(systemctl is-active usbguard.service 2>&1)" active
 expect "the keyboards that were there are still in use"    "$(usb_state "$first_keyboard"), $(usb_state "${plugged:-none}")" "in use, in use"
 plug_in
@@ -699,12 +793,36 @@ expect "shadow-leak-test finds nothing that gives the machine away" \
 nft delete table inet shadow_privacy 2> /dev/null
 run as_shadow shadow-leak-test
 expect "and says so when the mode's firewall is gone"      "$rc $(grep -c '✗ a test packet left this machine without Tor' <<< "$said")" "1 1"
+run as_shadow shadow-update --check
+expect "nor does shadow-update fetch anything then"         "$rc $(grep -c 'Nothing was fetched' <<< "$said")" "1 1"
 shadow-mode firewall > /dev/null 2>&1
 expect "which is loaded again and holds"                   "$(reaches $OUTSIDE) $(shadow-mode check; echo $?)" "no 0"
 run shadow-vpn up boottest
 expect "a VPN tunnel is refused in this mode"              "$rc $(ip link show dev boottest > /dev/null 2>&1 && echo up || echo none)" "1 none"
 systemctl restart nftables.service
 expect "the machine's own firewall being loaded again leaves it closed" "$(reaches $OUTSIDE)" no
+# Bridges: Tor has to start the program that disguises its traffic, from inside
+# the service it is confined to, and the firewall has to hold as it does. (None
+# of them can be reached from here, so that Tor connects is not shown.)
+torrc() { sha256sum < /etc/tor/torrc; }
+torrc_before=$(torrc)
+disguise() { [[ $(ps -o user= -C lyrebird 2> /dev/null | sort -u) == tor ]]; }
+no_disguise() { ! pgrep -x lyrebird; }
+run shadow-bridges use "192.0.2.1:443; id"
+expect "a line that is not a bridge changes nothing"       "$rc $([[ $(torrc) == "$torrc_before" ]] && echo same || echo changed)" "1 same"
+run shadow-bridges builtin
+went "the bridges that ship with Tor Browser can be switched on"
+expect "all of them"                                       "$(shadow-bridges state)" "built-in obfs4 bridges ($(jq '.bridges.obfs4 | length' /usr/share/shadowos/tor/pt_config.json))"
+if within 60 disguise; then
+    ok "Tor runs the program that disguises them, as its own user"
+else
+    bad "Tor runs the program that disguises them, as its own user" "tor is $(systemctl is-active tor); lyrebird: [$(ps -o user=,pid= -C lyrebird | paste -sd,)]" \
+        "$(journalctl -b -u tor --no-pager -o cat -n 6 | cut -c1-200)"
+fi
+expect "with bridges nothing leaves beside Tor either"     "$(reaches $OUTSIDE) $(shadow-mode check; echo $?)" "no 0"
+run shadow-bridges off
+went "they can be switched off"
+expect "which leaves Tor's settings as they were"          "$([[ $(torrc) == "$torrc_before" ]] && echo same || echo changed) $(within 30 no_disguise && echo stopped || echo running)" "same stopped"
 run shadow-mode normal
 went "normal mode switches back"
 ending=$said
@@ -747,6 +865,231 @@ run shadow-mode normal
 went "and off again"
 expect "with USBGuard stopped, not failed"                 "$(systemctl is-active usbguard.service 2>&1)" inactive
 
+# ── Through a Tor network ────────────────────────────────────────────────────
+# A Tor network of the test's own, in a network namespace that plays the
+# internet: six relays, three of which also keep the list of them, and a
+# bridge. Beyond it are a web page that says which address it was asked from, a
+# name server that knows the page's name, and somebody with a Tor of their own,
+# who has an onion service. ShadowOS's Tor is told to use this network; nothing
+# else about the machine is changed.
+echo
+echo "Through a Tor network:"
+US=198.51.100.1 PAGE=203.0.113.80 PAGE_NAME=page.example BRIDGE=198.51.100.17
+tornet=$(mktemp -d /run/shadowos-tor-network.XXXXXX)
+there() { ip netns exec bt-tor "$@"; }
+ip netns add bt-tor
+ip link add bt-out type veth peer name bt-in netns bt-tor
+ip addr add "$US/24" dev bt-out
+ip link set bt-out up
+ip -n bt-tor link set lo up
+ip -n bt-tor link set bt-in up
+for i in 11 12 13 14 15 16 17; do ip -n bt-tor addr add "198.51.100.$i/24" dev bt-in; done
+ip -n bt-tor addr add "$PAGE/32" dev lo
+# The way out, for everything: the machine's own network hands out none.
+ip route add default via 198.51.100.11 dev bt-out
+
+# Who keeps the list, which every Tor in here is told.
+for i in 11 12 13; do
+    mkdir -p "$tornet/$i/keys"
+    (cd "$tornet/$i/keys" && tor-gencert --create-identity-key -m 12 -a "198.51.100.$i:7000" --passphrase-fd 0 <<< boottest > /dev/null 2>&1)
+    printf 'TestingTorNetwork 1\nDataDirectory %s\nORPort 198.51.100.%s:5000\nDirAuthority x %s:7000 %040d\n' \
+        "$tornet/$i" "$i" "198.51.100.$i" 0 > "$tornet/$i/first"
+    printf 'DirAuthority keeper%s orport=5000 no-v2 v3ident=%s 198.51.100.%s:7000 %s\n' "$i" \
+        "$(awk '$1 == "fingerprint" { print $2 }' "$tornet/$i/keys/authority_certificate")" "$i" \
+        "$(tor --list-fingerprint -f "$tornet/$i/first" --quiet 2> /dev/null | tail -n 1 | cut -d' ' -f2- | tr -d ' ')"
+done > "$tornet/keepers"
+{ echo "TestingTorNetwork 1"; cat "$tornet/keepers"; } > "$tornet/network"
+another_tor() { # name, its settings on standard input
+    mkdir -p "$tornet/$1"
+    { cat "$tornet/network"; printf 'DataDirectory %s\nRunAsDaemon 1\nLog notice file %s\n' "$tornet/$1" "$tornet/$1/log"; cat; } > "$tornet/$1/torrc"
+    there tor -f "$tornet/$1/torrc" --quiet || echo "  (the Tor of $1 did not start)"
+}
+echo "nameserver 198.51.100.11" > "$tornet/resolv.conf"
+for i in 11 12 13 14 15 16; do
+    {
+        printf 'Nickname relay%s\nAddress 198.51.100.%s\nORPort 198.51.100.%s:5000\nOutboundBindAddress 198.51.100.%s\nSocksPort 0\n' "$i" "$i" "$i" "$i"
+        printf 'ExitRelay 1\nExitPolicy accept *:*\nServerDNSResolvConfFile %s\nServerDNSDetectHijacking 0\n' "$tornet/resolv.conf"
+        (( i > 13 )) || printf '%s\n' "DirPort 198.51.100.$i:7000" "AuthoritativeDirectory 1" "V3AuthoritativeDirectory 1" \
+            "ContactInfo nobody@page.example" "TestingV3AuthInitialVotingInterval 20" "TestingV3AuthInitialVoteDelay 4" \
+            "TestingV3AuthInitialDistDelay 4" "V3AuthVotingInterval 20" "V3AuthVoteDelay 4" "V3AuthDistDelay 4" \
+            "TestingDirAuthVoteGuard *" "TestingDirAuthVoteExit *" "TestingDirAuthVoteHSDir *" "TestingMinExitFlagThreshold 0"
+    } | another_tor "$i"
+done
+printf '%s %s\n' "$PAGE_NAME" "$PAGE" > "$tornet/names"
+# It asks nobody itself, so it is not to wait for a network first: it looks for one
+# at an address on the real internet, for a minute.
+printf 'listen_addresses = ["198.51.100.11:53"]\noffline_mode = true\nnetprobe_timeout = 0\ncloaking_rules = "%s"\n' "$tornet/names" > "$tornet/names.toml"
+there dnscrypt-proxy -config "$tornet/names.toml" > "$tornet/names.log" 2>&1 &
+printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\n\\r\\nasked from %%s\\n" "$NCAT_REMOTE_ADDR"\n' > "$tornet/page"
+chmod 755 "$tornet" "$tornet/page"
+there ncat --listen --keep-open --exec "$tornet/page" "$PAGE" 80 > "$tornet/page.log" 2>&1 &
+# asked_from <host> [user]: where the page there says it was asked from.
+asked_from() {
+    runuser -u "${2:-shadow}" -- timeout $(( 30 * patience )) bash -c '
+        exec 3<> "/dev/tcp/$0/80" && printf "GET / HTTP/1.0\r\n\r\n" >&3 && sed -n "s/^asked from \([0-9.]*\).*/\1/p" <&3' "$1" 2> /dev/null
+}
+a_relay()  { [[ $1 =~ ^198\.51\.100\.1[1-6]$ ]]; }
+agreed()   { [[ $(grep -c '^r ' "$tornet/11/cached-microdesc-consensus") == 6 ]]; }
+connected() { journalctl "_SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID tor)" --no-pager -o cat | grep 'Bootstrapped 100%'; }
+tor_said() { journalctl -b -u tor --no-pager -o cat -n 12 | cut -c1-200; }
+if within 150 agreed; then
+    ok "there is a Tor network of six relays to use"
+else
+    bad "there is a Tor network of six relays to use" "$(tail -n 5 "$tornet/11/log")"
+fi
+names_told() { [[ $(there dig +short +time=2 +tries=1 @198.51.100.11 "$PAGE_NAME" A 2> /dev/null) == "$PAGE" ]]; }
+if within 30 names_told; then ok "with a name server that knows the page's name"; else bad "with a name server that knows the page's name" "$(tail -n 4 "$tornet/names.log")"; fi
+expect "asked without Tor, the page sees this machine's address" "$(asked_from $PAGE)$(cat "$tornet/page.log")" "$US"
+printf 'SocksPort 127.0.0.1:9050\nHiddenServiceDir %s\nHiddenServicePort 80 %s:80\n' "$tornet/somebody/onion" "$PAGE" | another_tor somebody
+
+cp -a /etc/tor/torrc "$work/torrc-as-it-was"
+cat "$tornet/network" >> /etc/tor/torrc
+run shadow-mode privacy
+went "privacy mode switches on"
+within 120 connected || true
+if connected > /dev/null; then
+    ok "and its Tor connects"
+else
+    bad "and its Tor connects" "$(tor_said)"
+fi
+(( patience > 1 )) || says "which it says"                 "$said" 'Tor is connected. Everything now goes through it'
+# All that leaves for that internet from here on.
+tcpdump -i bt-out -s 0 -U -w - "ip or ip6" > "$air/tor.pcap" 2> /dev/null &
+tcpdump_pid=$!
+within 20 test -s "$air/tor.pcap" || true
+seen_as=$(asked_from $PAGE)
+if a_relay "$seen_as"; then
+    ok "the page sees the address of a relay now, not this machine's"
+else
+    bad "the page sees the address of a relay now, not this machine's" "it says [$seen_as]" "$(tor_said)"
+fi
+seen_as=$(asked_from $PAGE_NAME)
+if a_relay "$seen_as"; then ok "by its name as well"; else bad "by its name as well" "it says [$seen_as]" "$(tail -n 2 "$tornet/names.log")"; fi
+seen_as=$(asked_from $PAGE root)
+if a_relay "$seen_as"; then ok "and when root asks"; else bad "and when root asks" "it says [$seen_as]"; fi
+expect "a name server asked directly is answered by Tor in its place" \
+    "$(dig +short +time=$(( 15 * patience )) +tries=1 @192.0.2.53 $PAGE_NAME A 2> /dev/null)" "$PAGE"
+onion=$(cat "$tornet/somebody/onion/hostname" 2> /dev/null)
+reaches_onion() { [[ -n $(asked_from "$onion") ]]; }
+if [[ -n $onion ]] && within 120 reaches_onion; then
+    ok "an onion service is reached by any program"
+else
+    bad "an onion service is reached by any program" "[$onion]" "$(tail -n 3 "$tornet/somebody/log")"
+fi
+run shadow-mode check
+went "shadow-mode check agrees that nothing leaves beside Tor"
+kill "$tcpdump_pid" 2> /dev/null
+wait "$tcpdump_pid" 2> /dev/null
+# leaves_for <file>: where what this machine sent went, and by what protocol.
+# The recording has both directions, and the far end sends things of its own
+# accord too (it asks for IPv6 routers). Which end a packet is from is told by
+# the address of the card, whatever IP address it carries.
+leaves_for() {
+    tcpdump -nr "$1" "ether src $(cat /sys/class/net/bt-out/address)" 2> /dev/null \
+        | awk '{ to = $5; sub(/:$/, "", to); print ($2 == "IP" && /Flags/ ? "tcp" : "other"), to }' \
+        | sort | uniq -c | sort -rn
+}
+beside=$(leaves_for "$air/tor.pcap" | grep -vE ' tcp 198\.51\.100\.1[1-6]\.(5000|7000)$')
+to_relays=$(leaves_for "$air/tor.pcap" | grep -cE ' tcp 198\.51\.100\.1[1-6]\.(5000|7000)$')
+if [[ -z $beside ]] && (( to_relays > 0 )); then
+    ok "on the wire there were connections to relays all the while, and nothing else"
+else
+    bad "on the wire there were connections to relays all the while, and nothing else" "relays: $to_relays" "$beside"
+fi
+
+# A bridge, which is not on the list, behind the disguise.
+printf '%s\n' "Nickname bridge" "Address $BRIDGE" "BridgeRelay 1" "PublishServerDescriptor 0" "ORPort $BRIDGE:5000" "SocksPort 0" "ExtORPort auto" \
+    "OutboundBindAddress $BRIDGE" "ServerTransportPlugin obfs4 exec /usr/lib/shadowos/tor/lyrebird" \
+    "ServerTransportListenAddr obfs4 $BRIDGE:4430" | another_tor bridge
+bridge_line() {
+    sed -n 's/^Bridge \(obfs4 .*\)$/\1/p' "$tornet/bridge/pt_state/obfs4_bridgeline.txt" 2> /dev/null \
+        | sed "s/<IP ADDRESS>:<PORT>/$BRIDGE:4430/; s/<FINGERPRINT>/$(cut -d' ' -f2 "$tornet/bridge/fingerprint")/"
+}
+has_a_line() { [[ -n $(bridge_line) ]]; }
+within 30 has_a_line || true
+run shadow-bridges use "$(bridge_line)"
+went "a bridge of one's own can be set"
+tcpdump -i bt-out -s 0 -U -w - "ip or ip6" > "$air/bridge.pcap" 2> /dev/null &
+tcpdump_pid=$!
+if within 120 connected; then ok "Tor connects through it"; else bad "Tor connects through it" "$(bridge_line)" "$(tor_said)"; fi
+seen_as=$(asked_from $PAGE)
+if a_relay "$seen_as"; then ok "and carries a program's connection"; else bad "and carries a program's connection" "it says [$seen_as]"; fi
+kill "$tcpdump_pid" 2> /dev/null
+wait "$tcpdump_pid" 2> /dev/null
+expect "somebody on the line sees one address, which is not on the list" \
+    "$(leaves_for "$air/bridge.pcap" | awk '{ print $2, $3 }' | paste -sd,)" "tcp $BRIDGE.4430"
+run shadow-bridges off
+went "and it can be switched off"
+# Ghost mode, from here: Tor goes on, or starts again, and carries what is asked.
+run shadow-mode ghost
+went "ghost mode switches on"
+within 120 connected || true
+seen_as=$(asked_from $PAGE_NAME)
+if a_relay "$seen_as"; then ok "and what is asked in it comes from a relay too"; else bad "and what is asked in it comes from a relay too" "it says [$seen_as]" "$(tail -n 2 "$tornet/names.log")" "$(tor_said)"; fi
+run shadow-mode normal
+went "ghost mode switches off"
+expect "the page sees this machine's address again"        "$(asked_from $PAGE)" "$US"
+
+# Remote help, from the other end: somebody with the address and the password
+# that were read out to them, and a Tor of their own.
+run env SUDO_USER=shadow shadow-help-me 30
+told=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said")
+one_time=$(grep -oE '\b[A-Z2-7]{4}(-[A-Z2-7]{4}){3}\b' <<< "$told" | head -n 1)
+address=$(grep -oE '\b[a-z2-7]{56}\.onion\b' <<< "$told" | head -n 1)
+printf '%s\n' "$one_time" > "$work/said-over-the-phone"
+from_far() {
+    [[ $(SSH_ASKPASS="$work/askpass" SSH_ASKPASS_REQUIRE=force ip netns exec bt-tor timeout $(( 60 * patience )) \
+        ssh -o ProxyCommand="ncat --proxy-type socks5 --proxy-dns remote --proxy 127.0.0.1:9050 %h %p" -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o NumberOfPasswordPrompts=1 \
+        -o PreferredAuthentications=password "shadow@$address" id -un < /dev/null 2> "$work/from-far") == shadow ]]
+}
+if [[ -n $address ]] && within 150 from_far; then
+    ok "somebody far away gets in with the address and password of a help session"
+else
+    bad "somebody far away gets in with the address and password of a help session" "[$address] $(tail -n 2 "$work/from-far" 2> /dev/null)" "$(tor_said)"
+fi
+run shadow-help-me-stop
+went "and is out when it ends"
+if from_far; then bad "the address leads nowhere then" "it still answers"; else ok "the address leads nowhere then"; fi
+
+# The network goes, and with it what ShadowOS's Tor remembers of it.
+systemctl stop tor
+cat "$work/torrc-as-it-was" > /etc/tor/torrc
+find /var/lib/tor -maxdepth 1 -type f \( -name 'cached-*' -o -name state \) -delete
+ip netns pids bt-tor | xargs -r kill
+ip netns del bt-tor
+ip link del bt-out 2> /dev/null
+
+# ── Developer and gaming mode ────────────────────────────────────────────────
+echo
+echo "Developer and gaming mode, as installed:"
+ip netns add bt-lan
+ip link add bt-dev type veth peer name bt-devpeer netns bt-lan
+ip addr add 10.96.0.2/24 dev bt-dev
+ip link set bt-dev up
+ip -n bt-lan addr add 10.96.0.1/24 dev bt-devpeer
+ip -n bt-lan link set bt-devpeer up
+nc -lk 0.0.0.0 3000 > /dev/null 2>&1 &
+listeners=$!
+nc -lk 0.0.0.0 3001 > /dev/null 2>&1 &
+listeners+=" $!"
+served() { [[ $(ss -H -ltn 'sport = :3000 or sport = :3001' | wc -l) == 2 ]]; }
+within 10 served || true
+# Another machine on the network, asking for a port of this one.
+from_lan() { ip netns exec bt-lan timeout $((5 * patience)) bash -c "exec 3<> /dev/tcp/10.96.0.2/$1" 2> /dev/null && echo open || echo closed; }
+expect "in normal mode, what listens here is not reached from the network" "$(from_lan 3000) $(from_lan 3001)" "closed closed"
+run shadow-mode dev
+went "dev mode switches on"
+expect "a port it says is open is, and another is not"     "$(from_lan 3000) $(from_lan 3001)" "open closed"
+run shadow-mode gaming
+went "gaming mode switches on"
+expect "the port is closed again with dev mode gone"       "$(from_lan 3000)" closed
+run shadow-mode normal
+went "and normal mode switches back"
+# shellcheck disable=SC2086
+kill $listeners 2> /dev/null
+ip netns del bt-lan 2> /dev/null
+
 # ── Ghost mode ───────────────────────────────────────────────────────────────
 # Privacy mode with nothing kept. It says that the home directory, the system
 # log, the audit log, /var/tmp and NetworkManager's record of networks live in
@@ -766,6 +1109,41 @@ mount --make-private "$under"
 sudo -u shadow sh -c 'echo kept > "$HOME/from-before.txt"'
 complaining=$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)
 ghost_places="/var/log/audit /var/tmp /var/lib/NetworkManager /etc/NetworkManager/system-connections"
+# A Bluetooth radio, simulated, that is switched on, and a webcam's driver. (It
+# loads without a webcam.)
+bluetooth() {
+    local radio
+    for radio in /sys/class/rfkill/*; do
+        [[ $(cat "$radio/type" 2> /dev/null) == bluetooth ]] && { [[ $(< "$radio/soft") == 0 ]] && echo on || echo off; }
+    done | paste -sd' '
+}
+webcam() { [[ -d /sys/module/uvcvideo ]] && echo driver || echo none; }
+modprobe hci_vhci 2> /dev/null
+exec 7<> /dev/vhci
+printf '\xff\x00' >&7
+there_is_bluetooth() { [[ -n $(bluetooth) ]]; }
+within 10 there_is_bluetooth || true
+rfkill unblock bluetooth
+modprobe uvcvideo 2> /dev/null
+expect "there is a Bluetooth radio, switched on, and a webcam's driver" "$(bluetooth) $(webcam)" "on driver"
+# And an adapter that is used now, and is not plugged in when the mode starts.
+# systemd-rfkill notes for each adapter whether it was on, a few seconds later,
+# and puts it back to that when it is plugged in again. It tells adapters apart
+# by where they are plugged in, which a simulated one has to be given.
+mkdir -p /run/udev/rules.d
+echo 'SUBSYSTEM=="rfkill", ATTR{name}=="hci1", ENV{ID_PATH}="boot-test"' > /run/udev/rules.d/90-boot-test.rules
+udevadm control --reload
+two_radios() { [[ $(bluetooth) == *" "* ]]; }
+one_radio() { [[ $(bluetooth) != *" "* ]]; }
+plug_in() { exec 8<> /dev/vhci; printf '\xff\x00' >&8; within 10 two_radios || true; }
+unplug() { exec 8>&-; within 10 one_radio || true; }
+noted() { cat /var/lib/systemd/rfkill/boot-test:bluetooth 2> /dev/null; }
+noted_on() { [[ $(noted) == 0 ]] && ! systemctl is-active --quiet systemd-rfkill.service; }
+plug_in
+rfkill unblock bluetooth
+within 30 noted_on || true
+unplug
+expect "one that was used and unplugged is down as on"     "$(noted)" 0
 before=$work/ghost-before
 touch "$before"
 sleep 1
@@ -773,6 +1151,17 @@ sleep 1
 run env SUDO_USER=shadow shadow-mode ghost
 went "it switches on"
 expect "and says that freed memory is wiped"               "$(grep -c 'Memory is wiped as it is released' <<< "$said") $(grep -c 'NOT wiped' <<< "$said")" "1 0"
+expect "it says that Bluetooth and the webcam are off, and they are" \
+    "$(grep -cE '✓ (Bluetooth|Webcam) off' <<< "$said") $(bluetooth) $(webcam)" "2 off none"
+# The kernel blocks a radio as it is plugged in, and systemd-rfkill would switch
+# it on again a moment later: looked at right away, it is off either way.
+plug_in
+sleep 3
+expect "a Bluetooth adapter that was in use before stays off when it is plugged in now" "$(bluetooth)" "off off"
+unplug
+expect "and is down as off for a start in this mode"       "$(noted)" 1
+expect "the webcam's driver is refused" \
+    "$(modprobe uvcvideo 2> /dev/null && echo loaded || echo refused) $(webcam)" "refused none"
 expect "shadow-mode check agrees that nothing can leave"   "$(shadow-mode check; echo $?)" 0
 expect "the home directory is in memory, its owner's alone, with no devices and no programs that run as root" \
     "$(findmnt -n -o FSTYPE /home/shadow 2>&1) $(stat -c '%U %a' /home/shadow) $(findmnt -n -o OPTIONS /home/shadow | tr ',' '\n' | grep -cxE 'nosuid|nodev')" "tmpfs shadow 700 2"
@@ -817,16 +1206,22 @@ else
 fi
 # What may be written to the disk in a session: Tor's own state (the relays
 # it has chosen to enter the network through, which it keeps on purpose), the
-# time of the clock and of the last run of a timer, and the mode's record of
-# itself.
+# time of the clock and of the last run of a timer, whether a radio is blocked, and
+# the mode's record of itself.
 written=$(find "$under" -xdev \( -type f -o -type l \) -newer "$stamp" 2> /dev/null | sed "s|^$under||" \
-    | grep -vE '^/var/lib/tor/|^/var/lib/systemd/(timesync/clock|random-seed|timers/[^/]+)$|^/var/lib/shadowos/' | sort)
+    | grep -vE '^/var/lib/tor/|^/var/lib/systemd/(timesync/clock|random-seed|timers/[^/]+|rfkill/[^/]+)$|^/var/lib/shadowos/' | sort)
 expect "none of it was written to the disk" "$(paste -sd' ' <<< "$written")" ""
 expect "and the disk does not hold a word of it" \
     "$(grep -rlaF "$marker" "$under/var" "$under/etc" "$under/home" "$under/root" 2> /dev/null | sed "s|^$under||" | paste -sd' ')" ""
 
 run shadow-mode normal
 went "it switches off"
+expect "Bluetooth is on again, as it was, and a webcam would work" \
+    "$(bluetooth) $(modprobe uvcvideo 2> /dev/null && webcam)" "on driver"
+expect "and what is on file for it is what was, with systemd-rfkill back to keep it" \
+    "$(noted) $(systemctl is-active systemd-rfkill.socket)" "0 active"
+exec 7>&-
+rm -f /run/udev/rules.d/90-boot-test.rules
 expect "the home directory is the real one again, with what was in it" \
     "$(findmnt -n -t tmpfs /home/shadow | wc -l) $(cat /home/shadow/from-before.txt 2>&1)" "0 kept"
 expect "what the session kept there is gone, and so is its temporary file" \
@@ -845,7 +1240,7 @@ else
 fi
 expect "the machine has its own name back"                 "$(hostnamectl hostname 2> /dev/null)" shadowos
 expect "AppArmor is watching again what it was watching before" "$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)" "$complaining"
-expect "and nothing is left failed"                        "$(systemctl --failed --no-legend 2> /dev/null | wc -l)" 0
+nothing_failed "and nothing is left failed"
 rm -f /home/shadow/from-before.txt
 umount "$under" 2> /dev/null
 

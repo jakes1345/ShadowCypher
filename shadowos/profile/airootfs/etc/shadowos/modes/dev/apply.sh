@@ -1,44 +1,36 @@
 #!/usr/bin/env bash
-# dev mode — performance CPU, open dev ports, start container runtime
+# dev — normal mode, plus: the CPU at full speed, a few ports open for what you
+# are building, and Docker started if you have installed it.
 set -e
+# shellcheck source=/dev/null
 source /etc/shadowos/modes/_network_open.sh
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_cpu.sh
 shadowos_network_open
 
-# CPU governor → performance
-if command -v cpupower >/dev/null 2>&1; then
-    cpupower frequency-set -g performance 2>/dev/null && echo "  ✓ CPU governor → performance"
-elif [ -d /sys/devices/system/cpu ]; then
-    for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-        echo performance > "$f" 2>/dev/null || true
-    done
-    echo "  ✓ CPU governor → performance (sysfs)"
-fi
+cpu_at_full_speed
 
-# Start Docker if installed, don't fail if not
-if systemctl list-unit-files docker.service &>/dev/null; then
-    systemctl start docker.service 2>/dev/null && echo "  ✓ Docker started" \
-        || echo "  ! Docker start failed (install: pacman -S docker)"
+# ── Ports ────────────────────────────────────────────────────────────────────
+# So that a phone or another computer on the network can open what runs here.
+# The machine's own firewall has a place for them (dev_ports in
+# /etc/nftables.conf), which is empty in every other mode. A database needs
+# none: programs on this machine always reach each other.
+ports="3000, 8080, 8443, 9000"
+if nft add element inet shadowos dev_ports "{ $ports }" 2>/dev/null; then
+    echo "  ✓ Open to the local network: ports $ports"
+elif nft list table inet shadowos &>/dev/null; then
+    echo "  ! The ports could not be opened: /etc/nftables.conf is from an older ShadowOS and"
+    echo "    has no place for them. It needs, at the top of table inet shadowos:"
+    echo "      set dev_ports { type inet_service; }"
+    echo "    and in its input chain, before the reject: tcp dport @dev_ports accept"
 else
-    echo "  - Docker not installed  →  pacman -S docker docker-compose"
+    echo "  - No ports to open: this machine does not use the firewall of ShadowOS"
 fi
 
-# Start Podman socket if installed
-systemctl --user start podman.socket 2>/dev/null || true
-
-# Open dev ports in nftables — loopback-only for DB ports, LAN-accessible for web ports
-# Only adds the rule if not already present
-if ! nft list ruleset 2>/dev/null | grep -q "shadowos_dev"; then
-    nft add table inet shadowos_dev 2>/dev/null || true
-    nft add chain inet shadowos_dev input "{ type filter hook input priority 0; }" 2>/dev/null || true
-    # Web/API ports — accept from any (localhost + LAN dev servers)
-    for port in 3000 8080 8443 9000; do
-        nft add rule inet shadowos_dev input tcp dport "$port" accept 2>/dev/null || true
-    done
-    # DB ports (postgres 5432, redis 6379) — loopback only
-    for port in 5432 6379; do
-        nft add rule inet shadowos_dev input iifname lo tcp dport "$port" accept 2>/dev/null || true
-    done
-    echo "  ✓ Dev ports open: 3000 8080 8443 9000 (any), 5432 6379 (loopback only)"
+if systemctl cat docker.service &>/dev/null; then
+    if systemctl start docker.service 2>/dev/null; then
+        echo "  ✓ Docker started"
+    else
+        echo "  ! Docker does not start: systemctl status docker"
+    fi
 fi
-
-echo "  ✓ Dev mode active"

@@ -22,11 +22,11 @@ case "$mode" in
         ;;
     dev)
         icon="󰲋"
-        desc="Performance CPU · dev ports open · containers ready"
+        desc="CPU at full speed · ports 3000, 8080, 8443 and 9000 open"
         ;;
     gaming)
         icon="󰊗"
-        desc="Performance CPU · gamemode active"
+        desc="CPU at full speed · background at rest"
         ;;
     *)
         mode="normal"

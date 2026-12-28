@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# dev revert — restore balanced CPU, close dev ports
+# dev revert — the ports are closed again and the CPU runs as it did.
 set -e
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_cpu.sh
 
-# CPU governor → balanced/schedutil
-if command -v cpupower >/dev/null 2>&1; then
-    cpupower frequency-set -g schedutil 2>/dev/null \
-        || cpupower frequency-set -g powersave 2>/dev/null \
-        || true
-fi
-
-# Remove dev firewall table
+nft flush set inet shadowos dev_ports 2>/dev/null || true
+# What an earlier ShadowOS put there. It never opened anything.
 nft delete table inet shadowos_dev 2>/dev/null || true
-
-echo "  ✓ Dev mode reverted"
+cpu_as_before
+echo "  ✓ Ports closed"

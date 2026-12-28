@@ -3,11 +3,11 @@
 #
 #   shadow-help-me [minutes]      1 to 240, default 60
 #
-# It opens SSH as a Tor onion service, so the machine needs no open port and
-# gives away no address, and gives your account a one-time password to read
-# out to the helper. Password logins are switched on for your account only,
-# and only for connections that come in through the onion service; the rest
-# of the SSH server's settings stay as they are.
+# It starts an SSH server for this alone, which listens inside the machine and
+# is reached through a Tor onion service: no port is open to the network and no
+# address is given away. Your account gets a one-time password to read out to
+# the helper, and nobody but your account can log in there. The machine's own
+# SSH server is neither started nor changed.
 #
 # Everything is undone by shadow-help-me-stop: when you run it, when the time
 # is up, when this script fails part way, and at boot if the machine was
@@ -18,7 +18,8 @@ set -euo pipefail
 
 HS_DIR=/var/lib/tor/shadowos-help-me
 HS_CONF=/etc/tor/torrc.d/shadowos-help-me.conf
-SSHD_OVERRIDE=/etc/ssh/sshd_config.d/99-help-me.conf
+UNIT=shadow-help-me-sshd.service
+RUN=/run/shadow-help-me
 STATE=/var/lib/shadowos/help-me.state
 STOP=/usr/local/bin/shadow-help-me-stop
 
@@ -47,7 +48,7 @@ command -v tor > /dev/null 2>&1 || die "tor is not installed"
 "$STOP" --quiet || die "the previous session could not be closed; see above"
 
 # From here on, anything that goes wrong takes the whole session down again.
-# A half-open one would leave password logins on with nobody watching.
+# A half-open one would leave a one-time password on the account.
 opened=0
 undo() {
     (( opened )) && return
@@ -57,35 +58,52 @@ undo() {
 trap undo EXIT
 
 mkdir -p /var/lib/shadowos /etc/tor/torrc.d
-started_sshd=0 started_tor=0
-systemctl is-active --quiet sshd || started_sshd=1
+started_tor=0
 systemctl is-active --quiet tor || started_tor=1
 
 # Written down before anything is changed, so that it can be put back even
 # if this script is killed on the next line.
 (
     umask 077
-    printf 'user=%s\nstarted_sshd=%s\nstarted_tor=%s\n' "$user" "$started_sshd" "$started_tor" > "$STATE"
+    printf 'user=%s\nstarted_tor=%s\n' "$user" "$started_tor" > "$STATE"
 )
 
-systemctl start sshd || die "the SSH server does not start: systemctl status sshd"
 systemctl start tor || die "Tor does not start: systemctl status tor"
 
-# ── SSH: a password login for this account, from the onion service only ──────
-cat > "$SSHD_OVERRIDE" << EOF
-# Temporary: written by shadow-help-me, removed by shadow-help-me-stop.
-# The Tor onion service delivers its connections to the loopback address.
-Match User $user LocalAddress 127.0.0.1
-    PasswordAuthentication yes
+# ── An SSH server for this session ───────────────────────────────────────────
+# With a key of its own, so that the onion address and this machine's SSH
+# server cannot be told to belong together, and everything in memory.
+install -d -m 700 "$RUN"
+ssh-keygen -q -t ed25519 -N '' -C '' -f "$RUN/key"
+port=""
+for _ in {1..20}; do
+    try=$((RANDOM % 20000 + 20000))
+    [[ -z $(ss -H -ltn "sport = :$try") ]] && { port=$try; break; }
+done
+[[ -n $port ]] || die "no free port was found"
+cat > "$RUN/sshd_config" << EOF
+# Written by shadow-help-me, removed by shadow-help-me-stop.
+ListenAddress 127.0.0.1:$port
+HostKey $RUN/key
+PidFile none
+AllowUsers $user
+PasswordAuthentication yes
+PubkeyAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+UsePAM yes
+MaxAuthTries 3
+LoginGraceTime 60
+ClientAliveInterval 60
+ClientAliveCountMax 3
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PrintMotd no
+Subsystem sftp internal-sftp
 EOF
-chmod 644 "$SSHD_OVERRIDE"
-sshd -t || die "the SSH server does not accept the temporary rule"
-effective=$(sshd -T -C "user=$user,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22" 2> /dev/null) \
-    || die "could not read the SSH server's configuration"
-grep -qix 'passwordauthentication yes' <<< "$effective" \
-    || die "the SSH server ignores /etc/ssh/sshd_config.d (no Include line in sshd_config?)"
-ssh_port=$(awk 'tolower($1) == "port" { print $2; exit }' <<< "$effective")
-systemctl reload sshd
+sshd -t -f "$RUN/sshd_config" || die "the SSH server does not accept the settings for this session"
 
 # ── The one-time password ────────────────────────────────────────────────────
 # 80 random bits, in groups that can be read out over the phone.
@@ -97,9 +115,20 @@ otp="${otp:0:4}-${otp:4:4}-${otp:8:4}-${otp:12:4}"
 )
 printf '%s:%s\n' "$user" "$otp" | chpasswd
 
+systemctl reset-failed "$UNIT" 2> /dev/null || true
+# sshd wants to be named by its full path: it starts itself again for each login.
+systemd-run --quiet --unit="$UNIT" --description="SSH server of the shadow-help-me session" \
+    "$(command -v sshd)" -D -e -f "$RUN/sshd_config" || die "the SSH server does not start"
+answers=0
+for _ in {1..20}; do
+    [[ -n $(ss -H -ltn "src 127.0.0.1 and sport = :$port") ]] && { answers=1; break; }
+    sleep 0.5
+done
+(( answers )) || die "the SSH server does not start: journalctl -u $UNIT"
+
 # ── The onion service ────────────────────────────────────────────────────────
 install -d -o tor -g tor -m 700 "$HS_DIR"
-printf 'HiddenServiceDir %s\nHiddenServicePort 22 127.0.0.1:%s\n' "$HS_DIR" "${ssh_port:-22}" > "$HS_CONF"
+printf 'HiddenServiceDir %s\nHiddenServicePort 22 127.0.0.1:%s\n' "$HS_DIR" "$port" > "$HS_CONF"
 chmod 644 "$HS_CONF"
 if ! grep -q '^%include /etc/tor/torrc.d' /etc/tor/torrc 2> /dev/null; then
     printf '\n## Added by shadow-help-me.\n%%include /etc/tor/torrc.d/*.conf\n' >> /etc/tor/torrc

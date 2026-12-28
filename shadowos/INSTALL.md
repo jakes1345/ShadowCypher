@@ -17,10 +17,16 @@ sudo ./build.sh
 
 On any other Linux host with Docker, run `./build-docker.sh` instead. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`. `bash qemu-test.sh` boots it in a virtual machine if you want to try it first. [README.md](README.md#build) has the details.
 
+If somebody gives you an ISO instead, have them tell you its SHA-256 some other way than with the file, and compare it with what this says:
+
+```bash
+sha256sum shadowos-*.iso
+```
+
 ### 2. Write to USB (8GB+ drive)
 
 ```bash
-# Linux / macOS — use the bundled helper, from ShadowCypher/shadowos
+# Linux: the script lists removable drives and asks which one to use
 ./flash-usb.sh out/shadowos-*.iso
 
 # or use dd directly
@@ -68,7 +74,7 @@ Or use the friendly wrapper:
 shadow-update
 ```
 
-It shows ShadowOS-specific updates separately, gracefully refuses to update over clearnet when you're in `privacy`/`ghost` mode, and prompts you to reboot if the kernel was upgraded.
+It lists ShadowOS's own packages separately, shows which security advisories an update fixes, goes through Tor in `privacy` and `ghost` mode, and says when a new kernel needs a restart.
 
 ## Add ShadowOS to an existing Arch install
 
@@ -82,7 +88,7 @@ This adds the `[shadowos]` repo to pacman and installs `shadowos-meta` which pul
 
 ## Default credentials
 
-The live system's user is `shadow`. Its password is made up at random when the ISO is built, so no two builds share one. `cat /etc/motd` shows it: you need it for `sudo`, and to unlock the screen if it locks. Root has no password and cannot log in.
+The live system's user is `shadow`. Its password is made up at every start, and the welcome guide shows it. You need it for `sudo`, and to unlock the screen if it locks: write it down, or look it up again with `Super + I`, "Password of this live session". Root has no password and cannot log in.
 
 None of this reaches an installed system. The installer leaves the live account behind and creates the account you choose, with the password you choose.
 
@@ -93,8 +99,8 @@ Once installed, switch the OS's security posture instantly:
 ```bash
 shadow-mode privacy    # everything through Tor or not at all, MAC randomized, browsers in firejail
 shadow-mode ghost      # privacy, plus home, logs and network records in memory, USB locked
-shadow-mode dev        # docker daemon up, normal firewall
-shadow-mode gaming     # performance CPU governor, GameMode
+shadow-mode dev        # normal, with the CPU at full speed and ports 3000, 8080, 8443 and 9000 open
+shadow-mode gaming     # the CPU at full speed, the living background at rest
 shadow-mode normal     # daily driver (default)
 ```
 
@@ -110,16 +116,16 @@ Or open the wofi picker: **Super + M**
 
 ## Troubleshooting
 
-**ISO won't boot:** write it to the USB stick again, try a different USB stick, try the "stock kernel" GRUB entry.
+**The ISO does not start:** compare its SHA-256 again, try another USB stick, or pick "stock kernel (fallback)" in the boot menu.
 
-**No Wi-Fi after install:** run `nmtui` to connect. We ship `network-manager-applet` for tray-based connection management.
+**No Wi-Fi:** `Super + I`, then "Wi-Fi & connections", or `nmtui` in a terminal. If no networks are listed, `nmcli device` says whether the adapter was found.
 
-**Hyprland is black after login:** older Intel GPUs need `WLR_RENDERER=pixman`. Add `hl.env("WLR_RENDERER", "pixman")` to `~/.config/hypr/user.lua`.
+**The screen stays black after login:** `Ctrl + Alt + F3` opens a text console. Log in there and run `shadowos-diag`: it writes the logs that say why into one file.
 
 **No network in privacy mode:** nothing leaves the machine until Tor has connected, which can take a minute. `shadow-mode status` says whether the firewall holds and `journalctl -fu tor` shows Tor's progress. A network that blocks Tor, or one with a login page, will not work in this mode: `shadow-mode normal` opens the network again.
 
 ## Where to get help
 
-- Docs: https://shadowcypher.site/docs.html
+- What ShadowOS does and how: [README.md](README.md)
 - Issues: https://github.com/jakes1345/ShadowCypher/issues
 - Chat: ShadowCypher's built-in Community Chat (login with your shadowcypher.site API key)

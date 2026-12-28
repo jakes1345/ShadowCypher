@@ -6,6 +6,8 @@
 set -e
 # shellcheck source=/dev/null
 source /etc/shadowos/modes/_torwall.sh
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_memory.sh
 
 boot=${SHADOWOS_BOOT:-}
 mkdir -p "$MODE_STATE"
@@ -32,33 +34,10 @@ mkdir -p "$MODE_STATE"
 # network adapters new addresses, the network connects again, and the address
 # it is given is the first thing that would be written down.
 #
-# in_memory <directory> <size> <what it is> [copy]
-in_memory() {
-    local dir=$1 size=$2 what=$3 copy=${4:-} stage
-    [[ -d $dir ]] || return 0
-    if findmnt -n -t tmpfs "$dir" >/dev/null 2>&1; then
-        # Ours from before (the mode is being applied again), or this system
-        # keeps the place in memory by itself, and then it is not this mode's
-        # to take away when it ends.
-        grep -qxF "$dir" "$MODE_STATE/ghost-in-memory" 2>/dev/null \
-            || echo "  ✓ $what: in memory on this system as it is"
-        return 0
-    fi
-    # Made beside the place and then put over it in one step, so that nothing
-    # looking there in between finds it empty.
-    if stage=$(mktemp -d /run/shadowos-ghost.XXXXXX) \
-        && mount -t tmpfs -o "nosuid,nodev,size=$size,mode=$(stat -c %a "$dir"),uid=$(stat -c %u "$dir"),gid=$(stat -c %g "$dir")" tmpfs "$stage" \
-        && { [[ -z $copy ]] || cp -a "$dir/." "$stage/"; } \
-        && mount --bind "$stage" "$dir"; then
-        grep -qxF "$dir" "$MODE_STATE/ghost-in-memory" 2>/dev/null || echo "$dir" >> "$MODE_STATE/ghost-in-memory"
-        umount "$stage" && rmdir "$stage"
-        echo "  ✓ $what kept in memory"
-        return 0
-    fi
-    [[ -z ${stage:-} ]] || { umount "$stage" 2>/dev/null; rmdir "$stage" 2>/dev/null; } || true
-    echo "  ! $what could not be put in memory, and is still written to the disk"
-}
-in_memory /var/log/audit 160M "Audit log"
+# At a boot in ghost mode the first of them is in memory already: the audit
+# service starts long before the mode is put back, so
+# shadowos-ghost-audit.service sees to it before that.
+audit_log_in_memory
 in_memory /var/tmp 1G "/var/tmp"
 in_memory /var/lib/NetworkManager 16M "NetworkManager's record of networks" copy
 # Only on a system installed from an earlier image, whose settings still have
@@ -92,7 +71,14 @@ fi
 # The policy file is the owner's (or the ISO's). It is kept and put back by
 # revert.sh; ghost mode works on a list of the devices in use at this moment.
 # One that privacy mode blocked is plugged in but not in use, and is not on it.
-if command -v usbguard >/dev/null 2>&1 && [[ -d /dev/bus/usb ]]; then
+#
+# At a boot in ghost mode the list is there already, made when the mode was
+# switched on, and it stays. This runs early, and a keyboard behind a slow hub
+# may not have turned up yet: a list made now would be without it, USBGuard
+# would block it, and nobody could log in.
+if [[ -n $boot && -e $MODE_STATE/usbguard-rules.before-ghost ]]; then
+    echo "  ✓ USBGuard: the devices allowed are those of when the mode was switched on"
+elif command -v usbguard >/dev/null 2>&1 && [[ -d /dev/bus/usb ]]; then
     rules=/etc/usbguard/rules.conf
     new=$(mktemp "$rules.XXXXXX")
     if usb_policy_now > "$new" 2>/dev/null && [[ -s $new ]]; then
@@ -171,11 +157,52 @@ if [[ ! -e /etc/systemd/journald.conf.d/00-shadowos-ghost.conf ]]; then
 fi
 
 # ── Radios and camera ────────────────────────────────────────────────────────
+# Each is looked at afterwards: what is said here is how it is.
+bluetooth_radios() {
+    local radio
+    for radio in /sys/class/rfkill/*; do
+        [[ $(cat "$radio/type" 2>/dev/null) == bluetooth ]] || continue
+        [[ $(cat "$radio/soft") == 1 || $(cat "$radio/hard") == 1 ]] && echo off || echo on
+    done
+}
+# Whether it was on is for revert.sh, which leaves it the way it was.
+if [[ -z $boot && ! -e $MODE_STATE/bluetooth.before-ghost ]]; then
+    { bluetooth_radios | grep -cx on || true; } > "$MODE_STATE/bluetooth.before-ghost"
+fi
+# systemd-rfkill puts a radio back to how it was last time the moment it is
+# plugged in: an adapter that had been in use would come on again. It is kept
+# out of it while the mode lasts, and the kernel blocks new radios by itself.
+# A boot in ghost mode runs it before this script, so what it has on file for
+# Bluetooth says off meanwhile. revert.sh puts back what it said.
+systemctl mask --runtime --now systemd-rfkill.socket systemd-rfkill.service 2>/dev/null || true
+if [[ -z $boot && ! -e $MODE_STATE/bluetooth-saved.before-ghost ]]; then
+    : > "$MODE_STATE/bluetooth-saved.before-ghost"
+    for saved in /var/lib/systemd/rfkill/*bluetooth; do
+        [[ -f $saved ]] || continue
+        echo "$(< "$saved") ${saved##*/}" >> "$MODE_STATE/bluetooth-saved.before-ghost"
+        echo 1 > "$saved"
+    done
+fi
+# For every Bluetooth radio, and for one plugged in later.
 rfkill block bluetooth 2>/dev/null || true
 systemctl stop bluetooth 2>/dev/null || true
-echo "  ✓ Bluetooth off"
+if grep -qx on <<< "$(bluetooth_radios)"; then
+    echo "  ! Bluetooth is still on: rfkill list bluetooth"
+else
+    echo "  ✓ Bluetooth off"
+fi
+
+# The driver goes, and is refused if anything asks for it while the mode lasts.
+mkdir -p /run/modprobe.d
+printf '# Written by ghost mode, removed when it ends.\nblacklist uvcvideo\ninstall uvcvideo /usr/bin/false\n' \
+    > /run/modprobe.d/shadowos-ghost.conf
 modprobe -r uvcvideo 2>/dev/null || true
-echo "  ✓ Webcam driver unloaded"
+if [[ -d /sys/module/uvcvideo ]]; then
+    echo "  ! The webcam is still on, because a program is using it. Close that program,"
+    echo "    then run: sudo shadow-mode ghost"
+else
+    echo "  ✓ Webcam off: its driver is unloaded, and is not let back in"
+fi
 
 # ── Hostname ─────────────────────────────────────────────────────────────────
 # A random one, so the local network cannot tell this session from the name.

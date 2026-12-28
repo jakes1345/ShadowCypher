@@ -32,7 +32,6 @@ hl.env("XCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORM", "wayland;xcb")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
 hl.env("GDK_BACKEND", "wayland,x11")
-hl.env("SHADOWOS_VERSION", "0.3")
 
 -- === Keyboard ===
 -- The layout is the system's: /etc/vconsole.conf, where the installer and

@@ -19,14 +19,16 @@ optdepends=(
     'apparmor: ghost mode puts the loaded profiles in enforce mode'
     'dnscrypt-proxy: encrypted DNS outside privacy and ghost mode, where Tor resolves names'
     'conntrack-tools: normal mode clears tracked connections when it reopens the network'
-    'cpupower: dev and gaming mode set the performance governor'
-    'gamemode: gaming mode'
+    'power-profiles-daemon: dev and gaming mode set the CPU to full speed with it'
+    'python-gobject: powerprofilesctl, which they call'
     'docker: dev mode'
     'openssh: shadowos-harden can harden its server'
 )
 backup=(
     'etc/sysctl.d/99-shadowos.conf'
     'etc/modprobe.d/99-shadowos-blacklist.conf'
+    'etc/apparmor.d/local/tar'
+    'etc/apparmor.d/local/tshark'
 )
 install=shadowos-base.install
 options=('!strip' '!debug')
@@ -48,6 +50,14 @@ package() {
     install -Dm644 "$AIROOTFS/etc/modprobe.d/99-shadowos-blacklist.conf" \
         "$pkgdir/etc/modprobe.d/99-shadowos-blacklist.conf"
 
+    # tar may unpack into /, which its profile leaves out.
+    install -Dm644 "$AIROOTFS/etc/apparmor.d/local/tar" \
+        "$pkgdir/etc/apparmor.d/local/tar"
+
+    # tshark may open captures in the home directory, not only in /tmp.
+    install -Dm644 "$AIROOTFS/etc/apparmor.d/local/tshark" \
+        "$pkgdir/etc/apparmor.d/local/tshark"
+
     # Polkit rules, where packages put theirs. /etc/polkit-1/rules.d, where the
     # ISO has this file, is the admin's own directory and belongs to the
     # polkitd group; a package that brings it along gets the group wrong.
@@ -68,23 +78,21 @@ package() {
     #  - The faillock values are the ISO's. They cannot be installed as
     #    /etc/security/faillock.conf: that file is pam's, and pacman refuses a
     #    package that brings a file another package owns.
-    #  - The sshd settings are written for an installed system. The ISO's own
-    #    drop-ins are for the live session (password logins on, or logins
-    #    limited to the "shadow" user), and a drop-in overrides the admin's
-    #    sshd_config, so those stay on the ISO.
+    #  - The sshd settings take keys only. The ISO has them in place from the
+    #    start, with the server off. On a system with an admin who logs in
+    #    with a password they would lock that admin out, and a drop-in
+    #    overrides sshd_config, so there shadowos-harden applies them, after
+    #    a look for a key.
     install -Dm755 "$startdir/shadowos-harden" "$pkgdir/usr/bin/shadowos-harden"
     install -Dm644 "$AIROOTFS/etc/security/faillock.conf" \
         "$pkgdir/usr/share/shadowos/hardening/faillock.conf"
     install -Dm644 "$startdir/sshd-hardening.conf" \
         "$pkgdir/usr/share/shadowos/hardening/sshd.conf"
 
-    # Two more of the ISO's hardening files are deliberately not packaged.
-    # They suit a machine installed from the ISO and would break one that was
-    # not:
+    # One more of the ISO's hardening files is deliberately not packaged. It suits
+    # a machine installed from the ISO and would break one that was not:
     #  - /etc/security/limits.d/99-shadowos.conf caps every user at 1024
     #    processes, which a browser and an IDE together can exceed.
-    #  - /etc/modprobe.d/99-shadowos-hardening.conf holds sysctl settings
-    #    written as module options, which modprobe does not apply.
 
     # Mode scripts. The whole tree: apply.sh sources ../_network_open.sh and
     # shadow-mode runs the previous mode's revert.sh. Executable, as on the ISO.

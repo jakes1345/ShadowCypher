@@ -111,6 +111,20 @@ jobs:
               bash /src/shadowos/tests/dns-test.sh
             '
 
+      # shadow-torbrowser downloads the browser when somebody asks for it, and
+      # people rely on what it lets in. Only the Tor Project
+      # can sign a release, so this is tried on the one that is current today,
+      # and then on copies an attacker might offer in its place.
+      - name: Test that Tor Browser is installed only when the Tor Project signed it
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed curl gnupg jq tar xz
+              bash /src/shadowos/tests/torbrowser-test.sh
+            '
+
       # The ISO is some 780 packages, and one connection a mirror dropped while
       # they were downloaded used to end the build. build.sh now fetches them
       # first with fetch-packages.sh, which tries again. This runs that script
@@ -190,7 +204,7 @@ jobs:
       - name: Boot the ISO and test it
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends qemu-system-x86 ovmf
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 ovmf swtpm
           iso=$(ls /tmp/iso-out/*.iso)
           sudo BOOT_TEST_FIRMWARE=uefi bash shadowos/tests/boot-test.sh "$iso" /tmp/boot-test/uefi
           if [[ -e /dev/kvm ]]; then
@@ -203,7 +217,9 @@ jobs:
       # on a disk starts too. The ISO is booted from a USB stick with a blank
       # drive beside it, the installer is run the way its window runs it, and
       # the drive is then started on its own and checked from the inside: once
-      # from UEFI with the disk encrypted, once from BIOS without. An ISO whose
+      # from UEFI with the disk encrypted, once from BIOS without. After that it is
+      # started again in privacy, ghost and normal mode, and from UEFI also
+      # with Secure Boot, set up as the README says. An ISO whose
       # installer fails here is not uploaded or released.
       #
       # Each run writes a disk of some 8 GB, so what the ISO build left in its
@@ -232,6 +248,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Rename ISO to include version
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          cd /tmp/iso-out
+          for f in shadowos-*.iso; do
+            mv "$f" "${f%.iso}-${TAG}.iso"
+          done
+
       - name: Generate checksums
         run: |
           cd /tmp/iso-out
@@ -240,6 +264,8 @@ jobs:
           ls -lh
           cat SHA256SUMS
 
+      # Last, once the names and the checksums are final: a signature is for
+      # one file as it is.
       - name: Sign ISO (optional — skipped if secret not set)
         env:
           SHADOWOS_SIGNING_KEY: ${{ secrets.SHADOWOS_SIGNING_KEY }}
@@ -255,16 +281,6 @@ jobs:
           gpg --batch --yes --armor --detach-sign \
             --local-user "$SHADOWOS_SIGNING_KEY_ID" SHA256SUMS
           ls -lh *.asc
-
-      - name: Rename ISO to include version
-        run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          cd /tmp/iso-out
-          for f in shadowos-*.iso; do
-            mv "$f" "${f%.iso}-${TAG}.iso"
-          done
-          sha256sum *.iso > SHA256SUMS
-          ls -lh
 
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4

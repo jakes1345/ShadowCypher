@@ -115,13 +115,6 @@ bash "$HERE/stage-profile.sh" "$PROFILE" "$PKG_REPO" "$STAGED" \
 # sure a copy left in a checkout does not get into the image.
 rm -rf "$STAGED/airootfs/opt/shadowcypher"
 
-# Stamp build metadata into os-release (visible in neofetch / welcome)
-OSR="$STAGED/airootfs/etc/os-release"
-if [[ -f "$OSR" ]]; then
-  sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"ShadowOS 0.3 (${BUILD_DATE})\"/" "$OSR"
-  sed -i "s/^BUILD_ID=.*/BUILD_ID=${BUILD_DATE}/" "$OSR"
-fi
-
 # The GRUB theme, for the ISO's own boot menu. The installed system gets it
 # from shadowos-branding; the ISO's GRUB looks in the profile's grub directory.
 GRUB_THEME_SRC="$PROFILE/airootfs/usr/share/grub/themes/shadowos"

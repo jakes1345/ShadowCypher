@@ -186,7 +186,7 @@ faillock_settings() { grep -E '^[[:space:]]*[a-z_]+' "$PROFILES/faillock.conf" |
 faillock_has() {   # faillock_has <file> <setting>
     local key=${2%%[ =]*} want
     want=$(tr -d '[:space:]' <<< "$2")
-    grep -E "^[[:space:]]*$key([[:space:]]*=.*)?[[:space:]]*$" "$1" 2> /dev/null | tr -d ' \t' | grep -qxF "$want"
+    grep -qxF -- "$want" <<< "$(grep -E "^[[:space:]]*$key([[:space:]]*=.*)?[[:space:]]*$" "$1" 2> /dev/null | tr -d ' \t')"
 }
 
 faillock_status() {
