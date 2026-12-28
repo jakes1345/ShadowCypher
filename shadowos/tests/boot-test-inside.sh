@@ -914,7 +914,9 @@ for i in 11 12 13 14 15 16; do
     } | another_tor "$i"
 done
 printf '%s %s\n' "$PAGE_NAME" "$PAGE" > "$tornet/names"
-printf 'listen_addresses = ["198.51.100.11:53"]\noffline_mode = true\ncloaking_rules = "%s"\n' "$tornet/names" > "$tornet/names.toml"
+# It asks nobody itself, so it is not to wait for a network first: it looks for one
+# at an address on the real internet, for a minute.
+printf 'listen_addresses = ["198.51.100.11:53"]\noffline_mode = true\nnetprobe_timeout = 0\ncloaking_rules = "%s"\n' "$tornet/names" > "$tornet/names.toml"
 there dnscrypt-proxy -config "$tornet/names.toml" > "$tornet/names.log" 2>&1 &
 printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\n\\r\\nasked from %%s\\n" "$NCAT_REMOTE_ADDR"\n' > "$tornet/page"
 chmod 755 "$tornet" "$tornet/page"
@@ -933,6 +935,8 @@ if within 150 agreed; then
 else
     bad "there is a Tor network of six relays to use" "$(tail -n 5 "$tornet/11/log")"
 fi
+names_told() { [[ $(there dig +short +time=2 +tries=1 @198.51.100.11 "$PAGE_NAME" A 2> /dev/null) == "$PAGE" ]]; }
+if within 30 names_told; then ok "with a name server that knows the page's name"; else bad "with a name server that knows the page's name" "$(tail -n 4 "$tornet/names.log")"; fi
 expect "asked without Tor, the page sees this machine's address" "$(asked_from $PAGE)$(cat "$tornet/page.log")" "$US"
 printf 'SocksPort 127.0.0.1:9050\nHiddenServiceDir %s\nHiddenServicePort 80 %s:80\n' "$tornet/somebody/onion" "$PAGE" | another_tor somebody
 
@@ -1019,7 +1023,7 @@ run shadow-mode ghost
 went "ghost mode switches on"
 within 120 connected || true
 seen_as=$(asked_from $PAGE_NAME)
-if a_relay "$seen_as"; then ok "and what is asked in it comes from a relay too"; else bad "and what is asked in it comes from a relay too" "it says [$seen_as]" "$(tor_said)"; fi
+if a_relay "$seen_as"; then ok "and what is asked in it comes from a relay too"; else bad "and what is asked in it comes from a relay too" "it says [$seen_as]" "$(tail -n 2 "$tornet/names.log")" "$(tor_said)"; fi
 run shadow-mode normal
 went "ghost mode switches off"
 expect "the page sees this machine's address again"        "$(asked_from $PAGE)" "$US"
