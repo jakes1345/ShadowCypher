@@ -1,7 +1,7 @@
 #include "Daemon.h"
 #include "../core/CounterIntel.h"
 #include "../core/LanInfo.h"
-#include "../core/Process.h"
+#include "../core/ShadowProcess.h"
 #include "../core/RemoteAccess.h"
 #include <QCoreApplication>
 #include <QDir>

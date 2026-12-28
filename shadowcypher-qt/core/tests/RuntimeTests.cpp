@@ -5,7 +5,7 @@
 #include "RemoteAccess.h"
 #include "NativeTools.h"
 #include "MissionRunner.h"
-#include "Process.h"
+#include "ShadowProcess.h"
 #include "Protocol.h"
 #include "ShadowScript.h"
 #include <QCoreApplication>
