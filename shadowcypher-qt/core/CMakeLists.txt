@@ -20,7 +20,7 @@ add_library(shadow_runtime STATIC
     HardwareWatch.cpp HardwareWatch.h
     IncidentLog.cpp IncidentLog.h
     LanInfo.cpp LanInfo.h
-    Process.cpp Process.h
+    ShadowProcess.cpp ShadowProcess.h
     ShadowScript.cpp ShadowScript.h
     NativeTools.cpp NativeTools.h
     Protocol.cpp Protocol.h

@@ -228,13 +228,16 @@ QJsonObject NativeTools::agentCycle(const QString& statePath, bool executeMissio
     QLockFile lock(statePath + ".lock");
     if (!lock.tryLock(0)) throw Error("Another native agent is using this state file");
     QJsonObject state;
-    QFile file(statePath);
-    if (file.exists()) {
-        if (!file.open(QIODevice::ReadOnly)) throw Error("Cannot read agent state");
-        QJsonParseError error;
-        auto document = QJsonDocument::fromJson(file.readAll(), &error);
-        if (error.error != QJsonParseError::NoError || !document.isObject()) throw Error("Invalid agent state");
-        state = document.object();
+    {
+        // Closed before anything saves: Windows won't replace a file that is open.
+        QFile file(statePath);
+        if (file.exists()) {
+            if (!file.open(QIODevice::ReadOnly)) throw Error("Cannot read agent state");
+            QJsonParseError error;
+            auto document = QJsonDocument::fromJson(file.readAll(), &error);
+            if (error.error != QJsonParseError::NoError || !document.isObject()) throw Error("Invalid agent state");
+            state = document.object();
+        }
     }
     auto registerAgent = [&]() {
         const auto registered = api("/v1/agents/register", {{"hostname", QSysInfo::machineHostName()},

@@ -1,4 +1,4 @@
-#include "Process.h"
+#include "ShadowProcess.h"
 #include <QElapsedTimer>
 #include <QProcess>
 #ifdef Q_OS_UNIX

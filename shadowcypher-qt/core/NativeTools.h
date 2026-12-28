@@ -1,5 +1,5 @@
 #pragma once
-#include "Process.h"
+#include "ShadowProcess.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QUrl>
