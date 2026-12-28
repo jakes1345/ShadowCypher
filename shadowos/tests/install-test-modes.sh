@@ -127,6 +127,17 @@ if [[ $mode == privacy || $mode == ghost ]]; then
     done
     expect "no network adapter shows the address it was made with" "${shown# }" ""
     expect "USBGuard is running"                           "$(systemctl is-active usbguard.service 2>&1)" active
+    # The one USB device this machine has is its keyboard.
+    usb() {
+        local device
+        for device in /sys/bus/usb/devices/*-*; do
+            [[ -r $device/authorized && ${device##*/} != *:* ]] || continue
+            echo "authorized=$(< "$device/authorized") $([[ -e $device:1.0/driver ]] && echo "in use" || echo "no driver")"
+        done | paste -sd';'
+    }
+    expect "and the USB keyboard still works"              "$(usb)" "authorized=1 in use"
+    expect "new USB devices are held back until it has judged them" \
+        "$(cat /sys/bus/usb/devices/usb*/authorized_default 2> /dev/null | sort -u | paste -sd' ')" 0
     expect "the browser opens in its sandbox: by its name, and from the launcher" \
         "$(readlink /usr/local/bin/librewolf) $(sed -n 's/^Exec=\([^ ]*\).*/\1/p' /usr/local/share/applications/librewolf.desktop 2> /dev/null | sort -u | paste -sd' ')" \
         "/usr/bin/firejail /usr/local/bin/librewolf"
@@ -143,6 +154,8 @@ case $mode in
         # Backwards, so that the note is not what is found on the disk later.
         rev <<< "$marker" > "$notes/marker.rev"
         hostnamectl hostname > "$notes/ghost-name" 2> /dev/null
+        sha256sum < /etc/usbguard/rules.conf > "$notes/usb-list"
+        expect "with the keyboard on its list of USB devices" "$(usbguard list-rules 2>&1 | grep -c "QEMU USB Keyboard")" 1
         sudo -u "$username" sh -c "echo $marker > \"\$HOME/note.txt\"; echo $marker > /var/tmp/$marker.txt"
         logger -t ghost-test "$marker"
         systemd-run --quiet --wait --collect --unit="$marker" /usr/bin/true 2> /dev/null
@@ -154,6 +167,8 @@ case $mode in
             "$username 700 settings new"
         # The real one can still be read underneath, by root.
         expect "the real one is untouched underneath"      "$(cat "$disk$home/from-before.txt" 2>&1)" kept
+        expect "the USB devices allowed are those of when the mode was switched on" \
+            "$(sha256sum < /etc/usbguard/rules.conf)" "$(cat "$notes/usb-list" 2>&1)"
         marker=$(rev "$notes/marker.rev")
         expect "of the session before the restart the disk does not hold a word" "$(on_disk "$marker")" ""
         expect "nor does the log"                          "$(journalctl -t ghost-test --no-pager -o cat 2> /dev/null | grep -c "$marker")" 0

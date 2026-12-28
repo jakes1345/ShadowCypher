@@ -503,6 +503,8 @@
                     options: {
                         data: {
                             handle: rawHandle,
+                            // A database trigger moves these into an API-only table and strips them
+                            // from the metadata, so they never reach the access token.
                             recovery_codes: codeHashes,
                             api_key: apiKey,
                             api_key_created_at: new Date().toISOString(),

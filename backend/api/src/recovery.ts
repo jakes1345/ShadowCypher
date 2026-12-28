@@ -2,9 +2,12 @@
  * Account recovery with one-time recovery codes.
  *
  * At sign-up the web app makes 8 codes ("xxxx-xxxx-xxxx", 12 hex digits), shows
- * them once and stores only their SHA-256 hashes in the user's metadata
- * (`recovery_codes`). It can also ask us to email the codes to a throwaway
- * address once (`sendRecoveryKit`).
+ * them once and sends their SHA-256 hashes in the sign-up metadata. A database
+ * trigger (migration 0028) moves the hashes into public.recovery_codes, which
+ * only the service role can read, and strips them from the metadata, so they
+ * never reach the user's access token and the user can't rewrite them. The
+ * web app can also ask us to email the codes to a throwaway address once
+ * (`sendRecoveryKit`).
  *
  * POST /v1/auth/recover takes a handle and one code and, if they match, returns
  * a Supabase session so the web app can set a new password. It does not touch
@@ -53,9 +56,30 @@ export async function hashRecoveryCode(code: string): Promise<string> {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function storedHashes(meta: Record<string, unknown> | undefined): string[] {
-  const list = meta?.recovery_codes;
-  return Array.isArray(list) ? list.filter((h): h is string => typeof h === "string") : [];
+/** The user's unused code hashes, or null if the table can't be read. */
+async function storedHashes(env: Env, userId: string): Promise<string[] | null> {
+  const url = `${env.SUPABASE_URL}/rest/v1/recovery_codes?select=code_hash&user_id=eq.${encodeURIComponent(userId)}`;
+  const resp = await fetch(url, { headers: adminHeaders(env) }).catch(() => null);
+  if (!resp?.ok) return null;
+  const rows = (await resp.json().catch(() => null)) as Array<{ code_hash?: unknown }> | null;
+  if (!Array.isArray(rows)) return null;
+  return rows.map((r) => r.code_hash).filter((h): h is string => typeof h === "string");
+}
+
+/**
+ * Uses a code up by deleting its row. One DELETE is atomic: if two requests
+ * race with the same code, only one gets the row back. Returns true if this
+ * call used it, false if it was already gone, null if the delete failed.
+ */
+async function consumeCode(env: Env, userId: string, codeHash: string): Promise<boolean | null> {
+  const url = `${env.SUPABASE_URL}/rest/v1/recovery_codes?user_id=eq.${encodeURIComponent(userId)}&code_hash=eq.${codeHash}`;
+  const resp = await fetch(url, {
+    method: "DELETE",
+    headers: { ...adminHeaders(env), Prefer: "return=representation" },
+  }).catch(() => null);
+  if (!resp?.ok) return null;
+  const rows = (await resp.json().catch(() => null)) as unknown[] | null;
+  return Array.isArray(rows) ? rows.length === 1 : null;
 }
 
 /** Ends a session we issued but must not hand out. Best effort. */
@@ -90,8 +114,10 @@ export async function recoverAccount(req: Request, env: Env, ip: string, cors: H
   } catch {
     return json({ error: "recovery_unavailable" }, 503, cors);
   }
-  const hashes = storedHashes(user?.user_metadata);
-  if (!user?.email || !hashes.includes(codeHash)) return json(INVALID, 401, cors);
+  if (!user?.email) return json(INVALID, 401, cors);
+  const hashes = await storedHashes(env, user.id);
+  if (hashes === null) return json({ error: "recovery_unavailable" }, 503, cors);
+  if (!hashes.includes(codeHash)) return json(INVALID, 401, cors);
 
   // 1. Get a one-time recovery token for the user. generate_link sends no email.
   //    https://supabase.com/docs/reference/javascript/auth-admin-generatelink
@@ -119,17 +145,12 @@ export async function recoverAccount(req: Request, env: Env, ip: string, cors: H
     | null;
   if (!session?.access_token || !session.refresh_token) return json({ error: "recovery_failed" }, 502, cors);
 
-  // 3. Only now use up the code, atomically (migration 0027). If another request
-  //    used it first, or we can't record that it's used, don't hand out the session.
-  const consumeResp = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/consume_recovery_code`, {
-    method: "POST",
-    headers: adminHeaders(env),
-    body: JSON.stringify({ p_user_id: user.id, p_code_hash: codeHash }),
-  }).catch(() => null);
-  const consumed = consumeResp?.ok ? await consumeResp.json().catch(() => null) : null;
+  // 3. Only now use up the code. If another request used it first, or we can't
+  //    record that it's used, don't hand out the session.
+  const consumed = await consumeCode(env, user.id, codeHash);
   if (consumed !== true) {
     await revokeSession(env, session.access_token);
-    if (consumeResp?.ok) return json(INVALID, 401, cors);
+    if (consumed === false) return json(INVALID, 401, cors);
     return json({ error: "recovery_unavailable" }, 503, cors);
   }
 
@@ -180,7 +201,7 @@ export async function sendRecoveryKit(
     return json({ error: "invalid_request" }, 400, cors);
   }
 
-  // Read the account fresh: the Neon fast path for API keys doesn't carry the hashes.
+  // Read the account fresh for its handle: the Neon fast path for API keys doesn't carry it.
   const resp = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
     headers: adminHeaders(env),
   }).catch(() => null);
@@ -188,7 +209,9 @@ export async function sendRecoveryKit(
   const account = (await resp.json().catch(() => null)) as
     | { email?: string; user_metadata?: Record<string, unknown> }
     | null;
-  const hashes = new Set(storedHashes(account?.user_metadata));
+  const stored = await storedHashes(env, user.id);
+  if (stored === null) return json({ error: "unavailable" }, 503, cors);
+  const hashes = new Set(stored);
   const submitted = await Promise.all((codes as string[]).map(hashRecoveryCode));
   if (!hashes.size || !submitted.every((h) => hashes.has(h)))
     return json({ error: "codes_do_not_match_account" }, 403, cors);
