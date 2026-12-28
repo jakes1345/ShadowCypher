@@ -227,15 +227,17 @@ echo
 echo "The disk it leaves:"
 part() { lsblk -nrpo NAME,PARTN "$target" | awk -v n="$1" '$2 == n { print $1 }'; }
 # By the types' IDs: the names lsblk has for them differ between its versions.
-bios_boot=21686148-6449-6e6f-744e-656564454649
-efi_system=c12a7328-f81e-11d2-ba4b-00a0c93ec93b
+# systemd says which one an EFI system partition has. Written out here, it once
+# had the same wrong digit as in the installer, and neither was noticed.
+bios_boot=2168614864496e6f744e656564454649
+efi_system=$(systemd-id128 show --value esp)
 if [[ $encrypt == yes ]]; then
-    system_type=ca7d7ccb-63ed-4c53-861c-1742536059cc system_holds=crypto_LUKS    # LUKS
+    system_type=ca7d7ccb63ed4c53861c1742536059cc system_holds=crypto_LUKS    # LUKS
 else
-    system_type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709 system_holds=ext4           # Linux root, x86-64
+    system_type=$(systemd-id128 show --value root-x86-64) system_holds=ext4
 fi
 expect "three partitions: for a BIOS, for UEFI, and the system" \
-    "$(lsblk -nro PARTTYPE "$target" | grep -v '^$' | tr 'A-F' 'a-f' | paste -sd';')" "$bios_boot;$efi_system;$system_type"
+    "$(lsblk -nro PARTTYPE "$target" | grep -v '^$' | tr -d - | tr A-F a-f | paste -sd';')" "$bios_boot;$efi_system;$system_type"
 expect "the one firmware reads is FAT"                     "$(blkid -o value -s TYPE "$(part 2)" 2> /dev/null)" vfat
 expect "the system's holds $system_holds"                  "$(blkid -o value -s TYPE "$(part 3)" 2> /dev/null)" "$system_holds"
 
