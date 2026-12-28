@@ -212,7 +212,7 @@ jobs:
           $hash = (Get-FileHash rnp.tar.gz -Algorithm SHA256).Hash.ToLower()
           if ($hash -ne $env:RNP_SHA256) { throw "rnp.tar.gz checksum $hash does not match" }
           tar xzf rnp.tar.gz
-          git apply --directory="rnp-v$env:RNP_VERSION" packaging/arch/rnp/botan-3.14-cstring.patch
+          git apply --ignore-whitespace --directory="rnp-v$env:RNP_VERSION" packaging/arch/rnp/botan-3.14-cstring.patch
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $rnp = Join-Path $env:RUNNER_TEMP 'rnp'
           cmake -S "rnp-v$env:RNP_VERSION" -B rnp-build -G Ninja -DCMAKE_BUILD_TYPE=Release `
