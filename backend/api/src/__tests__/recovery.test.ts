@@ -18,7 +18,9 @@ const OTHER_CODE = "1111-2222-3333";
 // A stand-in for the Supabase endpoints the recovery flow uses.
 type User = { id: string; email: string; user_metadata: Record<string, unknown> };
 let users: User[];
-let fail: { generateLink?: boolean; verify?: boolean; consume?: boolean; lookup?: boolean };
+// public.recovery_codes: user id → unused code hashes.
+let codeTable: Map<string, string[]>;
+let fail: { generateLink?: boolean; verify?: boolean; consume?: boolean; lookup?: boolean; codes?: boolean };
 let calls: { method: string; path: string; body: unknown }[];
 let revoked: string[];
 let sessionCount: number;
@@ -62,13 +64,22 @@ function fakeSupabase(input: RequestInfo | URL, init?: RequestInit): Promise<Res
     sessionCount++;
     return ok({ access_token: `at-${sessionCount}`, refresh_token: `rt-${sessionCount}`, token_type: "bearer" });
   }
-  if (method === "POST" && url.pathname === "/rest/v1/rpc/consume_recovery_code") {
-    if (fail.consume) return err(404);
-    const u = users.find((x) => x.id === body.p_user_id);
-    const list = (u?.user_metadata.recovery_codes as string[] | undefined) ?? [];
-    if (!u || !list.includes(body.p_code_hash)) return ok(false);
-    u.user_metadata.recovery_codes = list.filter((h) => h !== body.p_code_hash);
-    return ok(true);
+  if (url.pathname === "/rest/v1/recovery_codes") {
+    const userId = (url.searchParams.get("user_id") ?? "").replace(/^eq\./, "");
+    const list = codeTable.get(userId) ?? [];
+    if (method === "GET") {
+      if (fail.codes) return err(503);
+      expect(url.searchParams.get("select")).toBe("code_hash");
+      return ok(list.map((code_hash) => ({ code_hash })));
+    }
+    if (method === "DELETE") {
+      if (fail.consume) return err(503);
+      expect((init?.headers as Record<string, string>).Prefer).toBe("return=representation");
+      const hash = (url.searchParams.get("code_hash") ?? "").replace(/^eq\./, "");
+      if (!list.includes(hash)) return ok([]);
+      codeTable.set(userId, list.filter((h) => h !== hash));
+      return ok([{ user_id: userId, code_hash: hash }]);
+    }
   }
   if (method === "POST" && url.pathname === "/auth/v1/logout") {
     revoked.push(String((init?.headers as Record<string, string>).Authorization).replace("Bearer ", ""));
@@ -82,19 +93,16 @@ const recoverReq = (body: unknown) =>
 const kitReq = (body: unknown) =>
   new Request("https://api.shadowcypher.site/v1/auth/send-recovery-kit", { method: "POST", body: JSON.stringify(body) });
 const read = async (r: Response) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> });
-const codesOf = (id: string) => users.find((u) => u.id === id)!.user_metadata.recovery_codes as string[];
-const consumeCalls = () => calls.filter((c) => c.path === "/rest/v1/rpc/consume_recovery_code");
+const codesOf = (id: string) => codeTable.get(id) ?? [];
+const consumeCalls = () => calls.filter((c) => c.method === "DELETE" && c.path === "/rest/v1/recovery_codes");
 
 beforeEach(async () => {
   users = [{
     id: "u-alice",
     email: "alice@shadowcypher.site",
-    user_metadata: {
-      handle: "alice",
-      recovery_codes: [await hashRecoveryCode(CODE), await hashRecoveryCode(OTHER_CODE)],
-      kdf: { v: 1 },
-    },
+    user_metadata: { handle: "alice", kdf: { v: 1 } },
   }];
+  codeTable = new Map([["u-alice", [await hashRecoveryCode(CODE), await hashRecoveryCode(OTHER_CODE)]]]);
   fail = {};
   calls = [];
   revoked = [];
@@ -191,6 +199,20 @@ describe("POST /v1/auth/recover", () => {
     expect(codesOf("u-alice")).toHaveLength(1);
   });
 
+  it("ignores codes in user metadata, where a signed-in user could plant them", async () => {
+    codeTable.clear();
+    users[0].user_metadata.recovery_codes = [await hashRecoveryCode(CODE)];
+    const res = await read(await recoverAccount(recoverReq({ handle: "alice", code: CODE }), env, "ip", cors));
+    expect(res).toEqual({ status: 401, body: { error: "invalid_handle_or_code" } });
+    expect(calls.some((c) => c.path === "/auth/v1/admin/generate_link")).toBe(false);
+  });
+
+  it("reports an unreadable code table as unavailable, not as a wrong code", async () => {
+    fail = { codes: true };
+    expect((await recoverAccount(recoverReq({ handle: "alice", code: CODE }), env, "ip", cors)).status).toBe(503);
+    expect(calls.some((c) => c.path === "/auth/v1/admin/generate_link")).toBe(false);
+  });
+
   it("reports an auth outage as unavailable, not as a wrong code", async () => {
     fail = { lookup: true };
     expect((await recoverAccount(recoverReq({ handle: "alice", code: CODE }), env, "ip", cors)).status).toBe(503);
@@ -233,7 +255,15 @@ describe("POST /v1/auth/send-recovery-kit", () => {
   });
 
   it("won't send for an account with no codes", async () => {
-    users[0].user_metadata.recovery_codes = [];
+    codeTable.set("u-alice", []);
+    const res = await sendRecoveryKit(kitReq({ disposal_email: "a@b.co", codes: [CODE] }), env, alice, "ip", cors);
+    expect(res.status).toBe(403);
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("checks the codes against the table, not the metadata", async () => {
+    codeTable.clear();
+    users[0].user_metadata.recovery_codes = [await hashRecoveryCode(CODE)];
     const res = await sendRecoveryKit(kitReq({ disposal_email: "a@b.co", codes: [CODE] }), env, alice, "ip", cors);
     expect(res.status).toBe(403);
     expect(mocks.sendEmail).not.toHaveBeenCalled();
