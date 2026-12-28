@@ -475,7 +475,8 @@ fi
 # once showed an empty answer, and the setup has to say why it does nothing on
 # the live system.
 run as_shadow shadow-ai-overlay
-told() { as_shadow makoctl list 2> /dev/null | grep -c 'shadowos-ai-setup'; }
+# makoctl lists titles only; mako itself also gives the text.
+told() { as_shadow busctl --user call org.freedesktop.Notifications /fr/emersion/Mako fr.emersion.Mako ListNotifications 2>&1 | grep -c 'shadowos-ai-setup'; }
 expect "asked something with no AI model there, it says how to get one" "$rc $(told | sed 's/^[1-9][0-9]*$/told/')" "1 told"
 run shadowos-ai-setup
 expect "which the live system has no room for, and says so" "$rc $(grep -c 'Install ShadowOS first' <<< "$said")" "1 1"
