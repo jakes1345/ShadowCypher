@@ -31,12 +31,7 @@ QString commandOutput(const QString& program, const QStringList& args, const Can
 void saveState(const QString& path, const QJsonObject& state) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) throw Error("Cannot save agent state");
-#ifndef Q_OS_WIN
-    // Owner-only before the file is in place. On Windows these Unix bits don't
-    // apply (the per-user folder's ACL keeps it private) and setting them on
-    // the temporary file made the commit fail.
     file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-#endif
     const auto data = QJsonDocument(state).toJson();
     if (file.write(data) != data.size() || !file.commit()) throw Error("Cannot commit agent state");
 }
@@ -233,13 +228,16 @@ QJsonObject NativeTools::agentCycle(const QString& statePath, bool executeMissio
     QLockFile lock(statePath + ".lock");
     if (!lock.tryLock(0)) throw Error("Another native agent is using this state file");
     QJsonObject state;
-    QFile file(statePath);
-    if (file.exists()) {
-        if (!file.open(QIODevice::ReadOnly)) throw Error("Cannot read agent state");
-        QJsonParseError error;
-        auto document = QJsonDocument::fromJson(file.readAll(), &error);
-        if (error.error != QJsonParseError::NoError || !document.isObject()) throw Error("Invalid agent state");
-        state = document.object();
+    {
+        // Closed before anything saves: Windows won't replace a file that is open.
+        QFile file(statePath);
+        if (file.exists()) {
+            if (!file.open(QIODevice::ReadOnly)) throw Error("Cannot read agent state");
+            QJsonParseError error;
+            auto document = QJsonDocument::fromJson(file.readAll(), &error);
+            if (error.error != QJsonParseError::NoError || !document.isObject()) throw Error("Invalid agent state");
+            state = document.object();
+        }
     }
     auto registerAgent = [&]() {
         const auto registered = api("/v1/agents/register", {{"hostname", QSysInfo::machineHostName()},
