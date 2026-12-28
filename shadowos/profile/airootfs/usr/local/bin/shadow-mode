@@ -7,6 +7,7 @@
 #   shadow-mode picker      choose from a menu
 #   shadow-mode toggle-tor  start or stop the Tor service
 #   shadow-mode restore     put the mode back (boot; shadowos-mode-restore.service)
+#   shadow-mode memory      the audit log in memory, early (boot; shadowos-ghost-audit.service)
 #   shadow-mode firewall    load the Tor firewall again if the mode calls for it
 #
 # Each mode is a directory in /etc/shadowos/modes with an apply.sh and a
@@ -34,8 +35,9 @@ usage() {
               browsers sandboxed, new USB devices blocked
   ${GREEN}ghost${RESET}       Privacy, plus a home directory and system log that live in memory,
               USB locked to what is plugged in, Bluetooth and webcam off
-  ${GREEN}dev${RESET}         Performance CPU, development ports open, containers started
-  ${GREEN}gaming${RESET}      Performance CPU, GameMode
+  ${GREEN}dev${RESET}         The CPU at full speed, ports 3000, 8080, 8443 and 9000 open to the
+              network, Docker started if you installed it
+  ${GREEN}gaming${RESET}      The CPU at full speed, the living background at rest
 
   ${GREEN}status${RESET}      Show the mode, and test whether it holds
   ${GREEN}check${RESET}       For scripts: exit 0 if nothing can leave except through Tor
@@ -207,6 +209,18 @@ restore_mode() {
     fi
 }
 
+# memory: run by shadowos-ghost-audit.service before the audit service starts.
+# Only for a boot in ghost mode; see modes/_memory.sh.
+early_memory() {
+    [[ $EUID -eq 0 ]] || { echo "shadow-mode memory has to run as root" >&2; exit 1; }
+    [[ $(current) == ghost ]] || return 0
+    # shellcheck source=/dev/null
+    source "$MODE_DIR/_torwall.sh"
+    # shellcheck source=/dev/null
+    source "$MODE_DIR/_memory.sh"
+    audit_log_in_memory
+}
+
 show_status() {
     local mode leaves=0
     mode=$(current)
@@ -226,6 +240,10 @@ show_status() {
         echo "network:   nothing can leave right now (offline, or a firewall is blocking)"
     fi
     echo "tor:       $(systemctl is-active tor 2> /dev/null || true)"
+    # shellcheck source=/dev/null
+    if is_tor_mode "$mode" && source "$MODE_DIR/_torwall.sh" 2> /dev/null && ! tor_is_connected && tor_blames_the_clock; then
+        say_clock_is_wrong "           "
+    fi
     # How Tor reaches its network: directly, or through bridges (shadow-bridges).
     echo "bridges:   $(/usr/local/bin/shadow-bridges state 2> /dev/null || echo "off")"
     echo "dnscrypt:  $(systemctl is-active dnscrypt-proxy 2> /dev/null || true)"
@@ -256,6 +274,9 @@ case "${1:-}" in
         ;;
     restore)
         restore_mode
+        ;;
+    memory)
+        early_memory
         ;;
     check)
         # Says nothing; the exit status is the answer.

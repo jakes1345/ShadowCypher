@@ -16,6 +16,14 @@
 #                    Only use this if you know your hardware does not need them.
 #   --dry-run        Print every command instead of running it.
 #
+# What it covers: the firmware starts no GRUB and no kernel but the ones signed
+# here. The initramfs and GRUB's settings, which are on the same unencrypted
+# /boot, are not signed: someone with the disk in their hands can still change
+# those, also to catch the passphrase.
+#
+# The computer needs a TPM that is switched on: without shim, GRUB leaves it to
+# its TPM code to let a kernel through, and that code runs only where there is one.
+#
 # Before `enable`: put the firmware in Setup Mode (in its Secure Boot settings,
 # "Clear keys", "Reset to setup mode" or similar). Afterwards: reboot and turn
 # Secure Boot on in the firmware.
@@ -87,6 +95,14 @@ grub_id() {
     return 1
 }
 
+# Whether sbctl finds a file signed with the keys here. Anything else it says,
+# also that it could not look, counts as no.
+signed() {
+    local said
+    said="$(sbctl verify "$1" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')" || true
+    [[ "$said" == *"✓ $1 is signed"* ]]
+}
+
 cmd_status() {
     need_tools
     sbctl status
@@ -97,13 +113,14 @@ cmd_status() {
 
 sign_unsigned() {
     # sbctl verify prints "✗ <path> is not signed" for each unsigned EFI binary.
-    local f any=0
+    local f said any=0
+    said="$(sbctl verify 2>&1)" || die "sbctl could not check the boot files: $said"
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
         any=1
         log "Signing $f"
         run sbctl sign -s "$f"
-    done < <(sbctl verify 2>/dev/null | sed -n 's/^✗ \(.*\) is not signed$/\1/p')
+    done < <(sed -n 's/^✗ \(.*\) is not signed$/\1/p' <<< "$said")
     [[ "$any" -eq 1 ]] || ok "Nothing unsigned."
 }
 
@@ -124,6 +141,15 @@ cmd_enable() {
     id="$(grub_id "$esp")" || die "no GRUB found under $esp/EFI/"
     log "EFI system partition: $esp, GRUB at EFI/$id"
 
+    # sbctl looks for the partition by its type. The installer gave it a wrong one
+    # until the end of 2026.
+    local source disk
+    source="$(findmnt -no SOURCE "$esp")"
+    if [[ "$(lsblk -dno PARTTYPENAME "$source")" != "EFI System" ]]; then
+        disk="/dev/$(lsblk -dno PKNAME "$source")"
+        die "$source is not marked as an EFI system partition, and sbctl does not find it. Nothing was changed. Mark it, restart, and run this again: sudo sfdisk --no-reread --part-type $disk $(lsblk -dno PARTN "$source") uefi"
+    fi
+
     if [[ "$(sb_field secure_boot)" == true ]]; then
         warn "Secure Boot is already on."
     fi
@@ -132,6 +158,16 @@ cmd_enable() {
             warn "Firmware is not in Setup Mode (continuing because of --dry-run)."
         else
             die "the firmware is not in Setup Mode. Open its Secure Boot settings, clear or reset the keys to enter Setup Mode, boot back here and run this again."
+        fi
+    fi
+
+    # Without a TPM the GRUB made here stops at "grub rescue>" once Secure Boot
+    # is on: "verification requested but nobody cares".
+    if [[ ! -e /sys/class/tpm/tpm0 ]]; then
+        if [[ "$DRY" -eq 1 ]]; then
+            warn "This computer shows no TPM (continuing because of --dry-run)."
+        else
+            die "this computer shows no TPM, and without one GRUB does not start under Secure Boot. Switch it on in the firmware's settings (also called PTT or fTPM), boot back here and run this again. Nothing was changed."
         fi
     fi
 
@@ -152,27 +188,33 @@ cmd_enable() {
         run sbctl enroll-keys --yes-this-might-brick-my-machine
     fi
 
-    # 3. GRUB without shim: modules it needs are built in, and its shim_lock
-    #    verifier is off, since the firmware itself now checks GRUB's signature.
+    # 3. GRUB without shim: its shim_lock verifier is off, since the firmware itself
+    #    now checks GRUB's signature, and the TPM code that takes its place is built
+    #    in. The copy at EFI/BOOT, which the firmware starts when it has no boot
+    #    entry, has to be made the same way: signing it is not enough.
     log "Reinstalling GRUB for Secure Boot without shim…"
-    run grub-install --target=x86_64-efi --efi-directory="$esp" --bootloader-id="$id" \
-        --modules="tpm" --disable-shim-lock
+    local grub=(grub-install --target=x86_64-efi --efi-directory="$esp" --modules=tpm --disable-shim-lock)
+    run "${grub[@]}" --bootloader-id="$id"
+    if [[ -f "$esp/EFI/BOOT/BOOTX64.EFI" ]]; then
+        run "${grub[@]}" --removable --no-nvram
+    fi
     run grub-mkconfig -o /boot/grub/grub.cfg
 
     # 4. Sign GRUB, the fallback loader if there is one, and every kernel. -s saves
     #    each path in sbctl's database, so its pacman hook re-signs them on updates.
-    local f
+    local f unsigned=()
     for f in "$esp/EFI/$id/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI" /boot/vmlinuz-*; do
         [[ -f "$f" ]] || continue
         log "Signing $f"
         run sbctl sign -s "$f"
+        [[ "$DRY" -eq 1 ]] || signed "$f" || unsigned+=("$f")
     done
 
     # 5. Anything else on the ESP that would fail to load.
     [[ "$DRY" -eq 1 ]] || sign_unsigned
 
     echo
-    if [[ "$DRY" -eq 0 ]] && sbctl verify 2>/dev/null | grep -q '^✗'; then
+    if (( ${#unsigned[@]} )); then
         sbctl verify || true
         die "some boot files are still unsigned (above). Don't turn Secure Boot on until they are signed: sudo shadowos-secureboot sign"
     fi
@@ -180,12 +222,13 @@ cmd_enable() {
     ok "Keys enrolled and boot files signed."
     echo -e "    Reboot, open the firmware settings, and turn ${BOLD}Secure Boot${NC} on."
     echo -e "    Then check with: ${TEAL}shadowos-secureboot status${NC}"
+    echo "    Should it stop at \"grub rescue>\", turn Secure Boot off again: it starts as before."
 }
 
 case "$CMD" in
     status) cmd_status ;;
     enable) cmd_enable ;;
     sign)   cmd_sign ;;
-    -h|--help|help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+    -h|--help|help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command: $CMD (status, enable, sign)" ;;
 esac

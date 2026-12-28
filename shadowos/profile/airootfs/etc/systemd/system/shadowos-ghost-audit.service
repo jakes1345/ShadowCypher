@@ -1,0 +1,22 @@
+[Unit]
+Description=ShadowOS: keep the audit log in memory from the start of a boot in ghost mode
+# auditd is one of the first services to start, long before
+# shadowos-mode-restore.service puts the mode back. Without this the audit
+# records of those first moments would be on the disk, with the time of the
+# start in them.
+#
+# Ghost mode writes this file when it is switched on, and removes it when it
+# ends.
+ConditionPathExists=/var/lib/shadowos/mode-state/ghost-in-memory
+DefaultDependencies=no
+After=local-fs.target
+Before=auditd.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/shadow-mode memory
+
+# No [Install] section: like shadowos-mode-restore.service, it is always wanted
+# by multi-user.target, through a link the shadowos-tools package has.

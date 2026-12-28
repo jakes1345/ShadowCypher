@@ -1,0 +1,10 @@
+# ShadowOS: what tshark may read and write besides what its profile lists.
+#
+# The profile lets it open captures in /tmp and nowhere else, so
+# "tshark -r capture.pcapng" in the home directory ends in "Permission denied".
+# This allows capture files, by their name, and Wireshark's own settings, which
+# tshark shares. Everything else in the home directory stays out of its reach:
+# it takes apart what strangers sent, and that is what the profile is for.
+file r /**.{pcap,pcapng,cap}{,.gz},
+owner file rw /**.{pcap,pcapng,cap}{,.gz},
+owner file rw @{HOME}/.config/wireshark/{,**},

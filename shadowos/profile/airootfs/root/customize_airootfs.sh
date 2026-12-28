@@ -29,19 +29,6 @@ systemctl disable usbguard.service 2>/dev/null || true
 systemctl enable systemd-zram-setup@zram0.service 2>/dev/null || true
 systemctl set-default graphical.target
 
-# ── SSH hardening ─────────────────────────────────────────────────────────────
-mkdir -p /etc/ssh/sshd_config.d
-cat > /etc/ssh/sshd_config.d/99-shadowos-hardening.conf <<'SSHCONF'
-PasswordAuthentication no
-PermitRootLogin no
-PubkeyAuthentication yes
-X11Forwarding no
-AllowTcpForwarding no
-PrintMotd yes
-MaxAuthTries 3
-LoginGraceTime 30
-SSHCONF
-
 # ── OS identity ───────────────────────────────────────────────────────────────
 cat > /etc/lsb-release <<'LSB'
 LSB_VERSION=1.4
@@ -58,7 +45,7 @@ ID_LIKE=arch
 BUILD_ID=rolling
 ANSI_COLOR="38;2;0;224;164"
 HOME_URL="https://shadowcypher.site"
-DOCUMENTATION_URL="https://shadowcypher.site/docs.html"
+DOCUMENTATION_URL="https://github.com/jakes1345/ShadowCypher/blob/main/shadowos/README.md"
 SUPPORT_URL="https://shadowcypher.site"
 BUG_REPORT_URL="https://github.com/jakes1345/ShadowCypher/issues"
 LOGO=shadowos
@@ -85,13 +72,10 @@ fi
 # ── Live user ─────────────────────────────────────────────────────────────────
 useradd -m -G wheel,audio,video,storage,network -s /usr/bin/zsh shadow || true
 
-# Random live password
-LIVE_PASS=$(cat /proc/sys/kernel/random/uuid | tr -d '-' | head -c 16)
-echo "shadow:${LIVE_PASS}" | chpasswd
+# It has no password in the image, and nobody can use one to log in, until the
+# live system starts and makes one up (shadowos-live-password.service).
 passwd -l root
 mkdir -p /etc/shadowos
-echo "$LIVE_PASS" > /etc/shadowos/live-password
-chmod 600 /etc/shadowos/live-password
 chage -M 99999 -E -1 -I -1 shadow 2>/dev/null || true
 echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/wheel
 
@@ -145,12 +129,11 @@ sed -i 's/Arch Linux/ShadowOS/g' /etc/issue || true
 echo "ShadowOS \\r (\\l)" > /etc/issue
 
 # ── MOTD ─────────────────────────────────────────────────────────────────────
-LIVE_PASS_SHOW=$(cat /etc/shadowos/live-password 2>/dev/null || echo "(see /etc/shadowos/live-password)")
 cat > /etc/motd <<MOTD
 
   ShadowOS 3.0.0 — LIVE SESSION
   ─────────────────────────────────────────────
-   User: shadow   Password: ${LIVE_PASS_SHOW}
+   User: shadow   Password: new at every start, in /etc/shadowos/live-password
    SSH: key-only (add pubkey → ~/.ssh/authorized_keys)
 
   Quick reference:

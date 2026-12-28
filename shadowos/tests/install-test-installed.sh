@@ -145,6 +145,7 @@ echo "Nothing of the live session is left:"
 expect "the live account does not exist"                   "$(getent passwd shadow | wc -l) $(there /home/shadow)" "0 no"
 left=""
 for path in /etc/shadowos/live-iso /etc/shadowos/live-password \
+            /etc/systemd/system/shadowos-live-password.service /usr/local/bin/shadowos-live-password \
             /etc/sddm.conf.d/live-autologin.conf /etc/polkit-1/rules.d/48-shadowos-live.rules \
             /usr/local/bin/shadowos-install /usr/local/bin/shadowos-installer /usr/local/bin/shadowos-install-to-disk \
             /usr/share/applications/install-shadowos.desktop /usr/share/polkit-1/actions/org.shadowcypher.installer.policy; do
@@ -252,6 +253,22 @@ expect "every package of Arch's was installed on a packager's signature" "$unsig
 expect "no account lets anybody in with an SSH key" \
     "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""
 expect "the SSH server is off"                             "$(systemctl is-enabled sshd.service 2>&1) $(systemctl is-active sshd.service 2>&1)" "disabled inactive"
+# shadow-help-me gives a helper the account of whoever asked, and that account
+# has the name chosen at the installation. The login goes to where the onion
+# service would hand it.
+own_password=$(getent shadow "$username" | cut -d: -f2)
+told=$(SUDO_USER=$username shadow-help-me 60 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+one_time=$(grep -oE '\b[A-Z2-7]{4}(-[A-Z2-7]{4}){3}\b' <<< "$told" | head -n 1)
+help_port=$(sed -n 's/^HiddenServicePort 22 127\.0\.0\.1://p' /etc/tor/torrc.d/shadowos-help-me.conf 2> /dev/null)
+askpass=$(mktemp /root/askpass.XXXXXX)
+printf '#!/bin/sh\necho %s\n' "$one_time" > "$askpass"
+chmod 700 "$askpass"
+expect "somebody asked for help gets in, with the one-time password" \
+    "$(SSH_ASKPASS=$askpass SSH_ASKPASS_REQUIRE=force timeout 120 ssh -p "${help_port:-1}" -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o NumberOfPasswordPrompts=1 "$username@127.0.0.1" id -un < /dev/null 2>&1)" "$username"
+shadow-help-me-stop > /dev/null 2>&1
+expect "and afterwards the account has its own password again" \
+    "$([[ $(getent shadow "$username" | cut -d: -f2) == "$own_password" ]] && echo its own || echo another)" "its own"
 expect "nothing is set to download software at the first start" \
     "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v flatpak pip pip3 2> /dev/null | wc -l)" "0 0"
 # A kernel update builds its boot image with this file; one that still asks
@@ -295,6 +312,20 @@ else
     bad "the chosen account gets in with its password, typed on the chosen keyboard layout" \
         "no session for $username after three tries; what the login screen said last:" \
         "$(journalctl -b -u sddm --no-pager -o cat -n 10 2>&1 | cut -c1-200)"
+fi
+
+# ── The next start ───────────────────────────────────────────────────────────
+# install-test-modes.sh looks at whether a mode outlives being switched off.
+# This is where the machine is put in the first one, as the person whose
+# account it is would do it.
+echo
+echo "Switched off in privacy mode:"
+said=$(SUDO_USER=$username shadow-mode privacy 2>&1)
+rc=$?
+if (( rc == 0 )); then
+    ok "privacy mode switches on"
+else
+    bad "privacy mode switches on" "it ended with $rc:" "$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said" | tail -n 8)"
 fi
 
 finish

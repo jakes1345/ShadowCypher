@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # flash-usb.sh — safe writer for the ShadowOS ISO to a USB stick.
 # - Lists removable devices only (refuses internal disks)
-# - Verifies ISO SHA256 against companion .sha256 file if present
+# - Compares the ISO with the checksum it came with, if there is one
 # - dd with progress, sync, then verifies first 1GB readback
 # - Friendly colored output
 
@@ -23,15 +23,27 @@ if [[ -z "$ISO" ]]; then
 fi
 [[ -f "$ISO" ]] || { echo "${RED}ISO not found.${NC} Usage: $0 <path/to/iso>"; exit 1; }
 
-# Verify ISO integrity
+# Verify ISO integrity: against <iso>.sha256, or the SHA256SUMS that an ISO from
+# CI comes with. Without either it says so, and what the ISO's checksum is.
+SUMS=""
 if [[ -f "$ISO.sha256" ]]; then
-    echo "${TEAL}[*]${NC} Verifying ISO SHA256 against companion file..."
-    if (cd "$(dirname "$ISO")" && sha256sum -c "$(basename "$ISO").sha256" 2>&1 | head -1); then
-        echo "    ${GREEN}OK${NC}"
+    SUMS="$ISO.sha256"
+elif grep -qF "$(basename "$ISO")" "$(dirname "$ISO")/SHA256SUMS" 2>/dev/null; then
+    SUMS="$(dirname "$ISO")/SHA256SUMS"
+fi
+echo "${TEAL}[*]${NC} Working out the ISO's SHA-256..."
+ISO_SUM=$(sha256sum "$ISO" | cut -d' ' -f1)
+if [[ -n "$SUMS" ]]; then
+    # The sum in front of this file's name; a file with one sum and no name is taken too.
+    WANTED=$(awk -v name="$(basename "$ISO")" 'NF == 1 || $2 == name || $2 == "*" name { print $1; exit }' "$SUMS")
+    if [[ "$ISO_SUM" == "$WANTED" ]]; then
+        echo "    ${GREEN}OK${NC}: the one in $(basename "$SUMS")"
     else
-        echo "    ${RED}MISMATCH — refusing to flash a corrupted ISO${NC}"
+        echo "    ${RED}MISMATCH: refusing to flash a corrupted ISO${NC}"
         exit 1
     fi
+else
+    echo "    ${YELLOW}Nothing to compare it with.${NC} It is $ISO_SUM"
 fi
 ISO_SIZE=$(du -h "$ISO" | cut -f1)
 ISO_BYTES=$(stat -c%s "$ISO")
@@ -99,6 +111,6 @@ ${BOLD}Next steps:${NC}
   1. Eject the USB: ${TEAL}sudo eject $TARGET_PATH${NC}
   2. Boot your target machine from the USB (BIOS/UEFI boot menu, usually F12/F11/Esc)
   3. ShadowOS will auto-login as ${BOLD}shadow${NC} (live session)
-  4. To install permanently: open the Activities launcher → "Install ShadowOS"
+  4. To install permanently: ${TEAL}Super + D${NC}, then "Install ShadowOS"
 
 EOF

@@ -5,7 +5,7 @@
 #   tests/install-test.sh <iso> [directory for the logs]
 #
 # boot-test.sh shows that the ISO starts. This shows that what the ISO puts on
-# a disk starts too, and is what the installer says it is. Two machines run,
+# a disk starts too, and is what the installer says it is. Up to eight machines run,
 # one after the other:
 #
 #   1. The ISO on a USB stick, a blank disk, and a disk too small to install
@@ -16,8 +16,15 @@
 #      start run as they will for the person who installed it, and the system
 #      is checked from the inside. What is checked is in
 #      install-test-installed.sh.
+#   3. to 5. The disk again, three times: switched off in privacy mode, in ghost
+#      mode and in normal mode. Each has to be what it was switched off as,
+#      before anything leaves it. What is checked is in install-test-modes.sh.
+#   6. to 8. With UEFI, the disk in a machine with a TPM and firmware that can do
+#      Secure Boot: shadowos-secureboot enable, a start with Secure Boot on,
+#      and one more without ShadowOS's boot entry. What is checked is in
+#      install-test-secureboot.sh.
 #
-# Nobody sits at either machine. As in boot-test.sh, QEMU hands each one
+# Nobody sits at any of them. As in boot-test.sh, QEMU hands each one
 # systemd credentials (SMBIOS type 11), which add the one service that runs
 # the checks. An encrypted disk is unlocked the same way, with the passphrase
 # as the credential cryptsetup.passphrase: that is how a virtual machine is
@@ -31,9 +38,10 @@
 # The blank disk is an NVMe drive in the UEFI machine and a SATA disk in the
 # BIOS one, so each way of naming partitions gets a run.
 #
-# Needs qemu-system-x86_64, and 12 GB free where temporary files go (TMPDIR).
-# With KVM a run takes some ten minutes. Without it both machines are
-# emulated, and it takes two hours or more.
+# Needs qemu-system-x86_64, with UEFI also swtpm, and 12 GB free where temporary
+# files go (TMPDIR).
+# With KVM a run takes some fifteen minutes. Without it the machines are
+# emulated, and it takes three hours or more.
 set -euo pipefail
 
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: ${0##*/} <iso> [directory for the logs]" >&2; exit 2; }
@@ -41,10 +49,14 @@ iso=$1
 here=$(cd "$(dirname "$0")" && pwd)
 on_medium="$here/install-test-medium.sh"
 on_disk="$here/install-test-installed.sh"
+in_modes="$here/install-test-modes.sh"
+in_secureboot="$here/install-test-secureboot.sh"
 
 [[ -r $iso ]] || { echo "$iso: no such ISO" >&2; exit 2; }
 [[ -r $on_medium ]] || { echo "$on_medium is missing" >&2; exit 2; }
 [[ -r $on_disk ]] || { echo "$on_disk is missing" >&2; exit 2; }
+[[ -r $in_modes ]] || { echo "$in_modes is missing" >&2; exit 2; }
+[[ -r $in_secureboot ]] || { echo "$in_secureboot is missing" >&2; exit 2; }
 command -v qemu-system-x86_64 > /dev/null || { echo "qemu-system-x86_64 is not installed" >&2; exit 2; }
 
 encrypt=${INSTALL_TEST_ENCRYPT:-yes}
@@ -53,9 +65,10 @@ encrypt=${INSTALL_TEST_ENCRYPT:-yes}
 work=$(mktemp -d)
 logs=${2:-$work/logs}
 mkdir -p "$logs"
-qemu=""
+qemu="" swtpm=""
 cleanup() {
     [[ -z $qemu ]] || kill "$qemu" 2> /dev/null || true
+    [[ -z $swtpm ]] || kill "$swtpm" 2> /dev/null || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -80,7 +93,7 @@ cpus=$(nproc)
 (( cpus > 4 )) && cpus=4
 
 # UEFI firmware as Arch and as Debian and Ubuntu install it: the code, and a
-# copy of the variables. Both machines get the same copy, as one computer
+# copy of the variables. All machines get the same copy, as one computer
 # keeps its own: the boot entry the installer adds is there when the disk
 # starts.
 firmware=()
@@ -106,6 +119,29 @@ elif [[ $want == uefi ]]; then
     exit 2
 else
     booted=bios
+fi
+# The same firmware as it is built for Secure Boot. It keeps its variables where
+# only its own code can write, which takes SMM. It starts without keys, in what
+# firmware calls Setup Mode.
+board=(-machine q35,smbios-entry-point-type=64)
+secure_firmware=()
+if [[ $booted == uefi ]]; then
+    for pair in \
+        "/usr/share/edk2/x64/OVMF_CODE.secboot.4m.fd /usr/share/edk2/x64/OVMF_VARS.4m.fd" \
+        "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd /usr/share/OVMF/OVMF_VARS_4M.fd"; do
+        read -r code vars <<< "$pair"
+        if [[ -r $code && -r $vars ]]; then
+            cp "$vars" "$work/secure-vars.fd"
+            secure_firmware=(-global driver=cfi.pflash01,property=secure,value=on
+                             -drive "if=pflash,format=raw,readonly=on,file=$code"
+                             -drive "if=pflash,format=raw,file=$work/secure-vars.fd")
+            break
+        fi
+    done
+    if (( ! ${#secure_firmware[@]} )) || ! command -v swtpm > /dev/null; then
+        echo "With UEFI this also tests Secure Boot, which needs swtpm and OVMF built for it" >&2
+        exit 2
+    fi
 fi
 # The machine's own disk: an NVMe drive with UEFI, a SATA disk with a BIOS,
 # which is what a computer with a BIOS has. The two name their partitions
@@ -138,6 +174,17 @@ credential() {
         base64 -w 0 "$file"
     } > "$work/credential.$name"
     credentials+=(-smbios "type=11,path=$work/credential.$name")
+}
+# The script that runs inside goes over compressed. All credentials together
+# have to stay under 128 KB: with more, the kernel stops in its first line, and
+# all there is to see is a machine that hangs.
+script_credential() {
+    gzip -9 < "$2" > "$work/script.gz"
+    credential "$1" "$work/script.gz"
+    if (( $(stat -c %s "$work/credential.$1") > 100000 )); then
+        echo "$2 is too large to hand to a virtual machine, even compressed" >&2
+        exit 2
+    fi
 }
 
 # What the person at the keyboard would choose. Everything is something other
@@ -173,7 +220,7 @@ ConditionPathExists=!/etc/initrd-release
 [Service]
 Type=exec
 ImportCredential=shadowos.install-test*
-ExecStart=/usr/bin/bash -c 'bash %d/shadowos.install-test 2>&1 | cat'
+ExecStart=/usr/bin/bash -c 'bash <(gunzip < %d/shadowos.install-test) 2>&1 | cat'
 StandardInput=null
 StandardOutput=file:/dev/ttyS1
 StandardError=inherit
@@ -188,7 +235,7 @@ hand() {
     credentials=()
     credential systemd.extra-unit.shadowos-install-test.service "$work/unit"
     credential systemd.unit-dropin.multi-user.target "$work/wants"
-    credential shadowos.install-test "$1"
+    script_credential shadowos.install-test "$1"
     credential shadowos.install-test.settings "$work/settings"
 }
 
@@ -223,7 +270,7 @@ machine() {
     # The network is QEMU's own and leads nowhere (restrict=on): the installer
     # says it needs none, and gets none.
     qemu-system-x86_64 \
-        -machine q35,smbios-entry-point-type=64 \
+        "${board[@]}" \
         "${speed[@]}" -smp "$cpus" -m 4096 \
         "${firmware[@]}" \
         "$@" \
@@ -305,12 +352,63 @@ machine medium "ShadowOS install test, on the installation medium" 30 240 \
     || failed
 
 # ── 2. The installed system ──────────────────────────────────────────────────
+# From here on the machine has a USB keyboard, as most computers do. QEMU types
+# the password on that one, so it has to work for anybody to log in.
+usb=(-device qemu-xhci -device usb-kbd)
 hand "$on_disk"
 [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
 machine installed "ShadowOS install test, on the installed system" 15 90 \
+    "${usb[@]}" \
     -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
     -device "$(own_disk 0)" \
     || failed
 
+# ── 3. to 5. Started again in the mode it was switched off in ────────────────
+# All three run, whatever the first one finds: each leaves the machine in the
+# mode the next one starts in, also when some of its checks fail.
+amiss=()
+for mode in privacy ghost normal; do
+    echo "mode=$mode" >> "$work/settings"
+    hand "$in_modes"
+    [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+    machine "$mode" "ShadowOS install test, started again in $mode mode" 15 90 \
+        "${usb[@]}" \
+        -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+        -device "$(own_disk 0)" \
+        || amiss+=("$mode")
+done
+if (( ${#amiss[@]} )); then
+    echo
+    echo "Not all is well after a restart in: ${amiss[*]}."
+    failed
+fi
+
 echo
-echo "ShadowOS installed and started from its disk: $booted firmware, $connection disk, encryption $encrypt."
+# ── 6. to 8. With Secure Boot ────────────────────────────────────────────────
+if [[ $booted == uefi ]]; then
+    board=(-machine q35,smm=on,smbios-entry-point-type=64)
+    firmware=("${secure_firmware[@]}")
+    mkdir "$work/tpm"
+    for step in setup on fallback; do
+        # The TPM keeps its state from one start to the next. It goes when the
+        # machine does.
+        swtpm socket --tpm2 --terminate --flags startup-clear \
+            --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" &
+        swtpm=$!
+        for _ in {1..50}; do [[ -S $work/tpm.sock ]] && break; sleep 0.1; done
+        echo "step=$step" >> "$work/settings"
+        hand "$in_secureboot"
+        [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+        machine "secureboot-$step" "ShadowOS install test, Secure Boot: $step" 15 90 \
+            "${usb[@]}" \
+            -chardev "socket,id=tpm,path=$work/tpm.sock" \
+            -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0 \
+            -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+            -device "$(own_disk 0)" \
+            || failed
+    done
+    secured=", and with Secure Boot on"
+fi
+
+echo
+echo "ShadowOS installed, started from its disk, came back in each mode${secured:-}: $booted firmware, $connection disk, encryption $encrypt."

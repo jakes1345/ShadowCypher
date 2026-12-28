@@ -1,90 +1,84 @@
 #!/usr/bin/env bash
-# shadow-update — the canonical ShadowOS update command.
+# shadow-update — updates the system: Arch's packages and ShadowOS's own.
 #
-# Wraps pacman -Syu with:
-#   • mode awareness (refuses to update in privacy/ghost without --over-tor)
-#   • pre-update snapshot of installed kernel version (warn on upgrade)
-#   • split output: ShadowOS-only upgrades shown first, then everything else
-#   • post-update tips (mode-aware reminders, kernel-reboot prompt)
-#   • Flatpak apps are updated too, if you have installed Flatpak and any
-#   • security advisories: installed packages with open CVEs, from the Arch
+# It is pacman -Syu, and around it:
+#   - in privacy and ghost mode everything goes through Tor, as everything does
+#     in those modes. It checks first that nothing can leave without Tor.
+#   - ShadowOS's own packages are listed first, then how many others there are
+#   - the keys that packages are signed with are updated before the rest
+#   - security advisories: installed packages with open CVEs, from the Arch
 #     security tracker (security.archlinux.org) through arch-audit, and which of
 #     them this update fixes
+#   - it says when a new kernel needs a restart
 #
-# Flags:
-#   --over-tor      Route pacman traffic through torsocks (privacy/ghost mode)
-#   --check         Show what would update, don't actually update
-#   --shadow-only   Only update [shadowos] packages
-#   --no-flatpak    Skip flatpak refresh
-#   --quiet         Reduce output
-#   --security      Only list packages with open security advisories, then exit
+#   shadow-update                 look for updates, and install them
+#   shadow-update --check         look, and change nothing
+#   shadow-update --shadow-only   only ShadowOS's own packages
+#   shadow-update --security      only list the open security advisories
+#   shadow-update --quiet         say less
 
 set -uo pipefail
 
 # ── Colors ──────────────────────────────────────────────────────────────────
-TEAL='\033[1;36m'
-GREEN='\033[1;32m'
-YELLOW='\033[1;33m'
-RED='\033[1;31m'
-DIM='\033[2m'
-BOLD='\033[1m'
-NC='\033[0m'
+TEAL=$'\e[1;36m'
+GREEN=$'\e[1;32m'
+YELLOW=$'\e[1;33m'
+RED=$'\e[1;31m'
+DIM=$'\e[2m'
+BOLD=$'\e[1m'
+NC=$'\e[0m'
 
-# ── Args ────────────────────────────────────────────────────────────────────
-OVER_TOR=0
 CHECK_ONLY=0
 SHADOW_ONLY=0
-NO_FLATPAK=0
 QUIET=0
 SECURITY_ONLY=0
-for arg in "$@"; do
-    case "$arg" in
-        --over-tor)    OVER_TOR=1 ;;
-        --check)       CHECK_ONLY=1 ;;
-        --shadow-only) SHADOW_ONLY=1 ;;
-        --no-flatpak)  NO_FLATPAK=1 ;;
-        --quiet|-q)    QUIET=1 ;;
-        --security)    SECURITY_ONLY=1 ;;
-        --help|-h)
-            grep '^#' "$0" | sed 's/^# *//' | head -20
-            exit 0 ;;
-    esac
-done
 
-mode() { cat /var/lib/shadowos/current-mode 2>/dev/null || echo "normal"; }
 log()  { [[ "$QUIET" -eq 0 ]] && echo -e "${TEAL}[*]${NC} $1"; }
 ok()   { echo -e "${GREEN}[+]${NC} $1"; }
 warn() { echo -e "${YELLOW}[~]${NC} $1"; }
 err()  { echo -e "${RED}[-]${NC} $1" >&2; }
+# lines <text>: how many lines there are in it, not counting empty ones.
+lines() { grep -c . <<< "$1" || true; }
+
+for arg in "$@"; do
+    case "$arg" in
+        --check)       CHECK_ONLY=1 ;;
+        --shadow-only) SHADOW_ONLY=1 ;;
+        --quiet|-q)    QUIET=1 ;;
+        --security)    SECURITY_ONLY=1 ;;
+        --help|-h)
+            sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
+            exit 0 ;;
+        *)
+            err "Not something shadow-update knows: $arg (shadow-update --help)"
+            exit 2 ;;
+    esac
+done
 
 # ── Banner ──────────────────────────────────────────────────────────────────
 if [[ "$QUIET" -eq 0 ]]; then
-    cat <<EOF
+    cat <<BANNER
 ${BOLD}${TEAL}╔═══════════════════════════════════════════╗
 ║          SHADOWOS  SYSTEM  UPDATER        ║
 ╚═══════════════════════════════════════════╝${NC}
-EOF
+BANNER
 fi
 
-# ── Mode gate ───────────────────────────────────────────────────────────────
-CURRENT_MODE=$(mode)
+# ── Mode ────────────────────────────────────────────────────────────────────
+# In privacy and ghost mode the firewall sends every connection through Tor and
+# lets nothing else out, pacman's like everybody's.
+CURRENT_MODE=$(cat /var/lib/shadowos/current-mode 2>/dev/null || echo normal)
 case "$CURRENT_MODE" in
     privacy|ghost)
-        if [[ "$OVER_TOR" -eq 0 ]]; then
-            warn "Current mode: ${BOLD}$CURRENT_MODE${NC} — clearnet updates blocked."
-            echo
-            echo "Options:"
-            echo "  ${TEAL}shadow-mode normal && shadow-update${NC}"
-            echo "  ${TEAL}shadow-update --over-tor${NC}   (routes pacman via torsocks)"
+        if ! shadow-mode check; then
+            err "The mode is $CURRENT_MODE, but connections can leave without Tor. Nothing was fetched."
+            err "Load the Tor firewall again: sudo shadow-mode $CURRENT_MODE"
             exit 1
         fi
-        log "Routing pacman through Tor (mode: $CURRENT_MODE)"
-        PACMAN_CMD="sudo torsocks pacman"
-        AUDIT_CMD="torsocks arch-audit"
-        ;;
-    *)
-        PACMAN_CMD="sudo pacman"
-        AUDIT_CMD="arch-audit"
+        log "Mode: $CURRENT_MODE. This goes through Tor, and takes longer."
+        if [[ "$CURRENT_MODE" == ghost && "$CHECK_ONLY" -eq 0 && "$SECURITY_ONLY" -eq 0 && ! -e /etc/shadowos/live-iso ]]; then
+            warn "What is installed now is written to the disk, and so is the time, in pacman's log."
+        fi
         ;;
 esac
 
@@ -97,11 +91,11 @@ security_report() {
         return 0
     fi
     local all fixable n_all n_fix
-    if ! all=$($AUDIT_CMD --format '%n|%s|%c' 2>/dev/null); then
+    if ! all=$(arch-audit --format '%n|%s|%c' 2>/dev/null); then
         warn "Couldn't reach the Arch security tracker — advisories not checked."
         return 0
     fi
-    fixable=$($AUDIT_CMD --upgradable --format '%n|%s|%v' 2>/dev/null || true)
+    fixable=$(arch-audit --upgradable --format '%n|%s|%v' 2>/dev/null || true)
     n_all=$(grep -c '.' <<<"$all" || true)
     n_fix=$(grep -c '.' <<<"$fixable" || true)
     if [[ "$n_all" -eq 0 ]]; then
@@ -124,38 +118,35 @@ if [[ "$SECURITY_ONLY" -eq 1 ]]; then
     exit 0
 fi
 
-# ── Pre-update snapshot ─────────────────────────────────────────────────────
-log "Refreshing package databases…"
-$PACMAN_CMD -Sy >/dev/null 2>&1 || { err "DB sync failed"; exit 1; }
+# The kernel this machine starts with: the hardened one, or Arch's own where
+# only that is installed.
+kernel() { pacman -Q linux-hardened 2>/dev/null || pacman -Q linux 2>/dev/null || true; }
+KERNEL_OLD=$(kernel)
 
-KERNEL_OLD=$(pacman -Q linux-hardened 2>/dev/null | awk '{print $2}' || \
-             pacman -Q linux 2>/dev/null | awk '{print $2}' || echo "")
-
-# ── What's upgradable? ──────────────────────────────────────────────────────
-if ! command -v checkupdates >/dev/null; then
-    warn "pacman-contrib not installed — install for split-by-repo update view."
-    UPDATES_RAW=$(pacman -Qu 2>/dev/null)
-else
-    UPDATES_RAW=$(checkupdates 2>/dev/null)
+# ── What is waiting? ────────────────────────────────────────────────────────
+log "Fetching the package lists…"
+if ! SAID=$(sudo pacman -Sy 2>&1); then
+    err "The package lists could not be fetched:"
+    tail -n 5 <<< "$SAID" | sed 's/^/    /' >&2
+    exit 1
 fi
-UPDATE_COUNT=$(echo "$UPDATES_RAW" | grep -c '.' || echo 0)
+
+UPDATES_RAW=$(pacman -Qu 2>/dev/null | grep -v '\[ignored\]$')
+SHADOW_PKGS=$(grep -E '^(shadowos-|shadowcypher)' <<< "$UPDATES_RAW" || true)
+UPDATE_COUNT=$(lines "$UPDATES_RAW")
+OTHER_COUNT=$((UPDATE_COUNT - $(lines "$SHADOW_PKGS")))
 
 if [[ "$UPDATE_COUNT" -eq 0 ]]; then
-    ok "System is up to date."
-    [[ "$CHECK_ONLY" -eq 1 ]] && { security_report; exit 0; }
+    ok "Nothing to update: every package is the newest there is."
 else
-    # Split: ShadowOS packages first
-    SHADOW_PKGS=$(echo "$UPDATES_RAW" | awk '/^(shadowos-|shadowcypher)/ {print $1" "$2" -> "$4}')
-    OTHER_COUNT=$((UPDATE_COUNT - $(echo "$SHADOW_PKGS" | grep -c '.' || echo 0)))
-
     if [[ -n "$SHADOW_PKGS" ]]; then
         echo
-        echo -e "${BOLD}${TEAL}ShadowOS package updates:${NC}"
-        echo "$SHADOW_PKGS" | sed 's/^/  /'
+        echo -e "${BOLD}${TEAL}ShadowOS's own packages:${NC}"
+        sed 's/^/  /' <<< "$SHADOW_PKGS"
     fi
     if [[ "$OTHER_COUNT" -gt 0 && "$SHADOW_ONLY" -eq 0 ]]; then
         echo
-        echo -e "${BOLD}Upstream updates:${NC} ${DIM}$OTHER_COUNT packages${NC}"
+        echo -e "${BOLD}From Arch:${NC} ${DIM}$OTHER_COUNT packages${NC}"
     fi
     echo
 fi
@@ -163,51 +154,48 @@ fi
 security_report
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-    log "--check passed; no changes made."
+    log "Only looked; nothing was changed."
     exit 0
+fi
+[[ "$UPDATE_COUNT" -eq 0 ]] && exit 0
+
+# The keys that packages are signed with come in packages as well, and nothing
+# on this system fetches them otherwise. They go first: after some months a new
+# package can carry a signature the old keys do not know, and pacman would
+# refuse the whole update.
+KEYRINGS=$(awk '/^(archlinux|shadowos)-keyring / {print $1}' <<< "$UPDATES_RAW")
+if [[ -n "$KEYRINGS" ]]; then
+    log "Updating the signing keys first…"
+    # shellcheck disable=SC2086  # one word per package
+    sudo pacman -S --needed --noconfirm $KEYRINGS || { err "The signing keys could not be updated; nothing else was changed."; exit 1; }
 fi
 
 # ── Run the upgrade ─────────────────────────────────────────────────────────
 if [[ "$SHADOW_ONLY" -eq 1 ]]; then
-    log "Upgrading only ShadowOS packages…"
-    SHADOW_LIST=$(echo "$UPDATES_RAW" | awk '/^(shadowos-|shadowcypher)/ {print $1}' | tr '\n' ' ')
-    if [[ -z "$SHADOW_LIST" ]]; then
-        ok "No ShadowOS-specific updates available."
-    else
-        $PACMAN_CMD -S --needed $SHADOW_LIST
+    if [[ -z "$SHADOW_PKGS" ]]; then
+        ok "Nothing to update among ShadowOS's own packages."
+        exit 0
     fi
+    log "Updating only ShadowOS's own packages…"
+    # shellcheck disable=SC2046  # one word per package
+    sudo pacman -S --needed $(awk '{print $1}' <<< "$SHADOW_PKGS")
 else
-    log "Running full system upgrade…"
-    $PACMAN_CMD -Syu
+    log "Updating the whole system…"
+    sudo pacman -Su
 fi
-
 UPGRADE_EXIT=$?
 
-# ── Post-update: kernel reboot reminder ────────────────────────────────────
-KERNEL_NEW=$(pacman -Q linux-hardened 2>/dev/null | awk '{print $2}' || \
-             pacman -Q linux 2>/dev/null | awk '{print $2}' || echo "")
-if [[ -n "$KERNEL_OLD" && -n "$KERNEL_NEW" && "$KERNEL_OLD" != "$KERNEL_NEW" ]]; then
-    echo
-    warn "Kernel upgraded: $KERNEL_OLD → $KERNEL_NEW"
-    warn "Reboot recommended: ${BOLD}sudo reboot${NC}"
-fi
-
-# ── Flatpak refresh ─────────────────────────────────────────────────────────
-if [[ "$NO_FLATPAK" -eq 0 ]] && command -v flatpak >/dev/null; then
-    if flatpak remote-list 2>/dev/null | grep -q .; then
-        log "Refreshing Flatpak apps…"
-        flatpak update -y --noninteractive 2>&1 | tail -5 || true
-    fi
-fi
-
 # ── Done ────────────────────────────────────────────────────────────────────
+KERNEL_NEW=$(kernel)
+if [[ -n "$KERNEL_OLD" && "$KERNEL_OLD" != "$KERNEL_NEW" ]]; then
+    echo
+    warn "There is a new kernel: $KERNEL_OLD → ${KERNEL_NEW#* }"
+    warn "It runs after a restart: ${BOLD}sudo reboot${NC}"
+fi
 echo
 if [[ $UPGRADE_EXIT -eq 0 ]]; then
     ok "Update complete."
-    if [[ "$CURRENT_MODE" == "privacy" || "$CURRENT_MODE" == "ghost" ]]; then
-        echo "    ${DIM}(in $CURRENT_MODE mode — updates routed through Tor)${NC}"
-    fi
 else
-    err "Update finished with exit code $UPGRADE_EXIT — review messages above."
+    err "pacman ended with exit code $UPGRADE_EXIT; what it said is above."
     exit $UPGRADE_EXIT
 fi

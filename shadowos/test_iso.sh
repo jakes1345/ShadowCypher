@@ -68,11 +68,6 @@ shells=(
 )
 for s in "${shells[@]}"; do
   [[ -f "$s" ]] || continue
-  # Python helpers ship with a .sh-style path in /usr/local/bin
-  if head -1 "$s" 2>/dev/null | grep -q python; then
-    pass "$(basename "$s") (python)"
-    continue
-  fi
   if bash -n "$s" 2>/dev/null; then pass "$(basename "$s")"; else
     fail "syntax error: $s"
     bash -n "$s" 2>&1 | head -3 | sed 's/^/      /'
@@ -87,56 +82,11 @@ json_files=(
 )
 for f in "${json_files[@]}"; do
   [[ -f "$f" ]] || continue
-  # Try strict JSON first (valid JSON is valid JSONC).
-  # Fall back to a string-aware comment stripper if needed.
-  if python3 -c "
-import sys, json
-try:
-    json.load(open('$f'))
-    sys.exit(0)
-except Exception:
-    pass
-# Strip // and /* */ comments — string-aware
-s = open('$f').read()
-out = []
-i = 0
-in_str = False
-esc = False
-while i < len(s):
-    c = s[i]
-    if in_str:
-        out.append(c)
-        if esc:
-            esc = False
-        elif c == '\\\\':
-            esc = True
-        elif c == '\"':
-            in_str = False
-        i += 1
-        continue
-    if c == '\"':
-        in_str = True
-        out.append(c); i += 1; continue
-    if c == '/' and i + 1 < len(s):
-        if s[i+1] == '/':
-            while i < len(s) and s[i] != '\n': i += 1
-            continue
-        if s[i+1] == '*':
-            i += 2
-            while i + 1 < len(s) and not (s[i] == '*' and s[i+1] == '/'): i += 1
-            i += 2
-            continue
-    out.append(c); i += 1
-try:
-    json.loads(''.join(out))
-    sys.exit(0)
-except Exception as e:
-    print(e, file=sys.stderr)
-    sys.exit(1)
-" 2>/dev/null; then
+  # Comments are on lines of their own in these files, and jq knows none.
+  if said=$(sed 's|^[[:space:]]*//.*||' "$f" | jq empty 2>&1); then
     pass "$(basename "$f")"
   else
-    fail "invalid JSON: $(basename "$f")"
+    fail "invalid JSON: $(basename "$f"): $said"
   fi
 done
 
@@ -282,7 +232,7 @@ done
 
 # ── 11. Mode scripts ────────────────────────────────────────────────────────
 section "11. MODE SCRIPTS"
-for m in normal dev pentest privacy ghost; do
+for m in normal privacy ghost dev gaming; do
   f="$AIRFS/etc/shadowos/modes/$m/apply.sh"
   if [[ -f "$f" ]]; then
     if bash -n "$f" 2>/dev/null; then pass "$m mode"; else fail "$m mode: bash syntax"; fi
@@ -380,38 +330,13 @@ while IFS= read -r p; do
   [[ -f "$p" ]] || continue
   ((checked++))
   # PNG signature is the first 8 bytes
-  # Use xxd if available, fall back to od (POSIX coreutils) or python3
-  if command -v xxd >/dev/null 2>&1; then
-    sig=$(head -c 8 "$p" 2>/dev/null | xxd -p)
-  elif command -v od >/dev/null 2>&1; then
-    sig=$(head -c 8 "$p" 2>/dev/null | od -A n -t x1 | tr -d ' \n')
-  else
-    sig=$(python3 -c "import sys; sys.stdout.write(open('$p','rb').read(8).hex())" 2>/dev/null)
-  fi
+  sig=$(head -c 8 "$p" 2>/dev/null | od -A n -t x1 | tr -d ' \n')
   if [[ "$sig" != "89504e470d0a1a0a" ]]; then
     fail "bad PNG sig: $p"
     ((broken++))
   fi
 done <<< "$png_files"
 if [[ "$broken" == 0 ]]; then pass "$checked PNGs have valid signature"; fi
-
-# Use Pillow for a real load-test if available
-if python3 -c "from PIL import Image" 2>/dev/null; then
-  broken=0
-  checked=0
-  while IFS= read -r p; do
-    [[ -z "$p" ]] && continue
-    [[ -L "$p" && ! -e "$p" ]] && { fail "broken symlink: $p"; ((broken++)); continue; }
-    [[ -L "$p" ]] && p=$(readlink -f "$p")
-    [[ -f "$p" ]] || continue
-    ((checked++))
-    if ! python3 -c "from PIL import Image; im=Image.open('$p'); im.verify()" 2>/dev/null; then
-      fail "PIL cannot decode: $p"
-      ((broken++))
-    fi
-  done <<< "$png_files"
-  if [[ "$broken" == 0 ]]; then pass "$checked PNGs decode cleanly via Pillow"; fi
-fi
 
 # ── 17. Wallpaper unique content ───────────────────────────────────────────
 section "17. WALLPAPER UNIQUENESS"
@@ -459,6 +384,9 @@ do
 done
 # Each of these exists on the live medium only; the installer has to know.
 for f in \
+  /etc/shadowos/live-password \
+  /usr/local/bin/shadowos-live-password \
+  /etc/systemd/system/shadowos-live-password.service \
   /etc/sddm.conf.d/live-autologin.conf \
   /etc/polkit-1/rules.d/48-shadowos-live.rules \
   /usr/share/applications/install-shadowos.desktop
@@ -504,13 +432,14 @@ fi
 
 # ── 22. Plymouth — image dimensions sane ──────────────────────────────────
 section "22. PLYMOUTH ASSET DIMENSIONS"
-if python3 -c "from PIL import Image" 2>/dev/null; then
-  for img in "$AIRFS"/usr/share/plymouth/themes/shadowos/*.png; do
-    [[ -f "$img" ]] || continue
-    dims=$(python3 -c "from PIL import Image; im=Image.open('$img'); print(f'{im.size[0]}x{im.size[1]}')")
-    pass "$(basename "$img"): $dims"
-  done
-fi
+for img in "$AIRFS"/usr/share/plymouth/themes/shadowos/*.png; do
+  [[ -f "$img" ]] || continue
+  # Width and height: four bytes each, from the 17th on
+  read -r -a b < <(od -An -j16 -N8 -tu1 "$img")
+  w=$(( (b[0] << 24) + (b[1] << 16) + (b[2] << 8) + b[3] )) h=$(( (b[4] << 24) + (b[5] << 16) + (b[6] << 8) + b[7] ))
+  (( w > 0 && w <= 3840 && h > 0 && h <= 2160 )) \
+    && pass "$(basename "$img"): ${w}x$h" || fail "$(basename "$img") is ${w}x$h"
+done
 
 # ── 23. Hyprland keybind conflicts ────────────────────────────────────────
 section "23. HYPRLAND KEYBIND CONFLICTS"
@@ -556,34 +485,22 @@ else
   fail "no browser on the image: librewolf is not in packages.x86_64"
 fi
 
-# ── 25. Hyprland: all bound binaries are realistic ────────────────────────
+# ── 25. Hyprland: every key starts something that is on the image ─────────
 section "25. HYPRLAND BIND TARGETS"
+# Programs whose package has another name.
+declare -A comes_from=([env]=base [loginctl]=base [pkexec]=polkit [wpctl]=wireplumber)
 if [[ -f "$hp" ]]; then
   # Commands: the second argument of run(...), and the program variables
   for cmd in $({ sed -nE 's/^run\([^,]+,[[:space:]]*["'"'"']([^ "'"'"']+).*/\1/p' "$hp"; sed -nE 's/^local (terminal|launcher|browser|files)[[:space:]]*=[[:space:]]*"([^ "]+).*/\2/p' "$hp"; } | sort -u); do
-    # Skip bash-isms and pipelines
-    [[ "$cmd" == "/usr/local/bin/shadow-mode" ]] && continue
+    package=${comes_from[$cmd]:-$cmd}
     if [[ "$cmd" == /* ]]; then
-      # Absolute path — must exist in airootfs or be a known package
-      if [[ -e "$AIRFS$cmd" || -e "$cmd" ]]; then
-        pass "bind target: $cmd"
-      else
-        warn "bind target not in airootfs: $cmd (may be package-provided)"
-      fi
+      [[ -e "$AIRFS$cmd" ]] && pass "bind target: $cmd" || fail "a key starts $cmd, which the image does not have"
+    elif [[ -e "$AIRFS/usr/local/bin/$cmd" ]]; then
+      pass "bind cmd: $cmd (one of ShadowOS's scripts)"
+    elif grep -qxF -- "$package" "$pl"; then
+      pass "bind cmd: $cmd (package $package)"
     else
-      # Bare command — must be in package list or be a builtin
-      base=$(echo "$cmd" | awk '{print $1}')
-      if grep -qE "^${base}\b" "$pl" 2>/dev/null; then
-        pass "bind cmd in pkg list: $base"
-      else
-        # known shell-builtins / common system tools
-        case "$base" in
-          foot|thunar|firefox|wofi|hyprlock|grim|brightnessctl|wpctl|hyprctl|cliphist|wl-copy|wl-paste|nmtui|pavucontrol|code|steam|steam-runtime|discord|btop)
-            pass "bind cmd: $base (known tool)" ;;
-          *)
-            warn "bind cmd '$base' not in package list" ;;
-        esac
-      fi
+      fail "a key starts $cmd, and no package on the list is called $package"
     fi
   done
 fi
