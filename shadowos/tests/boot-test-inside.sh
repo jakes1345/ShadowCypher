@@ -945,6 +945,7 @@ printf 'SocksPort 127.0.0.1:9050\nHiddenServiceDir %s\nHiddenServicePort 80 %s:8
 cp -a /etc/tor/torrc "$work/torrc-as-it-was"
 cat "$tornet/network" >> /etc/tor/torrc
 run shadow-mode privacy
+answered=$(date +%s)
 went "privacy mode switches on"
 within 120 connected || true
 if connected > /dev/null; then
@@ -952,7 +953,16 @@ if connected > /dev/null; then
 else
     bad "and its Tor connects" "$(tor_said)"
 fi
-(( patience > 1 )) || says "which it says"                 "$said" 'Tor is connected. Everything now goes through it'
+# shadow-mode waits 45 seconds for that, and a slow machine can need longer. What
+# it says has to be what was so when it said it, give or take its last look.
+connected_at() { journalctl "_SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID tor)" --no-pager -o short-unix | grep -m 1 'Bootstrapped 100%' | cut -d. -f1; }
+since=$(connected_at)
+case $said in
+    *'Tor is connected. Everything now goes through it'*) told=connected; [[ -n $since ]] && (( since <= answered )) && was=connected || was="not yet" ;;
+    *'Tor has not connected yet. Nothing leaves'*)        told="not yet"; [[ -n $since ]] && (( since < answered - 2 )) && was=connected || was="not yet" ;;
+    *)                                                    told="neither: $(tail -n 4 <<< "$said")"; was="one of the two" ;;
+esac
+expect "and shadow-mode says whether it had by then ($told)" "$told" "$was"
 # All that leaves for that internet from here on.
 tcpdump -i bt-out -s 0 -U -w - "ip or ip6" > "$air/tor.pcap" 2> /dev/null &
 tcpdump_pid=$!
