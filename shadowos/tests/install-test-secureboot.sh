@@ -235,8 +235,9 @@ UNIT
         expect "nothing it started has failed" \
             "$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }' | paste -sd' ')" ""
         expect "it runs with the settings it was installed with" "$(grep -cw 'shadowos.install_test=1' /proc/cmdline) $(grep -cw 'init_on_free=1' /proc/cmdline)" "1 1"
-        # They would be active if they had run, and failed if they had failed.
-        expect "nothing is recorded in the TPM about the start and who logs in" \
+        # The services that do so are active once they have run. The checksums the firmware
+        # and the start of the image leave there are another matter.
+        expect "systemd does not record the start or the logins in the TPM" \
             "$(systemctl list-units --all --plain --no-legend --no-pager 'systemd-pcr*.service' 'systemd-tpm2-setup*.service' 2> /dev/null | awk '$3 != "inactive" { print $1 }' | paste -sd' ')" ""
         without_effect
 
