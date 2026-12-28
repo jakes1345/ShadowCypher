@@ -27,19 +27,19 @@ note()  { printf "  ${A}!${R} %s\n" "$1"; }
 MODES=(
     "normal|daily driver: full network, encrypted DNS, firewall on"
     "privacy|everything through Tor, random hardware addresses, sandboxed browsers"
-    "ghost|privacy plus: home folder in RAM, USB locked, wiped on shutdown"
-    "dev|performance CPU profile, container runtime, dev ports open"
-    "gaming|performance CPU profile, gamemode"
+    "ghost|privacy plus: home folder, logs and networks kept in memory, USB locked"
+    "dev|full CPU speed, until the next restart"
+    "gaming|full CPU speed, until the next restart"
 )
+# Each of these has its resolvers in dnscrypt-proxy.toml, and dns-test.sh runs
+# dnscrypt-proxy on every one of them. A choice whose resolvers are not in that
+# file stops dnscrypt-proxy, and with it every name lookup.
 DNS_CHOICES=(
-    "quad9-mullvad|Quad9 and Mullvad, unfiltered (the default)"
-    "quad9|Quad9 only, unfiltered"
-    "mullvad|Mullvad only, unfiltered"
-    "mullvad-adblock|Mullvad with ad and tracker blocking"
-    "quad9-malware|Quad9 with malware domain blocking"
+    "quad9|Quad9, nothing blocked (the default)"
+    "quad9-malware|Quad9, with sites known for malware and phishing blocked"
 )
 BUNDLES=(
-    "tor-browser|Tor Browser|torbrowser-launcher"
+    "tor-browser|Tor Browser, from the Tor Project|"
     "office|LibreOffice|libreoffice-fresh"
     "media|Video player and downloader|mpv yt-dlp"
     "creative|GIMP and OBS Studio|gimp obs-studio"
@@ -49,15 +49,12 @@ BUNDLES=(
 )
 
 dns_servers() {  # dns id → server names, one per line
-    case "$1" in
-        quad9)           printf '%s\n' quad9-dnscrypt-ip4-nofilter-pri quad9-doh-ip4-port443-nofilter-pri ;;
-        mullvad)         printf '%s\n' mullvad-doh ;;
-        mullvad-adblock) printf '%s\n' mullvad-adblock-doh ;;
-        quad9-malware)   printf '%s\n' quad9-dnscrypt-ip4-filter-pri quad9-doh-ip4-port443-filter-pri ;;
-        *)               printf '%s\n' quad9-dnscrypt-ip4-nofilter-pri quad9-doh-ip4-port443-nofilter-pri mullvad-doh ;;
-    esac
+    local kind=nofilter
+    dns_filters "$1" && kind=filter
+    printf '%s\n' "quad9-dnscrypt-ip4-$kind-pri" "quad9-dnscrypt-ip4-$kind-alt" \
+        "quad9-doh-ip4-port443-$kind-pri" "quad9-doh-ip4-port443-$kind-alt"
 }
-dns_filters() { case "$1" in mullvad-adblock|quad9-malware) return 0 ;; *) return 1 ;; esac; }
+dns_filters() { [[ $1 == quad9-malware ]]; }
 bundle_pkgs() { local b; for b in "${BUNDLES[@]}"; do [[ "${b%%|*}" == "$1" ]] && { echo "${b##*|}"; return 0; }; done; return 1; }
 valid_id()    { local want="$1" e; shift; for e in "$@"; do [[ "${e%%|*}" == "$want" ]] && return 0; done; return 1; }
 
@@ -106,7 +103,7 @@ yes_no() {  # yes_no "question" default(yes|no) → prints yes or no
 }
 
 # ── saved answers ────────────────────────────────────────────────────────────
-MODE=normal; DNS=quad9-mullvad; APPS=""; AI=no
+MODE=normal; DNS=quad9; APPS=""; AI=no
 load_conf() {
     local file="$1" key val
     [[ -r "$file" ]] || return 1
@@ -139,7 +136,7 @@ show() {
 # ── applying ─────────────────────────────────────────────────────────────────
 apply_dns() {
     [[ -f "$DNSCRYPT" ]] || { note "dnscrypt-proxy is not set up here; DNS left alone"; return 0; }
-    local tmp names filter=true
+    local tmp names before filter=true
     tmp=$(mktemp) || return 1
     names=$(dns_servers "$DNS" | sed "s/.*/    '&',/")
     dns_filters "$DNS" && filter=false
@@ -154,26 +151,51 @@ apply_dns() {
     if ! grep -q "^server_names = \[" "$tmp"; then
         rm -f "$tmp"; note "could not find the resolver list in $DNSCRYPT; DNS left alone"; return 1
     fi
-    sudo install -m 644 "$tmp" "$DNSCRYPT" && rm -f "$tmp" || { rm -f "$tmp"; return 1; }
-    sudo systemctl restart dnscrypt-proxy 2>/dev/null || true
-    ok "DNS: $DNS"
+    # dnscrypt-proxy says whether it can work with the file, before anything
+    # is changed: without it no name can be looked up.
+    if ! dnscrypt-proxy -config "$tmp" -check >/dev/null 2>&1; then
+        rm -f "$tmp"; note "dnscrypt-proxy does not accept these resolvers; DNS left as it was"; return 1
+    fi
+    before=$(mktemp) && cat "$DNSCRYPT" > "$before" || { rm -f "$tmp"; return 1; }
+    sudo install -m 644 "$tmp" "$DNSCRYPT" && rm -f "$tmp" || { rm -f "$tmp" "$before"; return 1; }
+    if sudo systemctl restart dnscrypt-proxy 2>/dev/null && systemctl is-active --quiet dnscrypt-proxy; then
+        rm -f "$before"
+        ok "DNS: $DNS"
+    else
+        sudo install -m 644 "$before" "$DNSCRYPT"; rm -f "$before"
+        sudo systemctl restart dnscrypt-proxy 2>/dev/null || true
+        note "dnscrypt-proxy did not start with these resolvers; DNS is back to what it was"; return 1
+    fi
 }
 apply_mode() {
-    if shadow-mode "$MODE" >/dev/null; then ok "mode: $MODE (kept across reboots)"
+    # dev and gaming are a CPU setting, which shadow-mode does not put back
+    # after a restart.
+    local until="kept across restarts"
+    [[ $MODE == dev || $MODE == gaming ]] && until="until the next restart"
+    if shadow-mode "$MODE" >/dev/null; then ok "mode: $MODE ($until)"
     else note "could not switch mode now; run: sudo shadow-mode $MODE"; fi
 }
 apply_apps() {
     [[ -z "$APPS" ]] && return 0
     local pkgs="" a
-    for a in $APPS; do pkgs+="$(bundle_pkgs "$a") "; done
+    for a in $APPS; do [[ $a == tor-browser ]] || pkgs+="$(bundle_pkgs "$a") "; done
     if [[ -f /etc/shadowos/live-iso ]]; then
         note "running from the live USB: apps are not installed here (they would fill RAM)."
         note "after installing to disk, run: shadowos-setup --apply"
         return 0
     fi
-    printf "  ${S}downloading from the Arch mirrors:${R} %s\n" "$pkgs"
+    # ShadowOS's own way to get it: nothing is installed that the Tor Project
+    # has not signed, and it fits the mode the machine is in.
+    if [[ " $APPS " == *" tor-browser "* ]]; then
+        if shadow-torbrowser install; then ok "Tor Browser installed"
+        else note "Tor Browser was not installed; try again with: shadow-torbrowser install"; fi
+    fi
+    [[ -n ${pkgs// /} ]] || return 0
+    # -Syu: a system fresh from the installer has no list of packages yet, and
+    # Arch supports new packages only on a system that is up to date.
+    printf "  ${S}downloading from the Arch mirrors, with the updates there are:${R} %s\n" "$pkgs"
     # shellcheck disable=SC2086
-    if sudo pacman -S --needed --noconfirm $pkgs; then ok "apps installed"
+    if sudo pacman -Syu --needed --noconfirm $pkgs; then ok "apps installed"
     else note "some apps did not install; run again with: shadowos-setup --apply"; fi
 }
 apply_ai() {

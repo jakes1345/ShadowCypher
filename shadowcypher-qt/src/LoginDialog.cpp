@@ -8,8 +8,8 @@
 #include <QSysInfo>
 #include <QUrl>
 
-LoginDialog::LoginDialog(ApiClient* api, QWidget* parent)
-    : QDialog(parent), m_api(api)
+LoginDialog::LoginDialog(ApiClient* api, QWidget* parent, bool atStartup)
+    : QDialog(parent), m_api(api), m_atStartup(atStartup)
 {
     setWindowTitle("ShadowCypher");
     setFixedSize(400, 460);
@@ -195,11 +195,15 @@ void LoginDialog::buildUi() {
         "color: #1e293b; font-family: 'JetBrains Mono'; font-size: 9px; letter-spacing: 1px;");
     bottom->addWidget(verLbl);
     bottom->addStretch();
-    auto* quitLink = new QLabel("<a href='#' style='color:#334155;text-decoration:none;"
-                                "font-family:JetBrains Mono;font-size:9px;'>quit</a>");
-    quitLink->setTextFormat(Qt::RichText);
-    connect(quitLink, &QLabel::linkActivated, this, &QDialog::reject);
-    bottom->addWidget(quitLink);
+    // Scans, counter-intel, Ghost mode and local AI need no account.
+    auto* offlineLink = new QLabel(QString("<a href='#' style='color:#64748b;text-decoration:none;"
+                                           "font-family:JetBrains Mono;font-size:9px;'>%1</a>")
+                                       .arg(m_atStartup ? "use offline, without an account" : "cancel"));
+    offlineLink->setTextFormat(Qt::RichText);
+    offlineLink->setToolTip("Network scans, counter-intel, Ghost mode and local AI work without an account. "
+                            "Mail, Drive, Calendar and Chat need one.");
+    connect(offlineLink, &QLabel::linkActivated, this, &QDialog::reject);
+    bottom->addWidget(offlineLink);
     lay->addLayout(bottom);
 
     showPage(Start);

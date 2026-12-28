@@ -6,7 +6,7 @@ This is the last piece of Python in the project. It's still what the site instal
 
 ## Install
 
-On Linux or macOS, `install.sh` does everything below for you. It downloads the agent into `~/.local/share/shadowcypher-agent`, creates a virtualenv with `requests`, links a `shadow-agent` wrapper into `~/.local/bin`, runs `init`, and installs the service if systemd user sessions work. Windows has `install.ps1`.
+On Linux or macOS, `install.sh` does everything below for you. It downloads the agent into `~/.local/share/shadowcypher-agent`, creates a virtualenv with `requests`, links a `shadow-agent` wrapper into `~/.local/bin`, runs `init`, and installs the service if systemd user sessions work. Windows has `install.ps1`. The site serves copies of `install.sh`, `install.ps1` and `shadowcypher_agent.py` from `www/agent/`; when you change one here, copy it there too.
 
 To set it up by hand you need Python 3.9 or newer and `requests`:
 

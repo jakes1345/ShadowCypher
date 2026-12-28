@@ -5,30 +5,19 @@
 #include <QKeyEvent>
 #include <QDateTime>
 
-// Maps display name → Python team key
-static const QVector<QPair<QString,QString>> TEAMS = {
-    {"Shadow AI",        "shadowai"},
-    {"Red Phantom",      "adversary"},
-    {"Blue Sentinel",    "blue_team"},
-    {"Purple Phantom",   "purple_team"},
-    {"Ghost Recon",      "osint"},
-    {"Zero · Exploit",   "exploit_dev"},
-    {"Specter · Malware","malware_analyst"},
-    {"Wrath · Web",      "web_security"},
-    {"Nebula · Cloud",   "cloud_security"},
-    {"Spectre · Net",    "network_security"},
-    {"Chronicle · DFIR", "forensics"},
-    {"Forge · DevSecOps","devops"},
-    {"Shadow Commander", "commander"},
-    {"Shadow Oracle",    "general"},
-};
-
 AiPage::AiPage(IpcClient* ipc, QWidget* parent) : QWidget(parent), m_ipc(ipc) {
     buildUi();
     if (m_ipc) {
         connect(m_ipc, &IpcClient::resultReady, this, &AiPage::onIpcResult);
+        connect(m_ipc, &IpcClient::errorOccurred, this, &AiPage::onIpcError);
         connect(m_ipc, &IpcClient::connected, this, [this]() {
-            m_ipc->call("get_ai_model");
+            m_modelReqId = m_ipc->call("get_ai_model");
+        });
+        connect(m_ipc, &IpcClient::disconnected, this, [this]() {
+            if (!m_waiting) return;
+            m_chatReqId = -1;
+            setWaiting(false);
+            appendMessage("SYSTEM", "Lost the connection to the daemon before the answer came. Ask again once it reconnects.");
         });
     }
 }
@@ -46,25 +35,6 @@ void AiPage::buildUi() {
     title->setTextFormat(Qt::RichText);
     header->addWidget(title);
 
-    // Team selector
-    m_teamSelector = new QComboBox;
-    for (const auto& pair : TEAMS)
-        m_teamSelector->addItem(pair.first, pair.second);
-    m_teamSelector->setStyleSheet(R"(
-        QComboBox {
-            background: #111827; color: #8b5cf6;
-            border: 1px solid rgba(139,92,246,0.35); border-radius: 6px;
-            font-family: 'JetBrains Mono'; font-size: 10px;
-            padding: 4px 10px; min-width: 150px;
-        }
-        QComboBox::drop-down { border: none; width: 18px; }
-        QComboBox QAbstractItemView {
-            background: #111827; color: #cbd5e1;
-            border: 1px solid rgba(139,92,246,0.25);
-            selection-background-color: rgba(139,92,246,0.2);
-        }
-    )");
-    header->addWidget(m_teamSelector);
     header->addStretch();
 
     m_modelLabel = new QLabel("Model: connecting…");
@@ -121,15 +91,11 @@ void AiPage::buildUi() {
         "text-align:center;padding:40px 20px;'>"
         "SHADOW AI ASSISTANT<br><br>"
         "<span style='font-size:10px;color:#1e293b;'>"
-        "Security-aware · Offline-capable via Ollama<br>"
-        "Live network state injected into every query"
+        "Runs on your own Ollama server; nothing leaves this machine<br>"
+        "It only sees what you type: paste scan output to ask about it"
         "</span>"
         "</div>"
     );
-}
-
-QString AiPage::currentTeam() const {
-    return m_teamSelector->currentData().toString();
 }
 
 void AiPage::sendMessage() {
@@ -143,19 +109,30 @@ void AiPage::sendMessage() {
     m_input->clear();
     appendMessage("YOU", text);
     setWaiting(true);
-    m_chatReqId = m_ipc->call("ai_chat", {{"message", text}, {"team", currentTeam()}});
+    m_chatReqId = m_ipc->call("ai_chat", {{"message", text}});
 }
 
 void AiPage::onIpcResult(int id, QJsonObject result) {
     if (id == m_chatReqId) {
+        m_chatReqId = -1;
         setWaiting(false);
         QString response = result.value("response").toString();
         if (response.isEmpty()) response = result.value("error").toString("No response from AI");
         appendMessage("SHADOW", response);
+        if (result.contains("model"))
+            m_modelLabel->setText("Model: " + result.value("model").toString());
+    } else if (id == m_modelReqId) {
+        const QString model = result.value("model").toString();
+        m_modelLabel->setText(model == "ollama-unavailable"
+            ? "Model: Ollama not reachable" : "Model: " + model);
     }
-    if (result.contains("model")) {
-        m_modelLabel->setText("Model: " + result.value("model").toString());
-    }
+}
+
+void AiPage::onIpcError(int id, QString message) {
+    if (id != m_chatReqId) return;
+    m_chatReqId = -1;
+    setWaiting(false);
+    appendMessage("SYSTEM", "The AI could not answer: " + message);
 }
 
 void AiPage::appendMessage(const QString& role, const QString& content) {
@@ -165,24 +142,16 @@ void AiPage::appendMessage(const QString& role, const QString& content) {
                       : "#334155";
     QString bg   = (role == "YOU") ? "rgba(0,212,255,0.04)" : "rgba(139,92,246,0.04)";
 
-    QString teamBadge;
-    if (role == "SHADOW") {
-        teamBadge = QString(" <span style='color:#334155;font-size:9px;'>%1</span>")
-                        .arg(m_teamSelector->currentText());
-    }
-
     QString html = QString(
         "<div style='margin:6px 0;padding:10px 14px;background:%1;"
         "border-radius:8px;border-left:3px solid %2;'>"
         "<span style='color:%2;font-family:JetBrains Mono;font-size:10px;"
         "letter-spacing:1px;font-weight:700;'>%3</span>"
-        "%6"
         "<span style='color:#334155;font-size:10px;margin-left:8px;'>%4</span>"
         "<div style='color:#cbd5e1;margin-top:6px;line-height:1.6;'>%5</div>"
         "</div>"
     ).arg(bg, roleColor, role, ts,
-          content.toHtmlEscaped().replace("\n", "<br>"),
-          teamBadge);
+          content.toHtmlEscaped().replace("\n", "<br>"));
 
     m_chatView->append(html);
     m_chatView->verticalScrollBar()->setValue(m_chatView->verticalScrollBar()->maximum());
@@ -193,7 +162,6 @@ void AiPage::setWaiting(bool waiting) {
     m_sendBtn->setEnabled(!waiting);
     m_sendBtn->setText(waiting ? "…" : "SEND");
     m_input->setEnabled(!waiting);
-    m_teamSelector->setEnabled(!waiting);
     if (waiting)
-        appendMessage("SHADOW", "<span style='color:#334155;font-style:italic;'>Thinking…</span>");
+        appendMessage("SYSTEM", "Thinking… a local model can take a minute or two.");
 }

@@ -3,6 +3,8 @@
 set -e
 # shellcheck source=/dev/null
 source /etc/shadowos/modes/_torwall.sh
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_browsers.sh
 
 # Going from one Tor mode to the other, the firewall and Tor stay exactly as
 # they are. Taking them down and putting them up again would open the machine
@@ -17,12 +19,7 @@ if (( ! keep_tor )); then
     echo "  ✓ Tor firewall removed"
     stop_if_started_by_mode tor
 
-    # Browsers back to their own binaries.
-    for browser in librewolf firefox chromium; do
-        if [[ -L "/usr/local/bin/$browser" && "$(readlink "/usr/local/bin/$browser")" == /usr/bin/firejail ]]; then
-            rm -f "/usr/local/bin/$browser"
-        fi
-    done
+    browsers_as_installed
 
     # The services that were stopped so as not to announce this machine: only
     # those the machine is set up to run.

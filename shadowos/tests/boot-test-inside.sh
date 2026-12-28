@@ -455,6 +455,44 @@ if [[ -n $session_path && -z $missing ]]; then
 else
     bad "every program ShadowCypher runs for its scans and lookups is in the desktop's path" "not found:${missing:- (the session has no path)}" "the path: [$session_path]"
 fi
+# The browser, opened the ways a person opens it: with its key, from the
+# launcher, and by a link in another program. It once opened from the launcher
+# only: an AppArmor profile let it be read by its name, but not started.
+session_env() { tr '\0' '\n' < "/proc/$(compositor | head -n 1)/environ" 2> /dev/null | sed -n "s/^$1=//p" | head -n 1; }
+# The entry the launcher and a link go by: the first there is in the
+# directories the session names.
+browser_entry() {
+    local dir dirs
+    dirs=$(session_env XDG_DATA_DIRS)
+    IFS=: read -ra dirs <<< "/home/shadow/.local/share:${dirs:-/usr/local/share:/usr/share}"
+    for dir in "${dirs[@]}"; do
+        [[ -r ${dir%/}/applications/librewolf.desktop ]] && { echo "${dir%/}/applications/librewolf.desktop"; return; }
+    done
+}
+# What each way runs.
+way() {
+    case $1 in
+        key)      sed -n 's/^local browser *= *"\(.*\)"$/\1/p' /home/shadow/.config/hypr/hyprland.lua ;;
+        launcher) sed -n 's/^Exec=//p' "$(browser_entry)" | head -n 1 | sed 's/ %[a-zA-Z]//g' ;;
+        link)     echo "xdg-open http://$OUTSIDE/" ;;
+    esac
+}
+browser() { pgrep -u shadow -x librewolf; }
+browser_window() { grep -qi 'class: *librewolf' <<< "$(as_shadow hyprctl -i 0 clients 2> /dev/null)"; }
+no_browser() { ! browser; }
+# opens <way>: started by the desktop itself, as it starts what a key is bound
+# to; true once there is a window.
+opens() { as_shadow hyprctl -i 0 dispatch "hl.dsp.exec_cmd([[$(way "$1")]])" > /dev/null 2>&1; within 60 browser_window; }
+close_browser() { pkill -u shadow -x librewolf 2> /dev/null; within 20 no_browser || pkill -9 -u shadow -x librewolf 2> /dev/null; within 10 no_browser || true; }
+# How it went when it did not: what was run, and what refused it.
+browser_trouble() {
+    printf '%s\n' "it runs [$(way "$1")]; processes: [$(browser | paste -sd' ')]" \
+        "$(grep -a 'apparmor="DENIED"' /var/log/audit/audit.log 2> /dev/null | grep -i librewolf | tail -n 2 | cut -c1-230)"
+}
+for how in key launcher link; do
+    if opens "$how"; then ok "the browser opens ($how)"; else bad "the browser opens ($how)" "$(browser_trouble "$how")"; fi
+    close_browser
+done
 
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this
@@ -626,23 +664,70 @@ else
 fi
 expect "the outside is not reached, by root"               "$(reaches $OUTSIDE)" no
 expect "nor by the live user"                              "$(reaches $OUTSIDE shadow)" no
+# The browser is in its sandbox whichever way it is opened: what it sees of
+# the home directory is its own profile and the Downloads folder. Asked of the
+# process itself, through the filesystem it has.
+sudo -u shadow sh -c 'echo private > "$HOME/private.txt"'
+sees_home() {
+    local pid
+    for pid in $(browser); do
+        [[ -e /proc/$pid/root/home/shadow/private.txt ]] && { echo "pid $pid sees it"; return; }
+    done
+    echo no
+}
+for how in key launcher link; do
+    if opens "$how"; then
+        expect "the browser opens in its sandbox ($how)" "$(sees_home)" no
+    else
+        bad "the browser opens in its sandbox ($how)" "it does not open" "$(browser_trouble "$how")"
+    fi
+    close_browser
+done
 run as_shadow shadowos-sky --status --wait 1
 expect "the living background knows the mode it is in"     "$(seen mode)" privacy
 run shadow-mode check
 went "shadow-mode check agrees that nothing can leave"
+# shadow-leak-test tells somebody whether they are safe, so it is held to what
+# it says: nothing found while the mode stands, and the gap named when there
+# is one. (With no way to the internet here, what it asks through Tor cannot
+# be told, and it has to say that too.)
+run as_shadow shadow-leak-test
+expect "shadow-leak-test finds nothing that gives the machine away" \
+    "$rc $(grep -c '✗' <<< "$said") $(grep -c 'a test packet was refused' <<< "$said") $(grep -c 'could not be told' <<< "$said")" "0 0 1 1"
+nft delete table inet shadow_privacy 2> /dev/null
+run as_shadow shadow-leak-test
+expect "and says so when the mode's firewall is gone"      "$rc $(grep -c '✗ a test packet left this machine without Tor' <<< "$said")" "1 1"
+shadow-mode firewall > /dev/null 2>&1
+expect "which is loaded again and holds"                   "$(reaches $OUTSIDE) $(shadow-mode check; echo $?)" "no 0"
 run shadow-vpn up boottest
 expect "a VPN tunnel is refused in this mode"              "$rc $(ip link show dev boottest > /dev/null 2>&1 && echo up || echo none)" "1 none"
 systemctl restart nftables.service
 expect "the machine's own firewall being loaded again leaves it closed" "$(reaches $OUTSIDE)" no
 run shadow-mode normal
 went "normal mode switches back"
+ending=$said
+expect "the browser is opened as it was installed again" \
+    "$(browser_entry) $([[ -e /usr/local/bin/librewolf ]] && echo "a link by its name" || echo "nothing by its name")" \
+    "/usr/share/applications/librewolf.desktop nothing by its name"
+rm -f /home/shadow/private.txt
 expect "the outside is within reach again"                 "$(reaches $OUTSIDE)" yes
+# A card that shows the address it was made with, which is what somebody would
+# want to be told about.
+card=$(nmcli -t -f DEVICE,TYPE device 2> /dev/null | awk -F: '$2 == "ethernet" { print $1; exit }')
+made_up=$(cat "/sys/class/net/$card/address" 2> /dev/null)
+own=$(ip -o link show dev "$card" 2> /dev/null | sed -n 's/.* permaddr \([0-9a-f:]*\).*/\1/p')
+ip link set dev "$card" address "$own" 2> /dev/null
+run as_shadow shadow-leak-test
+expect "shadow-leak-test finds a card that shows its own address" "$rc $(grep -c "✗ $card shows the address it was made with: $own" <<< "$said")" "1 1"
+ip link set dev "$card" address "$made_up" 2> /dev/null
+run as_shadow shadow-leak-test
+expect "and not one that shows a made-up one"              "$(grep -c "✓ $card shows a made-up address: $made_up" <<< "$said") $(grep -c "✗ $card" <<< "$said")" "1 0"
 expect "Tor is stopped again"                              "$(systemctl is-active tor.service 2>&1)" inactive
 expect "and so is USBGuard"                                "$(systemctl is-active usbguard.service 2>&1)" inactive
 # USBGuard leaves the controllers holding back whatever is plugged in. The
 # mode has to undo that, or no USB device would work again until a restart.
 expect "the controllers let new devices in again"          "$(controllers_let_in)" 1
-says "it says that the blocked keyboard stays off"       "$said" '1 USB device that was blocked stays off until it is plugged in again'
+says "it says that the blocked keyboard stays off"       "$ending" '1 USB device that was blocked stays off until it is plugged in again'
 expect "which it does: the mode ending lets nothing in"    "$(usb_state "${blocked:-none}")" "authorized=0, no driver"
 plug_in
 if [[ -n $plugged ]] && within 30 usb_works "$plugged"; then

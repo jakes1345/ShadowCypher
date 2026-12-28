@@ -58,6 +58,8 @@ qt_add_executable(shadowcypher
     src/pages/AiPage.h
     src/pages/ShadowScriptPage.cpp
     src/pages/ShadowScriptPage.h
+    src/chat/ChatCrypto.cpp
+    src/chat/ChatCrypto.h
     src/pages/ChatPage.cpp
     src/pages/ChatPage.h
     src/pages/MailPage.cpp
@@ -94,6 +96,13 @@ target_link_libraries(shadowcypher PRIVATE
     shadow_runtime
 )
 add_dependencies(shadowcypher shadowcypher-daemon)
+
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(chat_crypto_tests tests/ChatCryptoTests.cpp src/chat/ChatCrypto.cpp src/chat/ChatCrypto.h)
+    target_link_libraries(chat_crypto_tests PRIVATE Qt6::Core Qt6::Test OpenSSL::Crypto)
+    add_test(NAME chat_crypto_tests COMMAND chat_crypto_tests)
+endif()
 
 if(NOT MSVC)
     target_compile_options(shadowcypher PRIVATE -Wall -Wextra -O2)

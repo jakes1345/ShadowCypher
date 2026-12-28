@@ -11,107 +11,58 @@
 #include <QNetworkRequest>
 #include <QResizeEvent>
 #include <QTimer>
+#include <QApplication>
+#include <QJsonArray>
+#include "../api/ApiClient.h"
+#include "../chat/ChatCrypto.h"
 
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-#include <cstring>
+// ── Room password ────────────────────────────────────────────────────────────
 
-// ── Crypto constants ─────────────────────────────────────────────────────────
-
-static constexpr int AES_KEY_LEN   = 32;
-static constexpr int GCM_NONCE_LEN = 12;
-static constexpr int GCM_TAG_LEN   = 16;
-static constexpr int PBKDF2_ITERS  = 100000;
-static const char*   PBKDF2_SALT   = "shadowcypher-e2e-v1";
-
-static bool deriveKey(const QByteArray& keyMaterial, unsigned char* out32) {
-    return PKCS5_PBKDF2_HMAC(
-        keyMaterial.constData(), keyMaterial.size(),
-        reinterpret_cast<const unsigned char*>(PBKDF2_SALT),
-        static_cast<int>(strlen(PBKDF2_SALT)),
-        PBKDF2_ITERS, EVP_sha256(), AES_KEY_LEN, out32) == 1;
+void ChatPage::toggleRoomKey() {
+    if (!m_roomKey.isEmpty()) {
+        m_roomKey.clear();
+        m_passInput->clear();
+        updateEncryptionUi();
+        joinRoom();   // show the history again, locked
+        return;
+    }
+    const QString pw = m_passInput->text();
+    if (pw.isEmpty()) {
+        appendBubble("SYSTEM", "Enter the room's password first. Everyone in the room uses the same one, "
+                               "on the web app and here.", false);
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    m_roomKey = chatcrypto::deriveKey(pw);
+    QApplication::restoreOverrideCursor();
+    m_passInput->clear();
+    if (m_roomKey.isEmpty()) {
+        appendBubble("SYSTEM", "Could not derive a key from that password.", false);
+        return;
+    }
+    updateEncryptionUi();
+    joinRoom();       // the server re-sends the history; it opens with the key now
 }
 
-// ── AES-256-GCM encrypt ──────────────────────────────────────────────────────
-
-QString ChatPage::encryptMessage(const QString& plaintext) {
-    if (m_apiKey.isEmpty()) return plaintext;
-
-    unsigned char key[AES_KEY_LEN];
-    if (!deriveKey(m_apiKey.toUtf8(), key)) return plaintext;
-
-    unsigned char nonce[GCM_NONCE_LEN];
-    if (RAND_bytes(nonce, GCM_NONCE_LEN) != 1) return plaintext;
-
-    QByteArray pt = plaintext.toUtf8();
-    QByteArray ct(pt.size(), '\0');
-    unsigned char tag[GCM_TAG_LEN];
-
-    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return plaintext;
-
-    bool ok = false;
-    int outLen = 0;
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, GCM_NONCE_LEN, nullptr) == 1 &&
-        EVP_EncryptInit_ex(ctx, nullptr, nullptr, key, nonce) == 1 &&
-        EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char*>(ct.data()), &outLen,
-                          reinterpret_cast<const unsigned char*>(pt.constData()), pt.size()) == 1 &&
-        EVP_EncryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(ct.data()) + outLen, &outLen) == 1 &&
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, GCM_TAG_LEN, tag) == 1) {
-        ok = true;
-    }
-    EVP_CIPHER_CTX_free(ctx);
-    if (!ok) return plaintext;
-
-    QByteArray wire;
-    wire.append(reinterpret_cast<const char*>(nonce), GCM_NONCE_LEN);
-    wire.append(ct);
-    wire.append(reinterpret_cast<const char*>(tag), GCM_TAG_LEN);
-    return QString::fromUtf8(wire.toBase64());
-}
-
-// ── AES-256-GCM decrypt ──────────────────────────────────────────────────────
-
-QString ChatPage::decryptMessage(const QString& ciphertext) {
-    if (m_apiKey.isEmpty()) return ciphertext;
-
-    QByteArray wire = QByteArray::fromBase64(ciphertext.toUtf8());
-    int minLen = GCM_NONCE_LEN + GCM_TAG_LEN;
-    if (wire.size() < minLen) {
-        // Legacy ENC: fallback
-        if (ciphertext.startsWith("ENC:"))
-            return QString::fromUtf8(QByteArray::fromBase64(ciphertext.mid(4).toUtf8()));
-        return ciphertext;
-    }
-
-    unsigned char key[AES_KEY_LEN];
-    if (!deriveKey(m_apiKey.toUtf8(), key)) return ciphertext;
-
-    const unsigned char* nonce = reinterpret_cast<const unsigned char*>(wire.constData());
-    const unsigned char* ct    = nonce + GCM_NONCE_LEN;
-    int ctLen = wire.size() - GCM_NONCE_LEN - GCM_TAG_LEN;
-    unsigned char tag[GCM_TAG_LEN];
-    memcpy(tag, wire.constData() + GCM_NONCE_LEN + ctLen, GCM_TAG_LEN);
-
-    QByteArray pt(ctLen, '\0');
-    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return ciphertext;
-
-    bool ok = false;
-    int outLen = 0;
-    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, GCM_NONCE_LEN, nullptr) == 1 &&
-        EVP_DecryptInit_ex(ctx, nullptr, nullptr, key, nonce) == 1 &&
-        EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char*>(pt.data()), &outLen, ct, ctLen) == 1 &&
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, GCM_TAG_LEN, tag) == 1 &&
-        EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(pt.data()) + outLen, &outLen) == 1) {
-        ok = true;
-    }
-    EVP_CIPHER_CTX_free(ctx);
-
-    // Auth tag mismatch → tampered or wrong key, return empty
-    return ok ? QString::fromUtf8(pt) : QString();
+void ChatPage::updateEncryptionUi() {
+    const bool on = !m_roomKey.isEmpty();
+    m_encLabel->setText(on ? "END-TO-END ENCRYPTED" : "NOT ENCRYPTED");
+    m_encLabel->setStyleSheet(on
+        ? "color: #00ff9d; font-family: 'JetBrains Mono'; font-size: 9px; letter-spacing: 1.5px; "
+          "border: 1px solid rgba(0,255,157,0.25); border-radius: 3px; padding: 2px 6px;"
+        : "color: #ffb84d; font-family: 'JetBrains Mono'; font-size: 9px; letter-spacing: 1.5px; "
+          "border: 1px solid rgba(255,184,77,0.35); border-radius: 3px; padding: 2px 6px;");
+    m_encNotice->setText(on
+        ? "Messages you send are encrypted with the room password (AES-256-GCM) before they leave this "
+          "computer. Only people who entered the same password, here or on the web, can read them."
+        : "Messages in this room are not end-to-end encrypted: the server can read what you send. "
+          "Enter the room password to encrypt your messages and read encrypted ones.");
+    m_encNotice->setStyleSheet(on
+        ? "color: #10b981; font-size: 11px;"
+        : "color: #ffb84d; font-size: 11px;");
+    m_passInput->setVisible(!on);
+    m_unlockBtn->setText(on ? "FORGET PASSWORD" : "SET PASSWORD");
+    m_msgInput->setPlaceholderText(on ? "Type a message… (encrypted)" : "Type a message… (NOT encrypted)");
 }
 
 // ── Constructor ──────────────────────────────────────────────────────────────
@@ -121,13 +72,22 @@ ChatPage::ChatPage(IpcClient* ipc, QWidget* parent)
       m_socket(new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this))
 {
     QSettings settings;
-    m_serverUrl   = settings.value("chat/server_url",
-                                   "wss://api.shadowcypher.site/v1/chat/ws").toString();
-    m_apiKey      = settings.value("api/key").toString();
     m_torEnabled  = settings.value("chat/tor_enabled", false).toBool();
-    m_currentRoom = "general";
+    m_currentRoom = "global";   // the room every account can join (migration 0014)
+
+    // The same server the rest of the app talks to, over WebSocket.
+    QUrl ws(ApiClient::instance()->apiBase());
+    ws.setScheme(ws.scheme() == "http" ? "ws" : "wss");
+    ws.setPath("/v1/chat/ws");
+    m_serverUrl = ws.toString();
 
     buildUi();
+    updateEncryptionUi();
+
+    // Our own user id, to tell our messages (echoed back by the server) from others'.
+    ApiClient::instance()->get("/v1/me", this, [this](bool ok, QJsonDocument doc, int) {
+        if (ok) m_myUserId = doc.object().value("id").toString();
+    });
 
     connect(m_socket, &QWebSocket::connected,           this, &ChatPage::onWsConnected);
     connect(m_socket, &QWebSocket::disconnected,        this, &ChatPage::onWsDisconnected);
@@ -158,17 +118,12 @@ void ChatPage::buildUi() {
     auto* header = new QHBoxLayout;
     auto* title = new QLabel;
     title->setText("<span style='font-weight:900;font-size:16px;color:#b44aff;"
-                   "letter-spacing:2px;'>ENCRYPTED CHAT</span>");
+                   "letter-spacing:2px;'>CHAT</span>");
     title->setTextFormat(Qt::RichText);
     header->addWidget(title);
     header->addStretch();
 
-    m_encLabel = new QLabel("AES-256-GCM");
-    m_encLabel->setStyleSheet(
-        "color: #00ff9d; font-family: 'JetBrains Mono'; font-size: 9px; "
-        "letter-spacing: 1.5px; border: 1px solid rgba(0,255,157,0.25); "
-        "border-radius: 3px; padding: 2px 6px;"
-    );
+    m_encLabel = new QLabel;
     header->addWidget(m_encLabel);
     lay->addLayout(header);
 
@@ -205,6 +160,19 @@ void ChatPage::buildUi() {
     connect(m_joinBtn, &QPushButton::clicked, this, &ChatPage::joinRoom);
     topBar->addWidget(m_joinBtn);
 
+    topBar->addSpacing(12);
+    m_passInput = new QLineEdit;
+    m_passInput->setEchoMode(QLineEdit::Password);
+    m_passInput->setPlaceholderText("Room password");
+    m_passInput->setFixedWidth(170);
+    m_passInput->setStyleSheet(m_roomInput->styleSheet());
+    topBar->addWidget(m_passInput);
+    m_unlockBtn = new QPushButton;
+    m_unlockBtn->setStyleSheet(m_joinBtn->styleSheet());
+    connect(m_unlockBtn, &QPushButton::clicked, this, &ChatPage::toggleRoomKey);
+    connect(m_passInput, &QLineEdit::returnPressed, this, &ChatPage::toggleRoomKey);
+    topBar->addWidget(m_unlockBtn);
+
     topBar->addStretch();
 
     // Tor toggle
@@ -237,6 +205,10 @@ void ChatPage::buildUi() {
     topBar->addWidget(m_connDot);
 
     lay->addLayout(topBar);
+
+    m_encNotice = new QLabel;
+    m_encNotice->setWordWrap(true);
+    lay->addWidget(m_encNotice);
 
     // Separator
     auto* sep = new QFrame;
@@ -271,7 +243,6 @@ void ChatPage::buildUi() {
     auto* bottomBar = new QHBoxLayout;
 
     m_msgInput = new QLineEdit;
-    m_msgInput->setPlaceholderText("Type a message… (AES-256-GCM)");
     m_msgInput->setStyleSheet(R"(
         QLineEdit {
             background: #111827; color: #e2e8f0;
@@ -331,8 +302,8 @@ void ChatPage::connectWebSocket() {
     if (m_socket->state() != QAbstractSocket::UnconnectedState)
         m_socket->close();
 
-    // Re-read API key in case it was updated in Settings
-    m_apiKey = QSettings().value("api/key").toString();
+    // Read it each time: it changes when the user signs in again.
+    m_apiKey = ApiClient::instance()->apiKey();
 
     applyProxy();
 
@@ -345,8 +316,9 @@ void ChatPage::connectWebSocket() {
 
 void ChatPage::joinRoom() {
     m_reconnecting = false;
+    m_everConnected = false;
     QString room = m_roomInput->text().trimmed();
-    if (room.isEmpty()) room = "general";
+    if (room.isEmpty()) room = "global";
     m_currentRoom = room;
     m_roomInput->setText(room);
     clearBubbles();
@@ -365,6 +337,12 @@ void ChatPage::toggleTor() {
 
 void ChatPage::scheduleReconnect() {
     if (m_reconnecting) return;
+    if (!m_everConnected) {
+        // Never got in: retrying will not help (no such room, no access, or offline).
+        appendBubble("SYSTEM", "Could not join #" + m_currentRoom + ": " + m_socket->errorString()
+                     + ". Check the room name (rooms are created on the web app), then click JOIN.", false);
+        return;
+    }
     m_reconnecting = true;
     appendBubble("SYSTEM", "Connection lost — reconnecting in 5s…", false);
     QTimer::singleShot(5000, this, [this]() {
@@ -378,12 +356,13 @@ void ChatPage::scheduleReconnect() {
 
 void ChatPage::onWsConnected() {
     m_reconnecting = false;
+    m_everConnected = true;
     m_connDot->setStyleSheet("color: #00ff9d; font-size: 14px; margin-left: 6px;");
     m_connDot->setToolTip("WebSocket: connected to #" + m_currentRoom
                          + (m_torEnabled ? " via Tor" : ""));
     appendBubble("SYSTEM",
         "Connected to #" + m_currentRoom
-        + " — AES-256-GCM encrypted"
+        + (m_roomKey.isEmpty() ? " — not end-to-end encrypted" : " — end-to-end encrypted with the room password")
         + (m_torEnabled ? " · Tor routing active" : ""),
         false);
 }
@@ -391,14 +370,15 @@ void ChatPage::onWsConnected() {
 void ChatPage::onWsDisconnected() {
     m_connDot->setStyleSheet("color: #334155; font-size: 14px; margin-left: 6px;");
     m_connDot->setToolTip("WebSocket: disconnected");
-    scheduleReconnect();
+    if (m_everConnected) scheduleReconnect();   // a failed join is reported by onWsError
 }
 
 void ChatPage::onWsError(QAbstractSocket::SocketError) {
     QString errMsg = m_socket->errorString();
     if (m_torEnabled && errMsg.contains("refused", Qt::CaseInsensitive))
         appendBubble("SYSTEM", "Tor SOCKS5 refused — is Tor running? (systemctl start tor)", false);
-    scheduleReconnect();
+    // disconnected() follows when a connection was up; schedule from there.
+    if (!m_everConnected) scheduleReconnect();
 }
 
 // ── IPC — auto-sync Ghost Mode state ─────────────────────────────────────────
@@ -423,18 +403,48 @@ void ChatPage::sendMessage() {
         return;
     }
 
+    QString content = text;
+    if (!m_roomKey.isEmpty()) {
+        const auto sealed = chatcrypto::encrypt(m_roomKey, text);
+        if (!sealed) {
+            // Never send in the clear when the user asked for encryption.
+            appendBubble("SYSTEM", "Encryption failed, so the message was not sent.", false);
+            return;
+        }
+        content = *sealed;
+    }
+    if (content.size() > 2000) {
+        appendBubble("SYSTEM", "Message too long (the server takes up to 2000 characters, "
+                               "encryption included).", false);
+        return;
+    }
     m_msgInput->clear();
 
     QJsonObject msg;
     msg["type"]    = "message";
-    msg["room"]    = m_currentRoom;
-    msg["content"] = encryptMessage(text);
-    msg["sender"]  = "user";
-
+    msg["content"] = content;
     m_socket->sendTextMessage(
         QString::fromUtf8(QJsonDocument(msg).toJson(QJsonDocument::Compact)));
+    // The server sends it back to everyone in the room, us included; it shows then.
+}
 
-    appendBubble("you", text, true);
+void ChatPage::showMessage(const QJsonObject& m) {
+    const QString nick    = m.value("nick").toString("unknown");
+    const QString content = m.value("content").toString();
+    const bool isSelf     = !m_myUserId.isEmpty() && m.value("user_id").toString() == m_myUserId;
+
+    QString text, label = nick;
+    if (chatcrypto::isEncrypted(content)) {
+        if (m_roomKey.isEmpty())
+            text = "[encrypted — enter the room password to read]";
+        else
+            text = chatcrypto::decrypt(m_roomKey, content)
+                       .value_or("[encrypted — wrong room password, or the message is damaged]");
+    } else {
+        text = content;
+        if (!m_roomKey.isEmpty()) label += " · not encrypted";
+    }
+    appendBubble(label, text, isSelf);
 }
 
 void ChatPage::onTextMessageReceived(const QString& raw) {
@@ -442,21 +452,16 @@ void ChatPage::onTextMessageReceived(const QString& raw) {
     QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8(), &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
 
-    QJsonObject obj = doc.object();
-    if (obj.value("type").toString() != "message") return;
-
-    QString sender    = obj.value("sender").toString("unknown");
-    QString encrypted = obj.value("content").toString();
-
-    if (sender == "user") return;  // don't echo own messages
-
-    QString plaintext = decryptMessage(encrypted);
-    if (plaintext.isEmpty()) {
-        appendBubble("SYSTEM", "[message could not be decrypted — wrong key or tampered]", false);
-        return;
+    const QJsonObject obj = doc.object();
+    const QString type = obj.value("type").toString();
+    if (type == "history") {
+        for (const QJsonValue& v : obj.value("messages").toArray())
+            showMessage(v.toObject());
+    } else if (type == "message") {
+        showMessage(obj);
+    } else if (type == "error") {
+        appendBubble("SYSTEM", "Server: " + obj.value("message").toString(), false);
     }
-
-    appendBubble(sender, plaintext, false);
 }
 
 // ── Bubble helpers ────────────────────────────────────────────────────────────

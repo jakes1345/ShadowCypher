@@ -43,6 +43,7 @@ void ApiClient::setApiKey(const QString& key) {
     s.setValue("auth/api_key", key);
     s.remove("api_key");
     s.sync();
+    emit apiKeyChanged();
 }
 
 QNetworkRequest ApiClient::makeRequest(const QString& path) const {

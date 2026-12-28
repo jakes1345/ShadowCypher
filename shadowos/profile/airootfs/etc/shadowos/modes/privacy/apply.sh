@@ -5,6 +5,8 @@
 set -e
 # shellcheck source=/dev/null
 source /etc/shadowos/modes/_torwall.sh
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_browsers.sh
 
 # Set by "shadow-mode restore", which runs this before the network is up.
 boot=${SHADOWOS_BOOT:-}
@@ -69,16 +71,8 @@ if [[ -z $boot ]]; then
     echo "  ✓ MAC addresses randomized"
 fi
 
-# Browsers started from now on run inside firejail. /usr/local/bin comes
-# before /usr/bin in PATH, which is how a link there takes over the name.
-if command -v firejail >/dev/null 2>&1; then
-    for browser in librewolf firefox chromium; do
-        if [[ -x "/usr/bin/$browser" ]]; then
-            ln -sf /usr/bin/firejail "/usr/local/bin/$browser" 2>/dev/null || true
-        fi
-    done
-    echo "  ✓ Browsers sandboxed with firejail"
-fi
+# Browsers opened from now on run in a sandbox, however they are opened.
+browsers_sandboxed
 
 # Stop services that announce this machine on the local network.
 for svc in avahi-daemon cups cups-browsed; do
