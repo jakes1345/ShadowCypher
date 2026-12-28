@@ -202,8 +202,13 @@ jobs:
             Get-ChildItem build -Recurse -Filter *_tests.exe | ForEach-Object {
               $exe = $_.FullName
               foreach ($fn in (& $exe -functions | ForEach-Object { $_.Trim().TrimEnd("()") } | Where-Object { $_ })) {
-                $out = & $exe $fn 2>&1 | Out-String
-                if ($LASTEXITCODE -ne 0) { Write-Host "===== FAILED: $($_.Name) $fn"; Write-Host $out }
+                $log = Join-Path $env:RUNNER_TEMP "$fn.txt"
+                & $exe $fn -o "$log,txt" *> $null
+                $code = $LASTEXITCODE
+                if ($code -ne 0) {
+                  Write-Host "===== FAILED (exit $code): $($_.Name) $fn"
+                  if (Test-Path $log) { Get-Content $log | Where-Object { $_ -notmatch "^(PASS|Config:|\*{9})" } }
+                }
               }
             }
             exit 1

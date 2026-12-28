@@ -25,6 +25,10 @@
 #include <QThread>
 #include <thread>
 #include <cstdio>
+#ifdef _WIN32
+#  include <fcntl.h>
+#  include <io.h>
+#endif
 
 using namespace shadow;
 
@@ -893,7 +897,13 @@ private slots:
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
-    if (args.contains("--helper-exit")) { std::fputs("output\n", stdout); return 7; }
+    if (args.contains("--helper-exit")) {
+#ifdef _WIN32
+        // Text mode would turn "\n" into "\r\n"; the test checks the exact bytes.
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        std::fputs("output\n", stdout); return 7;
+    }
     if (args.contains("--helper-sleep")) { QThread::sleep(10); return 0; }
     RuntimeTests tests;
     return QTest::qExec(&tests, argc, argv);
