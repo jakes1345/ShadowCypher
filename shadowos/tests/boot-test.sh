@@ -103,6 +103,17 @@ credential() {
     } > "$work/credential.$name"
     credentials+=(-smbios "type=11,path=$work/credential.$name")
 }
+# The script that runs inside goes over compressed. All credentials together
+# have to stay under 128 KB: with more, the kernel stops in its first line, and
+# all there is to see is a machine that hangs.
+script_credential() {
+    gzip -9 < "$2" > "$work/script.gz"
+    credential "$1" "$work/script.gz"
+    if (( $(stat -c %s "$work/credential.$1") > 100000 )); then
+        echo "$2 is too large to hand to a virtual machine, even compressed" >&2
+        exit 2
+    fi
+}
 credentials=()
 
 # Type=exec: the service counts as started once the script runs, so the boot
@@ -117,7 +128,7 @@ ConditionPathExists=!/etc/initrd-release
 [Service]
 Type=exec
 ImportCredential=shadowos.boot-test*
-ExecStart=/usr/bin/bash -c 'bash %d/shadowos.boot-test 2>&1 | cat'
+ExecStart=/usr/bin/bash -c 'bash <(gunzip < %d/shadowos.boot-test) 2>&1 | cat'
 StandardInput=null
 StandardOutput=file:/dev/ttyS1
 StandardError=inherit
@@ -132,7 +143,7 @@ printf '%s' "$patience" > "$work/patience"
 
 credential systemd.extra-unit.shadowos-boot-test.service "$work/unit"
 credential systemd.unit-dropin.multi-user.target "$work/wants"
-credential shadowos.boot-test "$inside"
+script_credential shadowos.boot-test "$inside"
 credential shadowos.boot-test.patience "$work/patience"
 
 # ── A hand to plug things in with ────────────────────────────────────────────

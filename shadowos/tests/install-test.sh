@@ -144,6 +144,17 @@ credential() {
     } > "$work/credential.$name"
     credentials+=(-smbios "type=11,path=$work/credential.$name")
 }
+# The script that runs inside goes over compressed. All credentials together
+# have to stay under 128 KB: with more, the kernel stops in its first line, and
+# all there is to see is a machine that hangs.
+script_credential() {
+    gzip -9 < "$2" > "$work/script.gz"
+    credential "$1" "$work/script.gz"
+    if (( $(stat -c %s "$work/credential.$1") > 100000 )); then
+        echo "$2 is too large to hand to a virtual machine, even compressed" >&2
+        exit 2
+    fi
+}
 
 # What the person at the keyboard would choose. Everything is something other
 # than the installer's default, and the two secrets have spaces and capitals
@@ -178,7 +189,7 @@ ConditionPathExists=!/etc/initrd-release
 [Service]
 Type=exec
 ImportCredential=shadowos.install-test*
-ExecStart=/usr/bin/bash -c 'bash %d/shadowos.install-test 2>&1 | cat'
+ExecStart=/usr/bin/bash -c 'bash <(gunzip < %d/shadowos.install-test) 2>&1 | cat'
 StandardInput=null
 StandardOutput=file:/dev/ttyS1
 StandardError=inherit
@@ -193,7 +204,7 @@ hand() {
     credentials=()
     credential systemd.extra-unit.shadowos-install-test.service "$work/unit"
     credential systemd.unit-dropin.multi-user.target "$work/wants"
-    credential shadowos.install-test "$1"
+    script_credential shadowos.install-test "$1"
     credential shadowos.install-test.settings "$work/settings"
 }
 
