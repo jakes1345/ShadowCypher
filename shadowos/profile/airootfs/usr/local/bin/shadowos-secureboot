@@ -202,16 +202,21 @@ make_entries() {
 
 # ── The images ───────────────────────────────────────────────────────────────
 # to_boot <kernel>: its finished image, signed, takes its place on the boot
-# partition. The one that is there stays whole until the new one is.
+# partition. The one that is there stays whole until the new one is. sbctl may
+# read the boot partition and no other place when it looks at a signature, so
+# that is done there: on the very copy that is going to start.
 to_boot() {
     local image=$STATE/$1.efi target
     target=$esp/$(image_name "$1")
-    is_signed "$image" || sbctl sign "$image" > /dev/null
-    is_signed "$image" || die "the image of $1 could not be signed; what is on $esp was left as it was"
+    sbctl sign "$image" > /dev/null || die "the image of $1 could not be signed; what is on $esp was left as it was"
     mkdir -p "${target%/*}"
     if ! { cp "$image" "$target.new" && sync -f "$target.new" && cmp -s "$image" "$target.new"; }; then
         rm -f "$target.new"
         die "the image of $1 does not fit on $esp, or could not be written; what was there was left as it was"
+    fi
+    if ! is_signed "$target.new"; then
+        rm -f "$target.new"
+        die "sbctl does not find its signature on the image of $1; what is on $esp was left as it was"
     fi
     mv -f "$target.new" "$target"
     sync -f "$esp"
