@@ -18,6 +18,7 @@
  *   { type: "error", message: "..." }
  */
 
+import { checkOutgoing, type RoomForKeys } from "./chat_e2ee";
 import type { Env } from "./index";
 import { dbInsert, dbSelect, dbUpsert, findAuthUserByEmail } from "./supabase";
 import { dispatchMentionPushNotification } from "./notifications";
@@ -194,8 +195,12 @@ export class ChatRoom implements DurableObject {
     }
 
     if (data.type === "message") {
-      const content = (data.content ?? "").trim().slice(0, 2000);
-      if (!content) return;
+      const room = await this.roomForKeys(meta.roomId);
+      if (!room) { ws.send(JSON.stringify({ type: "error", message: "send_failed" })); return; }
+      const checked = await checkOutgoing(this.env, room, data.content).catch(() => null);
+      if (!checked) { ws.send(JSON.stringify({ type: "error", message: "send_failed" })); return; }
+      if ("error" in checked) { ws.send(JSON.stringify({ type: "error", message: checked.error })); return; }
+      const content = checked.content;
 
       let msg: ChatMessage;
       try {
@@ -221,6 +226,16 @@ export class ChatRoom implements DurableObject {
         this.sendMentionPush(nick, meta.nick, content, meta.roomName).catch(() => null);
       }
     }
+  }
+
+  /** The room row checkOutgoing needs, read fresh so a membership change counts at once. */
+  private async roomForKeys(roomId: string): Promise<RoomForKeys | null> {
+    const rows = await dbSelect<RoomForKeys>(this.env, "chat_rooms", {
+      select: "room_type,team_id,display_name",
+      filters: { id: `eq.${roomId}` },
+      limit: 1,
+    }).catch(() => [] as RoomForKeys[]);
+    return rows[0] ?? null;
   }
 
   private async sendMentionPush(

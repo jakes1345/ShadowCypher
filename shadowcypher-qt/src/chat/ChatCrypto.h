@@ -22,6 +22,11 @@ std::optional<QString> encrypt(const QByteArray& key, const QString& plaintext,
 // True when content is an envelope the web app would treat as encrypted.
 bool isEncrypted(const QString& content);
 
+// True for {"v":2,"pgp":...}: a DM or team-room message the web app encrypted
+// to each member's OpenPGP identity key. Only the web app holds the private
+// key that opens it, so the desktop app shows that it is there but can't read it.
+bool isIdentityEncrypted(const QString& content);
+
 // The plaintext, or nothing for a wrong key or a damaged message.
 std::optional<QString> decrypt(const QByteArray& key, const QString& content);
 
