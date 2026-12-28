@@ -355,8 +355,8 @@ machine() {
         fi
         if (( have > shown )); then
             # "::login" is the script inside asking for the password to be typed.
-            results | sed -n "$(( shown + 1 )),${have}p" | grep -vx '::login' || true
-            asked=$(results | sed -n "$(( shown + 1 )),${have}p" | grep -cx '::login' || true)
+            results | sed -n "$(( shown + 1 )),${have}p" | grep -avx '::login' || true
+            asked=$(results | sed -n "$(( shown + 1 )),${have}p" | grep -acx '::login' || true)
             shown=$have
             for (( ; asked > 0; asked-- )); do type_password; done
         fi
@@ -366,17 +366,17 @@ machine() {
     qemu=""
     # Closed on both ends, the pipe is empty again for the next machine.
     exec 9>&-
-    results | sed -n "$(( shown + 1 )),\$p" | grep -vx '::login' || true
+    results | sed -n "$(( shown + 1 )),\$p" | grep -avx '::login' || true
     echo
     echo "It ran for $(( (SECONDS - started) / 60 )) min $(( (SECONDS - started) % 60 )) s."
 
     local verdict
-    verdict=$(results | grep -E '^(All [0-9]+ checks passed\.|[0-9]+ of [0-9]+ checks failed\.)$' | tail -n 1 || true)
+    verdict=$(results | grep -aE '^(All [0-9]+ checks passed\.|[0-9]+ of [0-9]+ checks failed\.)$' | tail -n 1 || true)
     [[ $verdict == All* ]] && return 0
     if [[ -z $verdict ]]; then
         echo "The checks inside the machine did not finish, so there is no verdict."
         echo "The last of what the machine wrote to its console:"
-        plain < "$console" | grep -v '^[[:space:]]*$' | tail -n 120 | cut -c1-200 | sed 's/^/    /'
+        plain < "$console" | grep -av '^[[:space:]]*$' | tail -n 120 | cut -c1-200 | sed 's/^/    /'
     fi
     return 1
 }

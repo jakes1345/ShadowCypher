@@ -185,7 +185,9 @@ case $mode in
             "$(systemctl is-active auditd 2>&1) $(( $(records /var/log/audit) > 0 )) $(records "$disk/var/log/audit")" "active 1 0"
         # The person can log in: the desktop starts in a home made a minute ago.
         session() { [[ -n $(loginctl list-sessions --no-legend 2> /dev/null | awk -v user="$username" '$3 == user && $6 == "user"') ]]; }
-        desktop() { session && pgrep -u "$username" -x Hyprland; }
+        # Not by its name alone: start-hyprland runs "Hyprland --version-json" three
+        # times before it starts the desktop. Only the desktop makes this directory.
+        desktop() { session && pgrep -u "$username" -x Hyprland && [[ -n $(ls "/run/user/$(id -u "$username")/hypr" 2> /dev/null) ]]; }
         greeter() { pgrep -u sddm -f greeter; }
         within 180 greeter || true
         for _ in 1 2 3; do

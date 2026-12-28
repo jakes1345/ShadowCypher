@@ -333,7 +333,9 @@ for attempt in 1 2 3; do
 done
 if [[ $logged_in == yes ]]; then
     ok "the chosen account gets in with its password, typed on the chosen keyboard layout"
-    desktop() { pgrep -u "$username" -x Hyprland; }
+    # Not by its name alone: start-hyprland runs "Hyprland --version-json" three
+    # times before it starts the desktop. Only the desktop makes this directory.
+    desktop() { pgrep -u "$username" -x Hyprland && [[ -n $(ls "/run/user/$(id -u "$username")/hypr" 2> /dev/null) ]]; }
     if within 60 desktop; then
         ok "and its desktop starts"
     else
