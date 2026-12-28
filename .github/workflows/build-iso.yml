@@ -160,6 +160,21 @@ jobs:
               bash /src/shadowos/tests/stage-profile-test.sh
             '
 
+      # What stays in the profile reaches an installation in shadowos-base, whose
+      # image-settings puts it in place at an update. This runs that program on
+      # machines made up in a directory: what somebody edited or deleted has to stay
+      # that way, what ShadowOS dropped has to go, and a machine that was not
+      # installed from the image must not be touched.
+      - name: Test that an update brings the image's settings
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed diffutils gawk dnscrypt-proxy
+              bash /src/shadowos/tests/image-settings-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \
@@ -304,3 +319,109 @@ jobs:
             gh release upload "$TAG" "$f" --clobber
           done
           echo "✓ Assets attached to release $TAG"
+
+  # The job above tests what is new. Most people who run ShadowOS have an
+  # installation from an earlier image, and get the new version as an update.
+  # This builds the first image that was made of packages, as it was made then,
+  # installs it, updates it with shadow-update to the packages of this checkout
+  # and to what Arch has today, and holds the result to all that a fresh
+  # installation is held to.
+  update-older:
+    name: Update an older installation
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OLDER: 4ee1e590ba203f6a1844bef05276b6ac4e5f6499
+      # Arch as it was that day: its container, and its packages from the Arch
+      # Linux Archive, which keeps every day's.
+      OLDER_ARCH: archlinux/archlinux:base-devel-20261215.0.639908
+      OLDER_DAY: 2026/12/15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch the commit the older image was made of
+        run: git fetch --depth=1 origin "$OLDER"
+
+      - name: Look for the older image from an earlier run
+        id: older
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/older-iso
+          key: shadowos-older-iso-${{ env.OLDER }}
+
+      # SHADOWOS_PUBLISHED_URL is empty, so its packages are numbered below their
+      # first release: older than anything the repository has.
+      - name: Build the older image
+        if: steps.older.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/older /tmp/older-iso
+          git archive "$OLDER" | tar -x -C /tmp/older
+          docker run --rm --privileged \
+            --volume /tmp/older:/build \
+            --volume /tmp/older-iso:/iso-out \
+            --env OLDER_DAY \
+            "$OLDER_ARCH" \
+            bash -ex -c '
+              pacman-key --init
+              pacman-key --populate archlinux
+              echo "Server = https://archive.archlinux.org/repos/$OLDER_DAY/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
+              pacman -Syyuu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+              useradd -m builder
+              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
+              cd /build/shadowos
+              SHADOWOS_PUBLISHED_URL= SHADOWOS_BUILD_USER=builder bash build.sh
+              cp out/*.iso /iso-out/
+            '
+          sudo rm -rf /tmp/older/shadowos/work
+
+      # Kept before the test and not after it, so that a run that fails has it too.
+      - name: Keep the older image for the next run
+        if: steps.older.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/older-iso
+          key: shadowos-older-iso-${{ env.OLDER }}
+
+      # As publish-arch.yml builds them, and numbered as build.sh does it.
+      - name: Build the packages to update to
+        run: |
+          mkdir -p /tmp/packages
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            --volume /tmp/packages:/packages \
+            archlinux:latest \
+            bash -ex -c '
+              pacman -Syu --noconfirm --needed base-devel git
+              useradd -m builder
+              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
+              chown builder /packages
+              runuser -u builder -- env HOME=/home/builder PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
+                PUBLISHED_URL=https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo \
+                bash /src/packaging/arch/build-repo.sh /packages
+            '
+
+      # Without KVM this takes hours, as the install test does.
+      - name: Install the older image, update it, and test the updated system
+        run: |
+          if [[ -e /dev/kvm ]]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends qemu-system-x86 ovmf swtpm
+            git show "$OLDER:shadowos/tests/install-test-medium.sh" > /tmp/older-medium.sh
+            df -h /tmp | tail -n 1
+            sudo INSTALL_TEST_FIRMWARE=uefi INSTALL_TEST_ENCRYPT=yes \
+              INSTALL_TEST_MEDIUM=/tmp/older-medium.sh INSTALL_TEST_UPDATE=/tmp/packages \
+              bash shadowos/tests/install-test.sh /tmp/older-iso/*.iso /tmp/install-test/updated
+          else
+            echo "::warning title=Update not tested::This runner has no KVM, so no older installation was updated."
+          fi
+
+      - name: Upload the test's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test-logs
+          path: /tmp/install-test
+          if-no-files-found: ignore
+          retention-days: 14
