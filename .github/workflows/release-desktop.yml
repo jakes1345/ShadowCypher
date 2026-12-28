@@ -268,10 +268,10 @@ jobs:
           Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libssl-3-x64.dll", "$env:OPENSSL_ROOT_DIR\bin\libcrypto-3-x64.dll" stage\bin\
           # End-to-end encryption: RNP and what it and Argon2 link to.
           Copy-Item "$env:RNP_ROOT\bin\*.dll" stage\bin\
-          foreach ($d in 'argon2.dll','json-c.dll','bz2.dll','zlib1.dll') {
-            $f = Join-Path $env:VCPKG_BIN $d
-            if (-not (Test-Path $f)) { throw "missing $f" }
-            Copy-Item $f stage\bin\
+          # vcpkg's bin holds only what this build installed: Argon2, json-c, bzip2, zlib, getopt.
+          Get-ChildItem "$env:VCPKG_BIN\*.dll" | ForEach-Object { Write-Host "  + $($_.Name)"; Copy-Item $_.FullName stage\bin\ }
+          foreach ($d in 'argon2.dll','json-c.dll') {
+            if (-not (Test-Path "stage\bin\$d")) { throw "missing $d from vcpkg" }
           }
           Copy-Item LICENSE stage\LICENSE.txt
           Get-ChildItem -Recurse stage | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
