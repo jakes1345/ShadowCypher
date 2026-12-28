@@ -445,7 +445,6 @@
                     });
                     if (result.error) throw result.error;
                     await vaultStore(password, result.data.session.access_token);
-                    chatDeriveVaultKey(password).catch(() => null);
                     cliPrint(`Signed in as @${handle}`, 'var(--success)');
                     // onAuthStateChange picks up SIGNED_IN
                     if (kdf?.v === 1) {
@@ -517,7 +516,6 @@
                 let phrase = '';
                 if (result.data.session) {
                     await vaultStore(password, result.data.session.access_token);
-                    chatDeriveVaultKey(password).catch(() => null);
                     // Without a session (email confirmation on), the key is created at first sign-in.
                     if (secrets) {
                         phrase = await createAndStoreIdentity(apiKey, rawHandle, secrets.kek)
@@ -1979,7 +1977,6 @@
                         data: { ...(user.user_metadata || {}), kdf },
                     });
                     if (error) throw error;
-                    chatDeriveVaultKey(pw).catch(() => null);
 
                     if (recovered) {
                         // Same key, re-locked under the new password; the recovery copy stays as is.
@@ -2121,6 +2118,17 @@
         let _myNick = null;
         let _dmPartnerReadAt = null;
 
+        // End-to-end encryption for the open room (see /js/chat-e2ee.js).
+        // mode: open    — #global or a public room; optional shared room password
+        //       e2ee    — DM or team room, every member has a checked key
+        //       missing — DM or team room where someone has no key yet: not encrypted
+        //       changed — someone's key differs from the one this device saw; sending waits
+        //       invalid — a key from the server didn't check out; sending waits
+        //       no_key  — this device doesn't have your own key unlocked
+        //       loading
+        let _roomCrypto = { mode: 'open', recipients: [], missing: [], changed: [], invalid: [] };
+        const _senderKeys = new Map(); // handle -> public key, for senders no longer in the room
+
         function chatShowReconnectBanner(delayMs) {
             const banner = document.getElementById('chat-reconnect-banner');
             if (!banner) return;
@@ -2168,6 +2176,7 @@
         // ─── Vault unlock dialog ──────────────────────────────────────────────────
 
         function chatShowVaultUnlock() {
+            if (_roomCrypto.mode !== 'open') { chatShowCryptoInfo(); return; }
             document.getElementById('chat-vault-dialog').style.display = 'flex';
             document.getElementById('chat-vault-password').value = '';
             document.getElementById('chat-vault-error').style.display = 'none';
@@ -2181,6 +2190,19 @@
         function chatUpdateVaultBtn() {
             const btn = document.getElementById('chat-vault-btn');
             if (!btn) return;
+            const paint = (text, title, color) => {
+                btn.textContent = text;
+                btn.title = title;
+                btn.style.borderColor = color === 'ok' ? 'rgba(74,222,128,0.4)' : color === 'bad' ? 'rgba(255,77,77,0.5)' : 'rgba(255,184,77,0.35)';
+                btn.style.color = color === 'ok' ? '#4ade80' : color === 'bad' ? '#ff6b6b' : '#ffb84d';
+            };
+            const c = _roomCrypto;
+            if (c.mode === 'e2ee') return paint('🔒 END-TO-END ENCRYPTED', 'Only the people in this conversation can read it. Click to compare key fingerprints.', 'ok');
+            if (c.mode === 'loading') return paint('… CHECKING KEYS', 'Checking encryption keys', 'warn');
+            if (c.mode === 'missing') return paint('🔓 NOT ENCRYPTED', `${c.missing.map(h => '@' + h).join(', ')} ${c.missing.length > 1 ? 'have' : 'has'} no encryption key yet, so messages here are not end-to-end encrypted. Click for details.`, 'warn');
+            if (c.mode === 'changed') return paint('⚠ KEY CHANGED', "Someone's encryption key changed. Click to check it before sending.", 'bad');
+            if (c.mode === 'invalid') return paint('⚠ KEY PROBLEM', 'A key from the server did not check out. Sending is stopped. Click for details.', 'bad');
+            if (c.mode === 'no_key') return paint('🔒 LOCKED', 'Sign out and sign in again with your password to read and send end-to-end encrypted messages here.', 'warn');
             if (_vaultKey) {
                 btn.textContent = '🔒 ENCRYPTED';
                 btn.title = 'Messages are encrypted with your chat password. Only people with the same password can read them. Attachments are not encrypted. Click to change the password.';
@@ -2188,7 +2210,7 @@
                 btn.style.color = '#4ade80';
             } else {
                 btn.textContent = '🔓 NOT ENCRYPTED';
-                btn.title = 'Messages are sent unencrypted. Click to set a chat password.';
+                btn.title = 'This room is open to everyone signed in, so it is not end-to-end encrypted. Click to set a password shared with the people you want to read it.';
                 btn.style.borderColor = 'rgba(255,184,77,0.35)';
                 btn.style.color = '#ffb84d';
             }
@@ -2267,6 +2289,145 @@
             try { const o = JSON.parse(content); return o.v === 1 && !!o.ct; } catch { return false; }
         }
 
+        // ─── End-to-end encryption (DMs and team rooms) ────────────────────────────
+
+        async function chatLoadRoomCrypto(room) {
+            _roomCrypto = { mode: 'open', recipients: [], missing: [], changed: [], invalid: [] };
+            if (room.room_type !== 'dm' && room.room_type !== 'team') { chatUpdateVaultBtn(); return; }
+            _roomCrypto.mode = 'loading';
+            chatUpdateVaultBtn();
+            try {
+                const data = await chatApi(`/v1/chat/keys?room=${encodeURIComponent(room.name)}`);
+                if (!data || !data.encrypted) { _roomCrypto.mode = 'open'; return; }
+                const prep = await ScChatE2ee.prepareRoom(data.members || [], _currentUserId, _identityKey);
+                _roomCrypto = { mode: prep.status === 'ready' ? 'e2ee' : prep.status, ...prep };
+                if (prep.status === 'ready') ScChatE2ee.pinRecipients(_currentUserId, prep.recipients);
+            } catch (e) {
+                _roomCrypto = { mode: 'invalid', recipients: [], missing: [], changed: [], invalid: [{ handle: 'keys', reason: e.message }] };
+            } finally {
+                chatUpdateVaultBtn();
+            }
+        }
+
+        function chatShowCryptoInfo() {
+            const c = _roomCrypto;
+            document.getElementById('chat-crypto-panel')?.remove();
+            const panel = document.createElement('div');
+            panel.id = 'chat-crypto-panel';
+            panel.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:1000;';
+            const box = document.createElement('div');
+            box.style.cssText = 'background:#14101c;border:1px solid rgba(180,74,255,0.4);border-radius:8px;padding:24px;max-width:560px;width:92%;color:#ddd;font-size:0.85rem;line-height:1.5;';
+            const h = document.createElement('h3');
+            h.style.cssText = 'margin:0 0 12px;color:#fff;font-size:1rem;';
+            const p = document.createElement('p');
+            p.style.margin = '0 0 12px';
+            const list = document.createElement('div');
+            list.style.cssText = 'font-family:var(--font-mono);font-size:0.75rem;display:flex;flex-direction:column;gap:8px;margin-bottom:16px;';
+            const line = (label, value, warn) => {
+                const row = document.createElement('div');
+                const b = document.createElement('div'); b.style.color = warn ? '#ff6b6b' : '#fff'; b.textContent = label;
+                const v = document.createElement('div'); v.style.color = 'var(--text-secondary)'; v.textContent = value;
+                row.append(b, v); list.appendChild(row);
+            };
+            if (c.mode === 'e2ee' || c.mode === 'changed') {
+                h.textContent = c.mode === 'e2ee' ? 'End-to-end encrypted' : 'An encryption key changed';
+                p.textContent = c.mode === 'e2ee'
+                    ? 'Messages are encrypted on this device to each person below and signed by the sender. The server stores only ciphertext. To be sure nobody is in the middle, compare these fingerprints with each person another way (in person or on a call).'
+                    : 'This can mean they reset their account or recovered it without their recovery phrase. It can also mean someone is trying to read this conversation. Check the new fingerprint with them another way before you accept it.';
+                for (const r of c.recipients) {
+                    const ch = c.changed.find(x => x.user_id === r.user_id);
+                    line('@' + r.handle + (r.user_id === _currentUserId ? ' (you)' : '') + (ch ? ': NEW KEY' : ''), ScChatE2ee.formatFingerprint(r.fingerprint) + (ch ? '  (was ' + ScChatE2ee.formatFingerprint(ch.previous) + ')' : ''), !!ch);
+                }
+            } else if (c.mode === 'missing') {
+                h.textContent = 'Not end-to-end encrypted';
+                p.textContent = `${c.missing.map(x => '@' + x).join(', ')} ${c.missing.length > 1 ? 'have' : 'has'} no encryption key yet. A key is made the next time they sign in on the web app. Until then, messages here are stored readable by the server, as in an open room.`;
+            } else if (c.mode === 'invalid') {
+                h.textContent = 'A key did not check out';
+                p.textContent = 'Sending is stopped so nothing goes to the wrong key.';
+                for (const i of c.invalid) line('@' + i.handle, i.reason, true);
+            } else if (c.mode === 'no_key') {
+                h.textContent = 'Your key is locked';
+                p.textContent = 'This conversation is end-to-end encrypted, and your key is unlocked only when you sign in with your password. Sign out and sign in again to read and send messages here.';
+            }
+            const buttons = document.createElement('div');
+            buttons.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+            const close = document.createElement('button');
+            close.className = 'btn-secondary'; close.textContent = 'Close';
+            close.addEventListener('click', () => panel.remove());
+            if (c.mode === 'changed') {
+                const accept = document.createElement('button');
+                accept.className = 'btn-primary'; accept.textContent = 'I checked it: use the new key';
+                accept.addEventListener('click', () => {
+                    ScChatE2ee.pinRecipients(_currentUserId, c.recipients);
+                    _roomCrypto = { ...c, mode: 'e2ee', changed: [] };
+                    chatUpdateVaultBtn();
+                    panel.remove();
+                });
+                buttons.append(close, accept);
+            } else buttons.append(close);
+            box.append(h, p, list, buttons);
+            panel.appendChild(box);
+            panel.addEventListener('click', e => { if (e.target === panel) panel.remove(); });
+            document.body.appendChild(panel);
+        }
+
+        // Turns typed text into what is sent, for the room's mode. Throws with a
+        // message for the user when it must not be sent.
+        async function chatEncodeOutgoing(text) {
+            const c = _roomCrypto;
+            if (c.mode === 'e2ee') return ScChatE2ee.encrypt(text, c.recipients, _identityKey);
+            if (c.mode === 'changed') throw new Error('An encryption key changed. Click ⚠ KEY CHANGED and check it first.');
+            if (c.mode === 'invalid') throw new Error('A key did not check out, so sending is stopped. Click ⚠ KEY PROBLEM for details.');
+            if (c.mode === 'no_key') throw new Error('Sign out and sign in again with your password to send end-to-end encrypted messages.');
+            if (c.mode === 'loading') throw new Error('Still checking encryption keys. Try again in a moment.');
+            if (c.mode === 'open' && _vaultKey) return chatEncrypt(text);
+            return text;
+        }
+
+        function chatSendErrorText(code) {
+            return {
+                end_to_end_required: 'This conversation is end-to-end encrypted, so plain messages are refused. Reload the page and try again.',
+                message_too_long: 'That message is too long (2000 characters at most).',
+                content_required: 'Type a message first.',
+            }[code] || code;
+        }
+
+        async function chatSenderKey(msg) {
+            const r = _roomCrypto.recipients.find(x => x.user_id === msg.user_id);
+            if (r) return r.key;
+            const handle = String(msg.nick || '').toLowerCase();
+            if (!handle) return null;
+            if (_senderKeys.has(handle)) return _senderKeys.get(handle);
+            try {
+                const resp = await fetch(`${API_BASE}/v1/identity/lookup?handle=${encodeURIComponent(handle)}`);
+                if (!resp.ok) return null;
+                const data = await resp.json();
+                const { key } = await ScChatE2ee.readMemberKey({ handle, fingerprint: data.fingerprint, public_key: data.public_key });
+                _senderKeys.set(handle, key);
+                return key;
+            } catch { return null; }
+        }
+
+        async function chatShowDecrypted(el, msg) {
+            const body = el.querySelector('.msg-body');
+            if (!body) return;
+            if (!_identityKey) { body.textContent = '[end-to-end encrypted: sign in with your password to read it]'; return; }
+            try {
+                const { text, verified } = await ScChatE2ee.decrypt(msg.content, _identityKey, await chatSenderKey(msg));
+                body.innerHTML = chatFormatContent(escapeHtml(text));
+                if (verified !== true) {
+                    const warn = document.createElement('div');
+                    warn.style.cssText = 'font-size:0.65rem;color:#ff6b6b;margin-top:4px;';
+                    warn.textContent = verified === false
+                        ? '⚠ Could not confirm this came from @' + (msg.nick || '?') + ': the signature does not match their key.'
+                        : '⚠ Sender not verified: their key could not be found.';
+                    body.appendChild(warn);
+                }
+            } catch {
+                body.textContent = '[end-to-end encrypted, but not to your current key]';
+            }
+        }
+
         // ─── Room loading + messaging ─────────────────────────────────────────────
 
         async function chatLoadRooms() {
@@ -2309,8 +2470,10 @@
             if (empty) empty.remove();
             let content = msg.content;
             // Decrypt inline — if vault locked, show placeholder
-            if (chatIsEncrypted(content)) {
-                content = _vaultKey ? null : '[vault locked]'; // async decrypt handled below
+            const e2ee = ScChatE2ee.isE2ee(content);
+            if (e2ee) content = null; // decrypted below
+            else if (chatIsEncrypted(content)) {
+                content = _vaultKey ? null : '[encrypted with a room password: set it to read]'; // async decrypt handled below
             }
             const time = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const el = document.createElement('div');
@@ -2333,7 +2496,8 @@
                     <div class="msg-reactions" data-msg-id="${msg.id}"></div>
                 </div>
                 <button class="msg-react-btn" title="React" data-on-click="chatToggleEmojiPicker(event,this.dataset.arg)" data-arg="${escapeHtml(String(msg.id))}">+😀</button>`;
-            if (chatIsEncrypted(msg.content) && _vaultKey) {
+            if (e2ee) chatShowDecrypted(el, msg);
+            else if (chatIsEncrypted(msg.content) && _vaultKey) {
                 chatDecrypt(msg.content).then(plain => {
                     const body = el.querySelector('.msg-body');
                     if (body) body.innerHTML = chatFormatContent(escapeHtml(plain));
@@ -2449,6 +2613,8 @@
                     } else {
                         for (const msg of data.messages) chatRenderMessage(msg);
                     }
+                } else if (data.type === 'error') {
+                    showToast('Send failed: ' + chatSendErrorText(data.message), 'error');
                 } else if (data.type === 'message') {
                     chatRenderMessage(data);
                 } else if (data.type === 'reactions') {
@@ -2532,6 +2698,8 @@
             const settingsBtn = document.getElementById('chat-room-settings-btn');
             const isOwner = room.room_type === 'public' && room.created_by && _currentUserId && room.created_by === _currentUserId;
             settingsBtn.style.display = isOwner ? 'block' : 'none';
+            await chatLoadRoomCrypto(room);
+            if (_currentRoom !== room) return; // another room was picked meanwhile
             chatConnectWs(room);
         }
 
@@ -2542,9 +2710,9 @@
             if (!text) return;
             const btn = document.getElementById('chat-send');
             btn.disabled = true;
-            btn.innerText = _vaultKey ? 'ENCRYPTING…' : 'SENDING…';
+            btn.innerText = (_roomCrypto.mode === 'e2ee' || _vaultKey) ? 'ENCRYPTING…' : 'SENDING…';
             try {
-                const content = _vaultKey ? await chatEncrypt(text) : text;
+                const content = await chatEncodeOutgoing(text);
                 if (_chatWs?.readyState === WebSocket.OPEN) {
                     _chatWs.send(JSON.stringify({ type: 'message', content }));
                 } else {
@@ -2553,7 +2721,7 @@
                 }
                 input.value = '';
             } catch (e) {
-                showToast('Send failed: ' + e.message, 'error');
+                showToast('Send failed: ' + chatSendErrorText(e.message), 'error');
             } finally {
                 btn.disabled = false;
                 btn.innerText = 'SEND';
@@ -2734,6 +2902,7 @@
             input.value = '';  // reset so same file can be re-selected
             if (file.size > 10 * 1024 * 1024) { showToast('File too large (max 10 MB)', 'warning'); return; }
             if (!_currentRoom || !chatRequireAuth()) return;
+            if (_roomCrypto.mode === 'e2ee' && !confirm('The file itself is not end-to-end encrypted: only its link is. The server can read the file. Send it anyway?')) return;
 
             const btn = document.getElementById('chat-attach-btn');
             const origText = btn.innerHTML;
@@ -2753,7 +2922,7 @@
 
                 // Send attachment token as a chat message
                 const token = `[attachment:${data.key}:${data.name}]`;
-                const content = _vaultKey ? await chatEncrypt(token) : token;
+                const content = await chatEncodeOutgoing(token);
                 if (_chatWs?.readyState === WebSocket.OPEN) {
                     _chatWs.send(JSON.stringify({ type: 'message', content }));
                 } else {
