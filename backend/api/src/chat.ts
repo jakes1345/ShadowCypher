@@ -12,6 +12,7 @@
  */
 
 import type { Env } from "./index";
+import { checkOutgoing } from "./chat_e2ee";
 import { dbSelect, dbInsert, dbUpsert, dbUpdate, findAuthUserByEmail } from "./supabase";
 
 interface AuthedUser { id: string; email: string; handle?: string }
@@ -174,12 +175,15 @@ export async function sendMessage(
   catch { return json({ error: "invalid_json" }, { status: 400 }, cors); }
 
   const roomName = (body.room ?? "global").slice(0, 64);
-  const content = (body.content ?? "").trim().slice(0, 2000);
-
-  if (!content) return json({ error: "content_required" }, { status: 400 }, cors);
 
   const room = await resolveRoom(env, roomName, user.id);
   if (!room) return json({ error: "room_not_found" }, { status: 404 }, cors);
+
+  // Checks the envelope, refuses over-long text instead of cutting it, and
+  // refuses plaintext where every member can receive encrypted messages.
+  const checked = await checkOutgoing(env, room, body.content);
+  if ("error" in checked) return json({ error: checked.error }, { status: checked.status }, cors);
+  const content = checked.content;
 
   const nick = nickFromUser(user);
   const msg = await dbInsert<ChatMessage>(env, "chat_messages", {
