@@ -376,7 +376,7 @@ partition_disk() {
     sfdisk --quiet --wipe always --wipe-partitions always "$DISK" <<EOF
 label: gpt
 size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name="BIOS boot"
-size=1GiB, type=C12A7328-F81E-11D2-BA4B-00A0C93EC93B, name="EFI system"
+size=1GiB, type=uefi, name="EFI system"
 type=$root_type, name="ShadowOS"
 EOF
     partprobe "$DISK" 2>/dev/null || true

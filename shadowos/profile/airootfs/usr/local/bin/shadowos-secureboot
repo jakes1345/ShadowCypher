@@ -424,10 +424,15 @@ undo() {
 cmd_enable() {
     need_root
     need_tools
-    local options grub=/boot/grub/grub.cfg kernel size need=0 number file others
+    local options source grub=/boot/grub/grub.cfg kernel size need=0 number file others
     old_keys=""
 
     esp=$(esp_path) || die "no EFI system partition is mounted at /boot, /efi or /boot/efi"
+    # sbctl, and some firmware, look for the partition by its type. The installer gave
+    # it a wrong one until the end of 2026.
+    source=$(findmnt -no SOURCE "$esp" | tail -n 1)
+    [[ $(lsblk -dno PARTTYPENAME "$source") == "EFI System" ]] \
+        || die "$source is not marked as an EFI system partition, and sbctl does not find it. Nothing was changed. Mark it, restart, and run this again: sudo sfdisk --no-reread --part-type /dev/$(lsblk -dno PKNAME "$source") $(lsblk -dno PARTN "$source") uefi"
     if [[ $(sb_field setup_mode) != true ]]; then
         if (( DRY )); then
             warn "The firmware is not in Setup Mode (going on, because of --dry-run)."
