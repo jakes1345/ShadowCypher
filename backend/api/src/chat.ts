@@ -54,6 +54,37 @@ function nickFromUser(user: AuthedUser): string {
   return user.email.split("@")[0].replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 20) || "user";
 }
 
+/**
+ * The two people in a DM room. Its display_name is "nick1:nick2:uid1:uid2"
+ * (see openDm); anything else has no participants.
+ */
+export function dmParticipants(displayName: string): [string, string] | null {
+  const parts = displayName.split(":");
+  if (parts.length !== 4 || !parts[2] || !parts[3]) return null;
+  return [parts[2], parts[3]];
+}
+
+/** Whether this user may read and post in the room. */
+export async function canUseRoom(
+  env: Env,
+  room: { room_type: string; team_id: string | null; display_name: string },
+  userId: string,
+): Promise<boolean> {
+  if (room.room_type === "dm") {
+    const who = dmParticipants(room.display_name);
+    return !!who && who.includes(userId);
+  }
+  if (room.room_type === "team") {
+    if (!room.team_id) return false;
+    const members = await dbSelect(env, "team_members", {
+      filters: { team_id: `eq.${room.team_id}`, user_id: `eq.${userId}`, status: "eq.active" },
+      limit: 1,
+    });
+    return members.length > 0;
+  }
+  return true;
+}
+
 async function resolveRoom(env: Env, roomName: string, userId: string): Promise<ChatRoom | null> {
   const rows = await dbSelect<ChatRoom>(env, "chat_rooms", {
     select: "id,name,display_name,room_type,team_id",
@@ -63,15 +94,9 @@ async function resolveRoom(env: Env, roomName: string, userId: string): Promise<
   const room = rows[0] ?? null;
   if (!room) return null;
 
-  // Team rooms: verify membership
-  if (room.room_type === "team" && room.team_id) {
-    const members = await dbSelect(env, "team_members", {
-      filters: { team_id: `eq.${room.team_id}`, user_id: `eq.${userId}` },
-      limit: 1,
-    });
-    if (!members.length) return null;
-  }
-  return room;
+  // DMs: only the two people in it. Team rooms: only active members.
+  // A room the user can't use answers like one that doesn't exist.
+  return (await canUseRoom(env, room, userId)) ? room : null;
 }
 
 // ── GET /v1/chat/rooms ────────────────────────────────────────────────────────

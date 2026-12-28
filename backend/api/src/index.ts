@@ -81,7 +81,7 @@ import { runCveMatchingCron } from "./cve_matcher";
 import { getAgentVersion } from "./agent_version";
 import { getWeather, getCurrency, getCve, getIpReputation, checkBreach, dnsLookup, webSearch, wikiSummary, ddgInstant } from "./shadow_apis";
 import { getOtaManifest, updateOtaManifest } from "./ota";
-import { listRooms, getMessages, sendMessage, updatePresence, getOnlineUsers, openDm, listDms, createRoom, deleteRoom, updateRoom } from "./chat";
+import { listRooms, getMessages, sendMessage, updatePresence, getOnlineUsers, openDm, listDms, createRoom, deleteRoom, updateRoom, canUseRoom } from "./chat";
 import { listFiles, uploadFile, downloadFile, deleteFile } from "./files";
 import { listEvents, createEvent, updateEvent, deleteEvent } from "./calendar";
 import { getInbox, getMailCount, getMail, markRead, deleteMail, sendOutbound, replyMail, storeInboundMail } from "./mail";
@@ -699,20 +699,8 @@ export default {
         if (!rooms.length) return new Response("room_not_found", { status: 404 });
         const room = rooms[0];
 
-        // Team room access check
-        if (room.room_type === "team" && room.team_id) {
-          const members = await dbSelect(env, "team_members", {
-            filters: { team_id: `eq.${room.team_id}`, user_id: `eq.${user.id}` }, limit: 1,
-          });
-          if (!members.length) return new Response("forbidden", { status: 403 });
-        }
-
-        // DM room access check (display_name format: nick1:nick2:uid1:uid2)
-        if (room.room_type === "dm") {
-          const parts = room.display_name.split(":");
-          const [uid1, uid2] = [parts[2], parts[3]]; // UIDs are 3rd and 4th colon-delimited fields
-          if (uid1 !== user.id && uid2 !== user.id) return new Response("forbidden", { status: 403 });
-        }
+        // Same rule as the REST routes: DMs for their two people, team rooms for active members.
+        if (!(await canUseRoom(env, room, user.id))) return new Response("forbidden", { status: 403 });
 
         const rawNick = (user.user_metadata as { handle?: string })?.handle ?? user.email.split("@")[0];
         const nick = rawNick.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 20) || "user";
