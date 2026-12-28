@@ -1269,15 +1269,77 @@ EOF
         bad "asking for IPv6 settings, it gives a new ID each time" "[$first_id] then [$second_id]"
     fi
 
+    # What the kernel and the programs that run Wi-Fi said of the two adapters
+    # since then, for a join that did not work.
+    wifi_log() {
+        journalctl -b --since "@$1" --no-pager -o short-precise 2> /dev/null | grep -wE "$sta|$ap" \
+            | grep -vE 'audit|policy: |dhcp[46]' | cut -d' ' -f3- | cut -c1-190 | tail -n 60
+    }
     # The README's way to let one network know the machine again.
     nmcli connection modify shadowtest connection.stable-id '${CONNECTION}' wifi.cloned-mac-address stable > /dev/null 2>&1
-    nmcli -w $(( 90 * patience )) connection up shadowtest > /dev/null 2>&1
+    began=$(date +%s)
+    run nmcli -w $(( 90 * patience )) connection up shadowtest
     kept=$(seen_by_ap)
+    first_join="joining with it ended with $rc: $said"
+    mapfile -t first_log < <(wifi_log "$began")
     nmcli device disconnect "$sta" > /dev/null 2>&1
-    nmcli -w $(( 90 * patience )) connection up shadowtest > /dev/null 2>&1
-    expect "a network can be given one made-up address to keep, as the README says" \
-        "$([[ -n $kept && $kept == "$(seen_by_ap)" ]] && ! grep -qxF "$kept" <<< "$(built_in)" && echo kept || echo "[$kept] then [$(seen_by_ap)]")" kept
+    run nmcli -w $(( 90 * patience )) connection up shadowtest
+    again=$(seen_by_ap)
+    if [[ -n $kept && $kept == "$again" ]] && ! grep -qxF "$kept" <<< "$(built_in)"; then
+        ok "a network can be given one made-up address to keep, as the README says"
+    else
+        bad "a network can be given one made-up address to keep, as the README says" "[$kept] then [$again]" \
+            "$first_join" "joining again ended with $rc: $said" "${first_log[@]}"
+    fi
     nmcli connection modify shadowtest connection.stable-id '' wifi.cloned-mac-address '' > /dev/null 2>&1
+
+    # wpa_supplicant loses a join when the adapter goes down, for its next
+    # address, just before the scan that only lists the networks begins
+    # (/etc/wpa_supplicant/shadowos-rejoin.sh). It is held still here until both
+    # wait for it, and told to go by no scan but the join's own. NetworkManager
+    # is waiting for the join by then, so no scan of its own gets in between.
+    # Where one still ran, the join is not lost and the service has nothing to
+    # do: that shows nothing, and is tried again.
+    supplicant() { # verb, member, and what goes with it
+        busctl --expect-reply="${reply:-yes}" "$1" fi.w1.wpa_supplicant1 "$supplicant_object" \
+            fi.w1.wpa_supplicant1.Interface "${@:2}"
+    }
+    no_scan()        { [[ $(supplicant get-property Scanning) == "b false" ]]; }
+    saw_it_down()    { [[ $(supplicant get-property State) == *interface_disabled* ]]; }
+    waits_for_join() { [[ $(nmcli -g GENERAL.STATE device show "$sta") == 50\ * ]]; }
+    lose_a_join() {
+        nmcli device disconnect "$sta" > /dev/null 2>&1
+        sleep "$patience"
+        within 30 no_scan || true
+        began=$(date +%s)
+        kill -STOP "$supplicant_pid"
+        nmcli -w $(( 90 * patience )) connection up shadowtest > "$work/lost-join" 2>&1 &
+        join_pid=$!
+        within 20 waits_for_join || true
+        reply=no supplicant call Scan 'a{sv}' 2 Type s active AllowRoam b false
+        ip link set "$sta" down
+        kill -CONT "$supplicant_pid"
+        within 10 saw_it_down || true
+        ip link set "$sta" up
+        wait "$join_pid"; rc=$?
+        told=$(journalctl -b -u shadowos-wifi-rejoin.service --since "@$began" --no-pager -o cat 2> /dev/null)
+    }
+    supplicant_object=$(busctl call fi.w1.wpa_supplicant1 /fi/w1/wpa_supplicant1 fi.w1.wpa_supplicant1 \
+        GetInterface s "$sta" 2> /dev/null | cut -d'"' -f2)
+    supplicant_pid=$(systemctl show -P MainPID wpa_supplicant.service)
+    supplicant set-property ScanResValidForConnect s 0
+    for _ in 1 2 3 4 5; do
+        lose_a_join
+        (( rc == 0 )) && [[ $told != *"$sta: the join was left waiting"* ]] || break
+    done
+    if (( rc == 0 )) && [[ $told == *"$sta: the join was left waiting"* ]]; then
+        ok "a join that wpa_supplicant loses track of is finished"
+    else
+        mapfile -t first_log < <(wifi_log "$began")
+        bad "a join that wpa_supplicant loses track of is finished" "it ended with $rc: $(head -n 1 "$work/lost-join")" \
+            "shadowos-wifi-rejoin.service is $(systemctl is-active shadowos-wifi-rejoin.service) and said: [$told]" "${first_log[@]}"
+    fi
+    supplicant set-property ScanResValidForConnect s 5
 
     # Ghost mode keeps no record of a network joined while it lasts.
     under=$work/under-wifi
