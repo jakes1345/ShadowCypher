@@ -863,6 +863,186 @@ run shadow-mode normal
 went "and off again"
 expect "with USBGuard stopped, not failed"                 "$(systemctl is-active usbguard.service 2>&1)" inactive
 
+# ── Through a Tor network ────────────────────────────────────────────────────
+# A Tor network of the test's own, in a network namespace that plays the
+# internet: six relays, three of which also keep the list of them, and a
+# bridge. Beyond it are a web page that says which address it was asked from, a
+# name server that knows the page's name, and somebody with a Tor of their own,
+# who has an onion service. ShadowOS's Tor is told to use this network; nothing
+# else about the machine is changed.
+echo
+echo "Through a Tor network:"
+US=198.51.100.1 PAGE=203.0.113.80 PAGE_NAME=page.example BRIDGE=198.51.100.17
+tornet=$(mktemp -d /run/shadowos-tor-network.XXXXXX)
+there() { ip netns exec bt-tor "$@"; }
+ip netns add bt-tor
+ip link add bt-out type veth peer name bt-in netns bt-tor
+ip addr add "$US/24" dev bt-out
+ip link set bt-out up
+ip -n bt-tor link set lo up
+ip -n bt-tor link set bt-in up
+for i in 11 12 13 14 15 16 17; do ip -n bt-tor addr add "198.51.100.$i/24" dev bt-in; done
+ip -n bt-tor addr add "$PAGE/32" dev lo
+ip route add "$PAGE/32" via 198.51.100.11
+
+# Who keeps the list, which every Tor in here is told.
+for i in 11 12 13; do
+    mkdir -p "$tornet/$i/keys"
+    (cd "$tornet/$i/keys" && tor-gencert --create-identity-key -m 12 -a "198.51.100.$i:7000" --passphrase-fd 0 <<< boottest > /dev/null 2>&1)
+    printf 'TestingTorNetwork 1\nDataDirectory %s\nORPort 198.51.100.%s:5000\nDirAuthority x %s:7000 %040d\n' \
+        "$tornet/$i" "$i" "198.51.100.$i" 0 > "$tornet/$i/first"
+    printf 'DirAuthority keeper%s orport=5000 no-v2 v3ident=%s 198.51.100.%s:7000 %s\n' "$i" \
+        "$(awk '$1 == "fingerprint" { print $2 }' "$tornet/$i/keys/authority_certificate")" "$i" \
+        "$(tor --list-fingerprint -f "$tornet/$i/first" --quiet 2> /dev/null | tail -n 1 | cut -d' ' -f2- | tr -d ' ')"
+done > "$tornet/keepers"
+{ echo "TestingTorNetwork 1"; cat "$tornet/keepers"; } > "$tornet/network"
+another_tor() { # name, its settings on standard input
+    mkdir -p "$tornet/$1"
+    { cat "$tornet/network"; printf 'DataDirectory %s\nRunAsDaemon 1\nLog notice file %s\n' "$tornet/$1" "$tornet/$1/log"; cat; } > "$tornet/$1/torrc"
+    there tor -f "$tornet/$1/torrc" --quiet || echo "  (the Tor of $1 did not start)"
+}
+echo "nameserver 198.51.100.11" > "$tornet/resolv.conf"
+for i in 11 12 13 14 15 16; do
+    {
+        printf 'Nickname relay%s\nAddress 198.51.100.%s\nORPort 198.51.100.%s:5000\nOutboundBindAddress 198.51.100.%s\nSocksPort 0\n' "$i" "$i" "$i" "$i"
+        printf 'ExitRelay 1\nExitPolicy accept *:*\nServerDNSResolvConfFile %s\nServerDNSDetectHijacking 0\n' "$tornet/resolv.conf"
+        (( i > 13 )) || printf '%s\n' "DirPort 198.51.100.$i:7000" "AuthoritativeDirectory 1" "V3AuthoritativeDirectory 1" \
+            "ContactInfo nobody@page.example" "TestingV3AuthInitialVotingInterval 20" "TestingV3AuthInitialVoteDelay 4" \
+            "TestingV3AuthInitialDistDelay 4" "V3AuthVotingInterval 20" "V3AuthVoteDelay 4" "V3AuthDistDelay 4" \
+            "TestingDirAuthVoteGuard *" "TestingDirAuthVoteExit *" "TestingDirAuthVoteHSDir *" "TestingMinExitFlagThreshold 0"
+    } | another_tor "$i"
+done
+printf '%s %s\n' "$PAGE_NAME" "$PAGE" > "$tornet/names"
+printf 'listen_addresses = ["198.51.100.11:53"]\noffline_mode = true\ncloaking_rules = "%s"\n' "$tornet/names" > "$tornet/names.toml"
+there dnscrypt-proxy -config "$tornet/names.toml" > "$tornet/names.log" 2>&1 &
+printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\n\\r\\nasked from %%s\\n" "$SOCAT_PEERADDR"\n' > "$tornet/page"
+chmod 755 "$tornet" "$tornet/page"
+there socat "TCP-LISTEN:80,bind=$PAGE,fork,reuseaddr" "EXEC:$tornet/page" > "$tornet/page.log" 2>&1 &
+# asked_from <host> [user]: where the page there says it was asked from.
+asked_from() {
+    runuser -u "${2:-shadow}" -- timeout $(( 30 * patience )) bash -c '
+        exec 3<> "/dev/tcp/$0/80" && printf "GET / HTTP/1.0\r\n\r\n" >&3 && sed -n "s/^asked from \([0-9.]*\).*/\1/p" <&3' "$1" 2> /dev/null
+}
+a_relay()  { [[ $1 =~ ^198\.51\.100\.1[1-6]$ ]]; }
+agreed()   { [[ $(grep -c '^r ' "$tornet/11/cached-microdesc-consensus") == 6 ]]; }
+connected() { journalctl "_SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID tor)" --no-pager -o cat | grep 'Bootstrapped 100%'; }
+tor_said() { journalctl -b -u tor --no-pager -o cat -n 12 | cut -c1-200; }
+if within 150 agreed; then
+    ok "there is a Tor network of six relays to use"
+else
+    bad "there is a Tor network of six relays to use" "$(tail -n 5 "$tornet/11/log")"
+fi
+expect "asked without Tor, the page sees this machine's address" "$(asked_from $PAGE)" "$US"
+printf 'SocksPort 127.0.0.1:9050\nHiddenServiceDir %s\nHiddenServicePort 80 %s:80\n' "$tornet/somebody/onion" "$PAGE" | another_tor somebody
+
+cp -a /etc/tor/torrc "$work/torrc-as-it-was"
+cat "$tornet/network" >> /etc/tor/torrc
+run shadow-mode privacy
+went "privacy mode switches on"
+within 120 connected || true
+if connected > /dev/null; then
+    ok "and its Tor connects"
+else
+    bad "and its Tor connects" "$(tor_said)"
+fi
+(( patience > 1 )) || says "which it says"                 "$said" 'Tor is connected. Everything now goes through it'
+# All that leaves for that internet from here on.
+tcpdump -i bt-out -s 0 -U -w - "ip or ip6" > "$air/tor.pcap" 2> /dev/null &
+tcpdump_pid=$!
+within 20 test -s "$air/tor.pcap" || true
+seen_as=$(asked_from $PAGE)
+if a_relay "$seen_as"; then
+    ok "the page sees the address of a relay now, not this machine's"
+else
+    bad "the page sees the address of a relay now, not this machine's" "it says [$seen_as]" "$(tor_said)"
+fi
+seen_as=$(asked_from $PAGE_NAME)
+if a_relay "$seen_as"; then ok "by its name as well"; else bad "by its name as well" "it says [$seen_as]" "$(tail -n 2 "$tornet/names.log")"; fi
+seen_as=$(asked_from $PAGE root)
+if a_relay "$seen_as"; then ok "and when root asks"; else bad "and when root asks" "it says [$seen_as]"; fi
+expect "a name server asked directly is answered by Tor in its place" \
+    "$(dig +short +time=$(( 15 * patience )) +tries=1 @192.0.2.53 $PAGE_NAME A 2> /dev/null)" "$PAGE"
+onion=$(cat "$tornet/somebody/onion/hostname" 2> /dev/null)
+reaches_onion() { [[ -n $(asked_from "$onion") ]]; }
+if [[ -n $onion ]] && within 120 reaches_onion; then
+    ok "an onion service is reached by any program"
+else
+    bad "an onion service is reached by any program" "[$onion]" "$(tail -n 3 "$tornet/somebody/log")"
+fi
+run shadow-mode check
+went "shadow-mode check agrees that nothing leaves beside Tor"
+kill "$tcpdump_pid" 2> /dev/null
+wait "$tcpdump_pid" 2> /dev/null
+# leaves_for <file>: where what this machine sent went, and by what protocol.
+leaves_for() {
+    tcpdump -nr "$1" "src host $US or ip6" 2> /dev/null | awk '{ to = $5; sub(/:$/, "", to); print ($2 == "IP" && /Flags/ ? "tcp" : "other"), to }' \
+        | sort | uniq -c | sort -rn
+}
+beside=$(leaves_for "$air/tor.pcap" | grep -vE ' tcp 198\.51\.100\.1[1-6]\.(5000|7000)$')
+to_relays=$(leaves_for "$air/tor.pcap" | grep -cE ' tcp 198\.51\.100\.1[1-6]\.(5000|7000)$')
+if [[ -z $beside ]] && (( to_relays > 0 )); then
+    ok "on the wire there were connections to relays all the while, and nothing else"
+else
+    bad "on the wire there were connections to relays all the while, and nothing else" "relays: $to_relays" "$beside"
+fi
+
+# A bridge, which is not on the list, behind the disguise.
+printf '%s\n' "Nickname bridge" "Address $BRIDGE" "BridgeRelay 1" "PublishServerDescriptor 0" "ORPort $BRIDGE:5000" "SocksPort 0" "ExtORPort auto" \
+    "OutboundBindAddress $BRIDGE" "ServerTransportPlugin obfs4 exec /usr/lib/shadowos/tor/lyrebird" \
+    "ServerTransportListenAddr obfs4 $BRIDGE:4430" | another_tor bridge
+bridge_line() {
+    sed -n 's/^Bridge \(obfs4 .*\)$/\1/p' "$tornet/bridge/pt_state/obfs4_bridgeline.txt" 2> /dev/null \
+        | sed "s/<IP ADDRESS>:<PORT>/$BRIDGE:4430/; s/<FINGERPRINT>/$(cut -d' ' -f2 "$tornet/bridge/fingerprint")/"
+}
+has_a_line() { [[ -n $(bridge_line) ]]; }
+within 30 has_a_line || true
+run shadow-bridges use "$(bridge_line)"
+went "a bridge of one's own can be set"
+tcpdump -i bt-out -s 0 -U -w - "ip or ip6" > "$air/bridge.pcap" 2> /dev/null &
+tcpdump_pid=$!
+if within 120 connected; then ok "Tor connects through it"; else bad "Tor connects through it" "$(bridge_line)" "$(tor_said)"; fi
+seen_as=$(asked_from $PAGE)
+if a_relay "$seen_as"; then ok "and carries a program's connection"; else bad "and carries a program's connection" "it says [$seen_as]"; fi
+kill "$tcpdump_pid" 2> /dev/null
+wait "$tcpdump_pid" 2> /dev/null
+expect "somebody on the line sees one address, which is not on the list" \
+    "$(leaves_for "$air/bridge.pcap" | grep -vE '\.(5000|7000)$' | awk '{ print $2, $3 }' | paste -sd,)" "tcp $BRIDGE.4430"
+run shadow-bridges off
+went "and it can be switched off"
+run shadow-mode normal
+went "privacy mode switches off"
+expect "the page sees this machine's address again"        "$(asked_from $PAGE)" "$US"
+
+# Remote help, from the other end: somebody with the address and the password
+# that were read out to them, and a Tor of their own.
+run env SUDO_USER=shadow shadow-help-me 30
+told=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said")
+one_time=$(grep -oE '\b[A-Z2-7]{4}(-[A-Z2-7]{4}){3}\b' <<< "$told" | head -n 1)
+address=$(grep -oE '\b[a-z2-7]{56}\.onion\b' <<< "$told" | head -n 1)
+printf '%s\n' "$one_time" > "$work/said-over-the-phone"
+from_far() {
+    [[ $(SSH_ASKPASS="$work/askpass" SSH_ASKPASS_REQUIRE=force ip netns exec bt-tor timeout $(( 60 * patience )) \
+        ssh -o ProxyCommand="socat - SOCKS4A:127.0.0.1:%h:%p,socksport=9050" -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o NumberOfPasswordPrompts=1 \
+        -o PreferredAuthentications=password "shadow@$address" id -un < /dev/null 2> "$work/from-far") == shadow ]]
+}
+if [[ -n $address ]] && within 150 from_far; then
+    ok "somebody far away gets in with the address and password of a help session"
+else
+    bad "somebody far away gets in with the address and password of a help session" "[$address] $(tail -n 2 "$work/from-far" 2> /dev/null)" "$(tor_said)"
+fi
+run shadow-help-me-stop
+went "and is out when it ends"
+if from_far; then bad "the address leads nowhere then" "it still answers"; else ok "the address leads nowhere then"; fi
+
+# The network goes, and with it what ShadowOS's Tor remembers of it.
+systemctl stop tor
+cat "$work/torrc-as-it-was" > /etc/tor/torrc
+find /var/lib/tor -maxdepth 1 -type f \( -name 'cached-*' -o -name state \) -delete
+ip netns pids bt-tor | xargs -r kill
+ip netns del bt-tor
+ip link del bt-out 2> /dev/null
+
 # ── Developer and gaming mode ────────────────────────────────────────────────
 echo
 echo "Developer and gaming mode, as installed:"
