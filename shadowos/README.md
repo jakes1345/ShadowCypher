@@ -170,6 +170,8 @@ The disk gets a GPT partition table with a 1 MiB partition for GRUB on BIOS mach
 
 With Secure Boot switched on, the firmware refuses the first start of the installed system, as it refuses the ISO. Leave it off until `shadowos-secureboot enable` has run.
 
+What Secure Boot covers then: the firmware starts no GRUB and no kernel but the ones you signed. The initramfs and GRUB's settings lie on the same unencrypted `/boot` and are not signed. Someone who has the computer in their hands can still change those, also to catch the passphrase, so it is no protection against a machine that was out of your sight.
+
 Without the window, as root on the live system:
 
 ```bash
@@ -185,7 +187,7 @@ shadowos-install-to-disk --disk /dev/nvme0n1 --username you --encrypt
 |---|---|
 | `shadow-update --security` | Lists installed packages with open advisories from the Arch security tracker (through `arch-audit`) and which ones a pending update fixes. A normal `shadow-update` shows the same list before upgrading. |
 | `shadowos-secureboot status` | Secure Boot state and which boot files are signed (`sbctl`). |
-| `sudo shadowos-secureboot enable` | With the firmware in Setup Mode: creates your own keys, enrolls them (with Microsoft's, unless `--no-microsoft`), reinstalls GRUB to run without shim, signs GRUB and the kernels. sbctl's pacman hook re-signs kernels on updates. `--dry-run` prints the steps. |
+| `sudo shadowos-secureboot enable` | With the firmware in Setup Mode and a TPM switched on (without one, GRUB does not start under Secure Boot, and the program stops before it changes anything): creates your own keys, enrolls them (with Microsoft's, unless `--no-microsoft`), reinstalls GRUB to run without shim, signs GRUB and the kernels. sbctl's pacman hook re-signs kernels on updates. `--dry-run` prints the steps. |
 | `sudo ausearch -k <key> -i` | Reads the audit trail. `auditd` loads `/etc/audit/rules.d/shadowos.rules`, which watches accounts, sudoers, SSH, systemd units, cron, the boot chain, kernel modules and clock changes. |
 
 Disk encryption is chosen in the installer and is on by default (see "Install to disk").

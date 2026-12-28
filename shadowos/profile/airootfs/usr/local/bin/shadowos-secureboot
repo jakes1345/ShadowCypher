@@ -16,6 +16,14 @@
 #                    Only use this if you know your hardware does not need them.
 #   --dry-run        Print every command instead of running it.
 #
+# What it covers: the firmware starts no GRUB and no kernel but the ones signed
+# here. The initramfs and GRUB's settings, which are on the same unencrypted
+# /boot, are not signed: someone with the disk in their hands can still change
+# those, also to catch the passphrase.
+#
+# The computer needs a TPM that is switched on: without shim, GRUB leaves it to
+# its TPM code to let a kernel through, and that code runs only where there is one.
+#
 # Before `enable`: put the firmware in Setup Mode (in its Secure Boot settings,
 # "Clear keys", "Reset to setup mode" or similar). Afterwards: reboot and turn
 # Secure Boot on in the firmware.
@@ -135,6 +143,16 @@ cmd_enable() {
         fi
     fi
 
+    # Without a TPM the GRUB made here stops at "grub rescue>" once Secure Boot
+    # is on: "verification requested but nobody cares".
+    if [[ ! -e /sys/class/tpm/tpm0 ]]; then
+        if [[ "$DRY" -eq 1 ]]; then
+            warn "This computer shows no TPM (continuing because of --dry-run)."
+        else
+            die "this computer shows no TPM, and without one GRUB does not start under Secure Boot. Switch it on in the firmware's settings (also called PTT or fTPM), boot back here and run this again. Nothing was changed."
+        fi
+    fi
+
     # 1. Owner keys (kept in /var/lib/sbctl, root only).
     if [[ "$(sb_field installed)" == true ]]; then
         ok "sbctl keys already exist."
@@ -152,11 +170,16 @@ cmd_enable() {
         run sbctl enroll-keys --yes-this-might-brick-my-machine
     fi
 
-    # 3. GRUB without shim: modules it needs are built in, and its shim_lock
-    #    verifier is off, since the firmware itself now checks GRUB's signature.
+    # 3. GRUB without shim: its shim_lock verifier is off, since the firmware itself
+    #    now checks GRUB's signature, and the TPM code that takes its place is built
+    #    in. The copy at EFI/BOOT, which the firmware starts when it has no boot
+    #    entry, has to be made the same way: signing it is not enough.
     log "Reinstalling GRUB for Secure Boot without shim…"
-    run grub-install --target=x86_64-efi --efi-directory="$esp" --bootloader-id="$id" \
-        --modules="tpm" --disable-shim-lock
+    local grub=(grub-install --target=x86_64-efi --efi-directory="$esp" --modules=tpm --disable-shim-lock)
+    run "${grub[@]}" --bootloader-id="$id"
+    if [[ -f "$esp/EFI/BOOT/BOOTX64.EFI" ]]; then
+        run "${grub[@]}" --removable --no-nvram
+    fi
     run grub-mkconfig -o /boot/grub/grub.cfg
 
     # 4. Sign GRUB, the fallback loader if there is one, and every kernel. -s saves
@@ -180,12 +203,13 @@ cmd_enable() {
     ok "Keys enrolled and boot files signed."
     echo -e "    Reboot, open the firmware settings, and turn ${BOLD}Secure Boot${NC} on."
     echo -e "    Then check with: ${TEAL}shadowos-secureboot status${NC}"
+    echo "    Should it stop at \"grub rescue>\", turn Secure Boot off again: it starts as before."
 }
 
 case "$CMD" in
     status) cmd_status ;;
     enable) cmd_enable ;;
     sign)   cmd_sign ;;
-    -h|--help|help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+    -h|--help|help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command: $CMD (status, enable, sign)" ;;
 esac
