@@ -33,7 +33,8 @@ export type AuditEvent =
   | "byok_set"
   | "byok_cleared"
   | "identity_created"
-  | "identity_replaced";
+  | "identity_replaced"
+  | "identity_key_fetched";
 
 /** Best-effort log entry. Never throws — silently swallows DB errors. */
 export function audit(

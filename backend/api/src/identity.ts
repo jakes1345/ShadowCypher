@@ -5,6 +5,7 @@
  *   GET  /v1/identity/lookup?handle= — public: a user's public key
  *   GET  /v1/identity/me             — authed: own key bundle (private keys locked)
  *   POST /v1/identity/me             — authed: store or update own key bundle
+ *   POST /v1/identity/me/locked      — authed: own locked private key, on proof of the password (desktop)
  *
  * Keys are generated and unlocked only in the client (www/js/identity.js).
  * The server checks that what it stores is well-formed and still locked.
@@ -123,6 +124,74 @@ export async function getMyIdentity(req: Request, env: Env, user: AuthedUser, co
   });
   if (!rows.length) return json({ error: "no_identity" }, { status: 404 }, cors);
   return json(rows[0], {}, cors);
+}
+
+/**
+ * POST /v1/identity/me/locked  { login_secret }
+ *
+ * For apps that sign in with an API key and never get a Supabase session (the
+ * desktop app signs in through the browser). They still need the user's locked
+ * private key to unlock it on the device with the password.
+ *
+ * The API key alone must not hand it out: whoever stole an API key could then
+ * guess passwords offline against Argon2id. So the app proves it knows the
+ * password first. It derives the login secret on the device (www/js/identity.js,
+ * shadowcypher-qt/src/crypto/IdentityKdf.cpp) and sends that, never the
+ * password; the auth server checks it exactly as it does at sign-in, and the
+ * session that check creates is revoked at once. Without the password, an API
+ * key thief gets only online guesses, rate-limited here and by the auth server,
+ * which is no more than anyone can already try at the sign-in page.
+ *
+ * The login secret does not unlock the key (that is the other HKDF output, the
+ * kek, which never leaves the device). The recovery copy is not returned.
+ *
+ * → 200 { fingerprint, public_key, encrypted_private_key, updated_at }
+ * → 401 { error: "wrong_password" }    the login secret was not accepted
+ * → 404 { error: "no_identity" }       the account has no key yet
+ */
+const LOGIN_SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
+
+export async function getMyLockedKey(req: Request, env: Env, user: AuthedUser, cors: HeadersInit): Promise<Response> {
+  let body: { login_secret?: unknown };
+  try { body = (await req.json()) as { login_secret?: unknown }; } catch { return json({ error: "invalid_json" }, { status: 400 }, cors); }
+  const secret = body?.login_secret;
+  // Only a derived secret is accepted, never a plain password: v0 accounts upgrade on the web first.
+  if (typeof secret !== "string" || !LOGIN_SECRET_RE.test(secret))
+    return json({ error: "invalid_login_secret" }, { status: 400 }, cors);
+  if (!user.email) return json({ error: "account_has_no_email" }, { status: 400 }, cors);
+
+  let resp: Response;
+  try {
+    resp = await fetch(`${env.SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+      method: "POST",
+      headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: user.email, password: secret }),
+    });
+  } catch {
+    return json({ error: "auth_unavailable" }, { status: 503 }, cors);
+  }
+  if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 422)
+    return json({ error: "wrong_password" }, { status: 401 }, cors);
+  if (!resp.ok) return json({ error: "auth_unavailable" }, { status: 503 }, cors);
+  const session = (await resp.json().catch(() => ({}))) as { access_token?: string; user?: { id?: string } };
+  // Revoke the session the check created: nothing here needs it.
+  if (session.access_token) {
+    await fetch(`${env.SUPABASE_URL}/auth/v1/logout?scope=local`, {
+      method: "POST",
+      headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${session.access_token}` },
+    }).catch(() => undefined);
+  }
+  if (session.user?.id !== user.id) return json({ error: "wrong_password" }, { status: 401 }, cors);
+
+  const rows = await dbSelect<KeyRow>(env, "user_keys", {
+    select: "fingerprint,public_key,encrypted_private_key,updated_at",
+    filters: { user_id: `eq.${user.id}` },
+    limit: 1,
+  });
+  if (!rows.length) return json({ error: "no_identity" }, { status: 404 }, cors);
+  const { fingerprint, public_key, encrypted_private_key, updated_at } = rows[0];
+  void audit(env, user.id, "identity_key_fetched", { ...clientHints(req), metadata: { fingerprint } });
+  return json({ fingerprint, public_key, encrypted_private_key, updated_at }, {}, cors);
 }
 
 type Checked = { fingerprint: string; publicKey: string; locked: string; recovery?: string };
