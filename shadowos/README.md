@@ -23,7 +23,7 @@ The full list is in `profile/packages.x86_64` (some 170 packages, which bring th
 | Other | PipeWire, Bluetooth, zram |
 | Installer | ShadowOS's own, started with `shadowos-install`: it copies the live system to a disk, needs no network, and encrypts the disk unless you say no (see "Install to disk") |
 
-LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB).
+LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB), or the ones you name. From then on it starts with the machine, and `Super + Space` asks a model something. That is for an installed system: the live one keeps everything in memory.
 
 ShadowOS's own parts are in the image as packages: its scripts and units, the desktop's settings, the branding, the living background, the Tor transport and ShadowCypher. They are the packages `shadowcypher.site/arch` serves, built from the recipes in `packaging/arch/`. An installed system has that repository and the key its packages are signed with, so `pacman -Syu` and `shadow-update` bring ShadowOS's updates along with Arch's. The image's system settings under `/etc` (the firewall, AppArmor, the audit rules, SSH, Tor, the resolver) are copied in as files, and do not update that way.
 

@@ -471,6 +471,15 @@ if [[ -n $session_path && -z $missing ]]; then
 else
     bad "every program ShadowCypher runs for its scans and lookups is in the desktop's path" "not found:${missing:- (the session has no path)}" "the path: [$session_path]"
 fi
+# The image has Ollama and no AI model. SUPER+Space has to say so, where it
+# once showed an empty answer, and the setup has to say why it does nothing on
+# the live system.
+run as_shadow shadow-ai-overlay
+told() { as_shadow makoctl list 2> /dev/null | grep -c 'shadowos-ai-setup'; }
+expect "asked something with no AI model there, it says how to get one" "$rc $(told | sed 's/^[1-9][0-9]*$/told/')" "1 told"
+run shadowos-ai-setup
+expect "which the live system has no room for, and says so" "$rc $(grep -c 'Install ShadowOS first' <<< "$said")" "1 1"
+as_shadow makoctl dismiss --all > /dev/null 2>&1
 # The browser, opened the ways a person opens it: with its key, from the
 # launcher, and by a link in another program. It once opened from the launcher
 # only: an AppArmor profile let it be read by its name, but not started.

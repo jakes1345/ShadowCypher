@@ -1,21 +1,46 @@
 #!/usr/bin/env bash
-# shadow-ai-overlay — quick local AI prompt via Ollama, surfaced through wofi.
-# Bound to Super+Space in Hyprland.
-set -e
+# shadow-ai-overlay — one question to an AI model on this machine (SUPER+Space).
+#
+# The question goes to Ollama on this machine and nowhere else. The model is
+# the one SHADOWOS_AI_MODEL names, or Mistral, or whichever there is.
+set -uo pipefail
 
-MODEL="${SHADOWOS_AI_MODEL:-mistral:7b}"
+API=http://127.0.0.1:11434
 
-prompt=$(wofi --dmenu --prompt="shadow-ai →" --width=620 --height=80 --lines=1 || true)
-[[ -z "$prompt" ]] && exit 0
+# tell <seconds it stays> <text>: a notification, in the place of the last one.
+# The text is not ours, so nothing in it is to be read as markup.
+shown=0
+tell() {
+    local text=$2
+    text=${text//&/&amp;}; text=${text//</&lt;}; text=${text//>/&gt;}
+    shown=$(notify-send -p -r "$shown" -t "$(( $1 * 1000 ))" -a "ShadowOS AI" "Local AI" "$text" 2> /dev/null) || shown=0
+}
 
-if ! systemctl is-active --quiet ollama; then
-    systemctl start ollama 2>/dev/null || sudo systemctl start ollama 2>/dev/null || true
-    sleep 1
+models=$(curl -fsS -m 5 "$API/api/tags" 2> /dev/null | jq -r '.models[]?.name' 2> /dev/null)
+if [[ -z $models ]]; then
+    tell 15 "There is no AI model on this machine yet. In a terminal: shadowos-ai-setup"
+    exit 1
 fi
+model=${SHADOWOS_AI_MODEL:-mistral:7b}
+grep -qxF -- "$model" <<< "$models" || model=$(head -n 1 <<< "$models")
 
-reply=$(curl -fsSL http://127.0.0.1:11434/api/generate \
-    -H "Content-Type: application/json" \
-    -d "$(jq -nc --arg m "$MODEL" --arg p "$prompt" '{model:$m,prompt:$p,stream:false}')" \
-    2>/dev/null | jq -r '.response // "no response"' || echo "AI engine unavailable")
+question=$(wofi --dmenu --prompt "ask ${model%%:*}" --width 620 --height 80 --lines 1 --cache-file /dev/null < /dev/null 2> /dev/null)
+[[ -n $question ]] || exit 0
 
-notify-send -t 30000 "shadow-ai" "$reply" 2>/dev/null || echo "$reply"
+tell 600 "${model%%:*} is thinking…"
+if answer=$(jq -nc --arg m "$model" --arg p "$question" '{model: $m, prompt: $p, stream: false}' \
+        | curl -fsS -m 600 -H "Content-Type: application/json" -d @- "$API/api/generate" 2> /dev/null \
+        | jq -er '.response | gsub("^\\s+|\\s+$"; "") | select(. != "")' 2> /dev/null); then
+    # A notification holds a few lines. What is longer opens in a window, from
+    # a file in memory that goes with it.
+    if (( ${#answer} <= 400 )) || [[ ! -d ${XDG_RUNTIME_DIR:-} ]]; then
+        tell 60 "$answer"
+        exit 0
+    fi
+    page=$(mktemp "$XDG_RUNTIME_DIR/shadow-ai.XXXXXX") || exit 1
+    printf '%s\n\n%s\n' "> $question" "$answer" | fold -s -w 90 > "$page"
+    tell 1 "${model%%:*} has answered."
+    exec shadow-term --title "Local AI" -e bash -c 'exec 3< "$1"; unlink "$1"; exec less <&3' _ "$page"
+fi
+tell 15 "$model gave no answer. See: journalctl -u ollama"
+exit 1
