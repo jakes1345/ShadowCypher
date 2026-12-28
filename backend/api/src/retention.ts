@@ -9,6 +9,7 @@
 import type { Env } from "./index";
 import { getEffectivePlan, getLimits, withTeamPlans, type PlanName, type ProfileForPlan } from "./plans";
 import { dbDelete, dbSelectAll } from "./supabase";
+import { seatHolders } from "./plan_access";
 
 /** PLAN_LIMITS uses a value this large to mean "keep everything". */
 const KEEP_FOREVER_DAYS = 36500;
@@ -61,8 +62,8 @@ export interface PurgeResult {
  */
 async function teamOwnersByMember(env: Env): Promise<Map<string, string[]>> {
   const [{ rows: members }, { rows: teams }] = await Promise.all([
-    dbSelectAll<{ team_id: string; user_id: string | null }>(env, "team_members", {
-      select: "team_id,user_id",
+    dbSelectAll<{ team_id: string; user_id: string | null; joined_at: string | null }>(env, "team_members", {
+      select: "team_id,user_id,joined_at",
       filters: { status: "eq.active" },
       order: "team_id.asc",
       maxRows: 500_000,
@@ -74,13 +75,22 @@ async function teamOwnersByMember(env: Env): Promise<Map<string, string[]>> {
     }),
   ]);
   const ownerOfTeam = new Map(teams.map((t) => [t.id, t.owner_id]));
-  const out = new Map<string, string[]>();
+  const rowsByOwner = new Map<string, typeof members>();
   for (const m of members) {
-    const owner = m.user_id ? ownerOfTeam.get(m.team_id) : undefined;
-    if (!m.user_id || !owner || owner === m.user_id) continue;
-    const list = out.get(m.user_id);
-    if (list) list.push(owner);
-    else out.set(m.user_id, [owner]);
+    const owner = ownerOfTeam.get(m.team_id);
+    if (!owner) continue;
+    const list = rowsByOwner.get(owner);
+    if (list) list.push(m);
+    else rowsByOwner.set(owner, [m]);
+  }
+  // Only the members an owner's seats cover, as planForUser() counts them.
+  const out = new Map<string, string[]>();
+  for (const [owner, rows] of rowsByOwner) {
+    for (const member of seatHolders(rows, owner)) {
+      const list = out.get(member);
+      if (list) list.push(owner);
+      else out.set(member, [owner]);
+    }
   }
   return out;
 }

@@ -16,7 +16,8 @@
 
 import type { Env } from "./index";
 import { dbInsert, dbSelect, dbUpdate, dbUpsert } from "./supabase";
-import { getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { MAX_TEAM_MEMBERS, getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { membersOf, teamsOwnedBy } from "./plan_access";
 
 interface AuthedUser { id: string; email: string; }
 
@@ -35,6 +36,18 @@ async function getProfile(env: Env, userId: string): Promise<ProfileRow | null> 
     limit: 1,
   });
   return rows[0] ?? null;
+}
+
+function teamFull(cors: HeadersInit): Response {
+  return json(
+    {
+      error: "team_member_limit",
+      limit: MAX_TEAM_MEMBERS,
+      reason: `Operator covers ${MAX_TEAM_MEMBERS} people besides you, across all your teams. Remove someone or cancel an invite first.`,
+    },
+    { status: 409 },
+    cors
+  );
 }
 
 // ─── Endpoints ──────────────────────────────────────────────────────────────
@@ -130,6 +143,18 @@ export async function inviteMember(req: Request, env: Env, user: AuthedUser, cor
     limit: 1,
   });
 
+  // Seats: everyone active or invited across all of this owner's teams. Re-inviting
+  // someone who already holds one is fine.
+  const seats = await membersOf(env, await teamsOwnedBy(env, user.id), ["active", "pending"]);
+  const holders = new Set<string>();
+  for (const r of seats) {
+    if (r.user_id === user.id) continue;
+    holders.add(r.user_id ?? `email:${r.invited_email ?? ""}`);
+  }
+  const alreadySeated = seats.some((r) => r.user_id !== user.id && r.invited_email === email)
+    || (!!existing[0] && holders.has(existing[0].user_id));
+  if (!alreadySeated && holders.size >= MAX_TEAM_MEMBERS) return teamFull(cors);
+
   if (existing[0]) {
     await dbUpsert(
       env,
@@ -206,6 +231,18 @@ export async function acceptInvite(req: Request, env: Env, user: AuthedUser, cor
     r.user_id === user.id || r.invited_email === user.email.toLowerCase()
   );
   if (!match) return json({ error: "no_pending_invite" }, { status: 404 }, cors);
+
+  // Invites already hold a seat, but teams made before the limit can be over it.
+  const owner = await dbSelect<{ owner_id: string }>(env, "teams", {
+    select: "owner_id",
+    filters: { id: `eq.${body.team_id}` },
+    limit: 1,
+  });
+  if (owner[0]) {
+    const active = await membersOf(env, await teamsOwnedBy(env, owner[0].owner_id), ["active"]);
+    const others = new Set(active.map((r) => r.user_id).filter((u): u is string => !!u && u !== owner[0].owner_id));
+    if (!others.has(user.id) && others.size >= MAX_TEAM_MEMBERS) return teamFull(cors);
+  }
 
   await dbUpdate(
     env,

@@ -9,12 +9,59 @@
  */
 import type { Env } from "./index";
 import { dbSelect } from "./supabase";
-import { getEffectivePlan, getLimits, withTeamPlans, type PlanName, type ProfileForPlan } from "./plans";
+import { MAX_TEAM_MEMBERS, getEffectivePlan, getLimits, withTeamPlans, type PlanName, type ProfileForPlan } from "./plans";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROFILE_PLAN_COLUMNS = "plan,trial_ends_at,subscription_status,current_period_end";
 
-/** Plans of the owners of every team this user is an active member of. */
+interface MemberRow {
+  team_id: string;
+  user_id: string | null;
+  joined_at: string | null;
+}
+
+/**
+ * The members an owner's plan covers: active members of the owner's teams,
+ * not the owner, the earliest to join first, up to MAX_TEAM_MEMBERS. Someone
+ * in two of the owner's teams counts once. Teams that grew past the limit
+ * before it existed keep working for their first members.
+ */
+export function seatHolders(rows: MemberRow[], ownerId: string, max = MAX_TEAM_MEMBERS): Set<string> {
+  const firstJoin = new Map<string, string>();
+  for (const r of rows) {
+    if (!r.user_id || r.user_id === ownerId) continue;
+    const at = r.joined_at ?? "9999";
+    const seen = firstJoin.get(r.user_id);
+    if (seen === undefined || at < seen) firstJoin.set(r.user_id, at);
+  }
+  const ordered = [...firstJoin].sort(([ua, a], [ub, b]) => (a < b ? -1 : a > b ? 1 : ua < ub ? -1 : 1));
+  return new Set(ordered.slice(0, max).map(([u]) => u));
+}
+
+/** Ids of every team this owner owns. */
+export async function teamsOwnedBy(env: Env, ownerId: string): Promise<string[]> {
+  const rows = await dbSelect<{ id: string }>(env, "teams", {
+    select: "id",
+    filters: { owner_id: `eq.${ownerId}` },
+    limit: 100,
+  });
+  return rows.map((r) => r.id).filter((id) => UUID_RE.test(id));
+}
+
+/** Team-member rows in these teams with one of these statuses. */
+export async function membersOf(env: Env, teamIds: string[], statuses: string[]): Promise<Array<MemberRow & { invited_email: string | null; status: string }>> {
+  if (!teamIds.length) return [];
+  return dbSelect(env, "team_members", {
+    select: "team_id,user_id,invited_email,status,joined_at",
+    filters: { team_id: `in.(${teamIds.join(",")})`, status: `in.(${statuses.join(",")})` },
+    limit: 1000,
+  });
+}
+
+/**
+ * Plans passed on to this user by the owners of teams they are an active
+ * member of: Operator, from each owner on Operator whose seats include them.
+ */
 async function teamOwnerPlans(env: Env, userId: string): Promise<PlanName[]> {
   const memberships = await dbSelect<{ team_id: string }>(env, "team_members", {
     select: "team_id",
@@ -32,12 +79,18 @@ async function teamOwnerPlans(env: Env, userId: string): Promise<PlanName[]> {
   const ownerIds = [...new Set(teams.map((t) => t.owner_id))].filter((id) => UUID_RE.test(id) && id !== userId);
   if (!ownerIds.length) return [];
 
-  const owners = await dbSelect<ProfileForPlan>(env, "profiles", {
-    select: PROFILE_PLAN_COLUMNS,
+  const owners = await dbSelect<ProfileForPlan & { user_id: string }>(env, "profiles", {
+    select: `user_id,${PROFILE_PLAN_COLUMNS}`,
     filters: { user_id: `in.(${ownerIds.join(",")})` },
     limit: 50,
   });
-  return owners.map((o) => getEffectivePlan(o));
+  const passed: PlanName[] = [];
+  for (const owner of owners) {
+    if (getEffectivePlan(owner) !== "operator") continue;
+    const rows = await membersOf(env, await teamsOwnedBy(env, owner.user_id), ["active"]);
+    if (seatHolders(rows, owner.user_id).has(userId)) passed.push("operator");
+  }
+  return passed;
 }
 
 /**

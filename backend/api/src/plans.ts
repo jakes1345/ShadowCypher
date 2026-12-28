@@ -10,6 +10,12 @@
  * they have an active Stripe subscription.
  */
 
+/**
+ * People an Operator owner can give Operator to through teams, across all of
+ * their teams, not counting the owner. Pending invites hold a seat too.
+ */
+export const MAX_TEAM_MEMBERS = 5;
+
 export type PlanName = "community" | "guardian_pro" | "operator";
 
 export interface PlanLimits {

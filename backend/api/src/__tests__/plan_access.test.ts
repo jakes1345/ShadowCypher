@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { fakeBackend, type Row } from "./helpers/fake_backend";
 import { withTeamPlans } from "../plans";
-import { checkAgent, planForUser } from "../plan_access";
+import { checkAgent, planForUser, seatHolders } from "../plan_access";
+import { acceptInvite, inviteMember } from "../teams";
+import { purgeExpiredScans } from "../retention";
 import { createIncident, heartbeatAgent, listAgents, uploadScan } from "../guardian";
 import { dispatchCvePushNotification, dispatchIncidentNotification } from "../notifications";
 import { dispatchMailWebhook } from "../webhooks";
@@ -231,5 +233,87 @@ describe("alerts", () => {
     const paid = backend({ profiles: [profile(ME, { plan: "guardian_pro", subscription_status: "active" })] });
     await dispatchMailWebhook(paid.env, mail);
     expect(paid.calls).toContain("GET webhooks");
+  });
+});
+
+describe("team size", () => {
+  const TEAM = "11111111-1111-4111-8111-111111111111";
+  const TEAM2 = "22222222-2222-4222-8222-222222222222";
+  const member = (n: number) => `9999999${n}-9999-4999-8999-999999999999`;
+  const active = (n: number, team = TEAM): Row => ({
+    team_id: team, user_id: member(n), invited_email: null, role: "member", status: "active", joined_at: `2026-0${n}-01T00:00:00Z`,
+  });
+  const ownerRow = (team = TEAM): Row => ({ team_id: team, user_id: OWNER, invited_email: OWNER, role: "owner", status: "active", joined_at: "2025-01-01T00:00:00Z" });
+  const invited = (email: string, team = TEAM): Row => ({ team_id: team, user_id: null, invited_email: email, role: "member", status: "pending", joined_at: null });
+  const owner = { id: OWNER, email: "owner@shadowcypher.site" };
+
+  it("covers the five earliest to join, counting someone in two teams once, and never the owner", () => {
+    const rows = [ownerRow(), active(7), active(2), active(1, TEAM2), active(1), active(3), active(4), active(5), active(6)];
+    expect([...seatHolders(rows as never, OWNER)].sort()).toEqual([1, 2, 3, 4, 5].map(member).sort());
+  });
+
+  it("gives Operator to the first five members only", async () => {
+    const be = backend({
+      profiles: [operator(OWNER), ...[1, 2, 3, 4, 5, 6].map((n) => profile(member(n)))],
+      teams: [{ id: TEAM, owner_id: OWNER }],
+      team_members: [ownerRow(), ...[1, 2, 3, 4, 5, 6].map((n) => active(n))],
+    });
+    expect(await planForUser(be.env, member(5))).toBe("operator");
+    expect(await planForUser(be.env, member(6))).toBe("community");
+  });
+
+  it("refuses a sixth invite, counting pending invites and every team the owner has", async () => {
+    const be = backend({
+      profiles: [operator(OWNER)],
+      teams: [{ id: TEAM, owner_id: OWNER }, { id: TEAM2, owner_id: OWNER }],
+      team_members: [ownerRow(), ownerRow(TEAM2), active(1), active(2), invited("c@example.com"), active(3, TEAM2), invited("e@example.com", TEAM2)],
+    });
+    const res = await inviteMember(post("/v1/teams/invite", { team_id: TEAM, email: "f@example.com" }), be.env, owner, {});
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "team_member_limit", limit: 5 });
+    expect(be.tables.team_members.some((r) => r.invited_email === "f@example.com")).toBe(false);
+  });
+
+  it("still lets the owner re-send an invite that already holds a seat", async () => {
+    const be = backend({
+      profiles: [operator(OWNER)],
+      teams: [{ id: TEAM, owner_id: OWNER }],
+      team_members: [ownerRow(), active(1), active(2), active(3), active(4), invited("e@example.com")],
+    });
+    const res = await inviteMember(post("/v1/teams/invite", { team_id: TEAM, email: "E@example.com" }), be.env, owner, {});
+    expect(res.status).toBe(200);
+  });
+
+  it("allows invites while seats are free", async () => {
+    const be = backend({
+      profiles: [operator(OWNER)],
+      teams: [{ id: TEAM, owner_id: OWNER }],
+      team_members: [ownerRow(), active(1), active(2), active(3), active(4)],
+    });
+    expect((await inviteMember(post("/v1/teams/invite", { team_id: TEAM, email: "e@example.com" }), be.env, owner, {})).status).toBe(200);
+  });
+
+  it("refuses to accept an invite into a team that is already full", async () => {
+    const be = backend({
+      teams: [{ id: TEAM, owner_id: OWNER }],
+      team_members: [ownerRow(), ...[1, 2, 3, 4, 5].map((n) => active(n)), { ...invited("me@shadowcypher.site"), user_id: ME }],
+    });
+    const res = await acceptInvite(post("/v1/teams/accept", { team_id: TEAM }), be.env, user, {});
+    expect(res.status).toBe(409);
+    expect(be.tables.team_members.find((r) => r.user_id === ME)?.status).toBe("pending");
+  });
+
+  it("purges history for a member past the limit as for their own plan", async () => {
+    const be = backend({
+      profiles: [operator(OWNER), ...[1, 2, 3, 4, 5, 6].map((n) => profile(member(n)))],
+      teams: [{ id: TEAM, owner_id: OWNER }],
+      team_members: [ownerRow(), ...[1, 2, 3, 4, 5, 6].map((n) => active(n))],
+      scans: [
+        { id: "fifth", user_id: member(5), started_at: new Date(Date.now() - 400 * DAY).toISOString() },
+        { id: "sixth", user_id: member(6), started_at: new Date(Date.now() - 400 * DAY).toISOString() },
+      ],
+    });
+    await purgeExpiredScans(be.env);
+    expect(be.tables.scans.map((r) => r.id)).toEqual(["fifth"]);
   });
 });
