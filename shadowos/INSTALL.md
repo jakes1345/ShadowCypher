@@ -4,17 +4,18 @@ ShadowOS ships as a bootable ISO that doubles as a **live system** (try it witho
 
 ## Quick install
 
-### 1. Get the ISO
+### 1. Build the ISO
 
-There is no public download yet. You build the ISO from the source, on any computer with Docker. It downloads some 750 packages and takes an hour or more:
+There's no ISO to download yet: you build it from source. On an Arch host:
 
 ```bash
+sudo pacman -S archiso base-devel git cmake ninja qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 git clone https://github.com/jakes1345/ShadowCypher
 cd ShadowCypher/shadowos
-./build-docker.sh
+sudo ./build.sh
 ```
 
-It ends up in `out/`, as `shadowos-<version>-<date>-x86_64.iso`. The [README](README.md#build) says what the build does, and how to run it on Arch without Docker.
+On any other Linux host with Docker, run `./build-docker.sh` instead. The ISO lands in `out/` as `shadowos-<version>-<date>-x86_64.iso`. `bash qemu-test.sh` boots it in a virtual machine if you want to try it first. [README.md](README.md#build) has the details.
 
 If somebody gives you an ISO instead, have them tell you its SHA-256 some other way than with the file, and compare it with what this says:
 
@@ -29,7 +30,7 @@ sha256sum shadowos-*.iso
 ./flash-usb.sh out/shadowos-*.iso
 
 # or use dd directly
-sudo dd if=shadowos.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=out/shadowos-<version>-<date>-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 On Windows, use **Rufus** or **balenaEtcher**. Pick "DD mode" if asked.

@@ -262,13 +262,11 @@ void SettingsPage::buildUi() {
         heading->setTextFormat(Qt::RichText);
         cardLay->addWidget(heading);
 
-        m_desktopNotifChk = new QCheckBox("Desktop notifications (system tray)");
+        // Read by the daemon each time it is about to pop one up (notify-send).
+        m_desktopNotifChk = new QCheckBox("Desktop notification when a new keyboard, network adapter "
+                                          "or attack device is plugged in");
         m_desktopNotifChk->setStyleSheet(checkStyle());
         cardLay->addWidget(m_desktopNotifChk);
-
-        m_soundAlertChk = new QCheckBox("Sound alerts for critical incidents");
-        m_soundAlertChk->setStyleSheet(checkStyle());
-        cardLay->addWidget(m_soundAlertChk);
 
         // Off by default: ShadowCypher sends no telemetry unless asked to.
         m_syncScansChk = new QCheckBox("Sync network scans to my ShadowCypher account");
@@ -313,7 +311,6 @@ void SettingsPage::loadSettings() {
         cfg.value("ollama/endpoint", "http://localhost:11434").toString()
     );
     m_desktopNotifChk->setChecked(cfg.value("notifications/desktop", true).toBool());
-    m_soundAlertChk->setChecked(cfg.value("notifications/sound", false).toBool());
     m_syncScansChk->setChecked(cfg.value("sync/scans", false).toBool());
 }
 
@@ -354,7 +351,7 @@ void SettingsPage::saveOllamaEndpoint() {
 void SettingsPage::saveNotifications() {
     QSettings cfg(configPath(), QSettings::IniFormat);
     cfg.setValue("notifications/desktop", m_desktopNotifChk->isChecked());
-    cfg.setValue("notifications/sound",   m_soundAlertChk->isChecked());
+    cfg.remove("notifications/sound");   // an old setting nothing ever read
     cfg.setValue("sync/scans",            m_syncScansChk->isChecked());
     cfg.sync();
     showSavedFeedback(m_notifSavedLbl);

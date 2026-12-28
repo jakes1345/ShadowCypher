@@ -17,9 +17,15 @@ static const QList<QPair<QString,QString>> CHECKS = {
     {"dns_leak",          "DNS Leak"},
     {"rogue_dhcp",        "Rogue DHCP Server"},
     {"traffic_anomaly",   "Traffic Anomalies"},
-    {"osint_self",        "OSINT Self-Audit"},
+    {"osint_self",        "Public IP (information only)"},
     {"remote_access",     "Remote-Control Software"},
 };
+
+static QString labelFor(const QString& key) {
+    for (const auto& [k, label] : CHECKS)
+        if (k == key) return label;
+    return key;
+}
 
 CounterIntelPage::CounterIntelPage(IpcClient* ipc, QWidget* parent)
     : QWidget(parent), m_ipc(ipc)
@@ -126,7 +132,8 @@ void CounterIntelPage::buildUi() {
     lay->addWidget(splitter, 1);
 
     m_feed->log("Counter-Intelligence engine ready", "SYSTEM");
-    m_feed->log("Detects: MITM/ARP · SSL interception · DNS leak · rogue DHCP · traffic anomalies · OSINT exposure", "INFO");
+    m_feed->log("Checks: router impersonation (ARP) · promiscuous interfaces · HTTPS interception · DNS servers · heavy traffic · remote-control software", "INFO");
+    m_feed->log("UNKNOWN means the check could not look; hover a check for the reason.", "INFO");
 }
 
 QWidget* CounterIntelPage::makeCheckRow(const QString& key, const QString& description) {
@@ -158,21 +165,20 @@ QWidget* CounterIntelPage::makeCheckRow(const QString& key, const QString& descr
 void CounterIntelPage::setCheckStatus(const QString& name, const QString& status, const QString& detail) {
     for (auto& chk : m_checks) {
         if (chk.name != name) continue;
-        QString dotColor, resultColor;
-        if (status == "RUNNING") {
-            dotColor = "#fbbf24"; resultColor = "#fbbf24";
-        } else if (status == "CLEAN") {
-            dotColor = "#10b981"; resultColor = "#10b981";
-        } else if (status == "ALERT") {
-            dotColor = "#f43f5e"; resultColor = "#f43f5e";
-        } else if (status == "WARN") {
-            dotColor = "#ffb84d"; resultColor = "#ffb84d";
-        } else {
-            dotColor = "#334155"; resultColor = "#334155";
-        }
-        chk.statusDot->setStyleSheet(QString("color: %1; font-size: 10px; min-width: 12px; background: transparent; border: none;").arg(dotColor));
-        chk.resultLabel->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono'; font-size: 10px; background: transparent; border: none;").arg(resultColor));
-        chk.resultLabel->setText(detail.isEmpty() ? status : detail.left(24));
+        // Green only for a check that looked and found nothing. UNKNOWN (could
+        // not look), INFO and ERROR stay neutral.
+        QString color;
+        if (status == "RUNNING")      color = "#fbbf24";
+        else if (status == "CLEAN")   color = "#10b981";
+        else if (status == "ALERT")   color = "#f43f5e";
+        else if (status == "WARN")    color = "#ffb84d";
+        else if (status == "UNKNOWN" || status == "INFO") color = "#94a3b8";
+        else                          color = "#64748b";
+        chk.statusDot->setStyleSheet(QString("color: %1; font-size: 10px; min-width: 12px; background: transparent; border: none;").arg(color));
+        chk.resultLabel->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono'; font-size: 10px; background: transparent; border: none;").arg(color));
+        chk.resultLabel->setText(status);
+        chk.resultLabel->setToolTip(detail);
+        chk.statusDot->parentWidget()->setToolTip(detail);
         break;
     }
 }
@@ -207,18 +213,24 @@ void CounterIntelPage::pollStatus() {
 }
 
 void CounterIntelPage::onIpcResult(int id, QJsonObject result) {
-    if (id == m_scanReqId || id == m_pollReqId) {
+    if ((id == m_scanReqId || id == m_pollReqId) && m_scanning) {
         // Check updates per detector
         QJsonObject checks = result.value("checks").toObject();
         for (const QString& key : checks.keys()) {
             QJsonObject chk = checks.value(key).toObject();
-            QString status = chk.value("status").toString("PENDING");
-            QString detail = chk.value("detail").toString();
-            QString st = (status == "clean") ? "CLEAN" :
-                         (status == "alert") ? "ALERT" :
-                         (status == "warn")  ? "WARN"  :
-                         (status == "running") ? "RUNNING" : "—";
+            const QString status = chk.value("status").toString();
+            const QString detail = chk.value("detail").toString();
+            const QString st = (status == "ok")      ? "CLEAN"   :
+                               (status == "alert")   ? "ALERT"   :
+                               (status == "warning") ? "WARN"    :
+                               (status == "unknown") ? "UNKNOWN" :
+                               (status == "info")    ? "INFO"    :
+                               (status == "error")   ? "ERROR"   :
+                               (status == "pending") ? "RUNNING" : "—";
             setCheckStatus(key, st, detail);
+            if (result.value("complete").toBool() && !detail.isEmpty()
+                && (st == "UNKNOWN" || st == "ERROR" || st == "INFO"))
+                m_feed->log(labelFor(key) + ": " + detail, st == "INFO" ? "INFO" : "WARNING");
         }
 
         // New findings
@@ -244,13 +256,16 @@ void CounterIntelPage::addFinding(const QJsonObject& finding) {
     QString check = finding.value("check").toString();
     QString msg   = finding.value("message").toString();
 
-    QString color = (sev == "critical") ? "#f43f5e" : (sev == "warning") ? "#ffb84d" : "#38bdf8";
-    QString icon  = (sev == "critical") ? "⚠ " : (sev == "warning") ? "⚡ " : "ℹ ";
+    // The daemon raises "high" for an alert and "medium" for a warning.
+    const bool high = (sev == "high" || sev == "critical");
+    const bool medium = (sev == "medium" || sev == "warning");
+    QString color = high ? "#f43f5e" : medium ? "#ffb84d" : "#38bdf8";
+    QString icon  = high ? "⚠ " : medium ? "⚡ " : "ℹ ";
 
-    auto* item = new QListWidgetItem(icon + "[" + check.toUpper() + "] " + msg);
+    auto* item = new QListWidgetItem(icon + "[" + labelFor(check) + "] " + msg);
     item->setForeground(QColor(color));
     item->setData(Qt::UserRole, finding.toVariantMap());
     m_findingsList->addItem(item);
 
-    m_feed->log(msg, sev == "critical" ? "CRITICAL" : sev == "warning" ? "WARNING" : "INTEL");
+    m_feed->log(msg, high ? "CRITICAL" : medium ? "WARNING" : "INTEL");
 }

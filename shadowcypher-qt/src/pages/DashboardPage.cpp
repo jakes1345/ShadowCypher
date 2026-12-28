@@ -9,11 +9,9 @@
 #include <QDir>
 #include <QProcess>
 #include <QNetworkInterface>
-#include <random>
 #include <cmath>
 #include <QStorageInfo>
 #include <QRegularExpression>
-#include <QRandomGenerator>
 #include <QtConcurrent/QtConcurrent>
 
 DashboardPage::DashboardPage(IpcClient* ipc, QWidget* parent)
@@ -30,13 +28,17 @@ DashboardPage::DashboardPage(IpcClient* ipc, QWidget* parent)
         connect(m_ipc, &IpcClient::resultReady, this, &DashboardPage::onIpcResult);
         connect(m_ipc, &IpcClient::connected, this, [this]() {
             m_terminal->log("Shadow daemon connected", "SUCCESS");
+            setDaemonOnline(true);
+            m_ghostReqId = m_ipc->call("ghost_mode_status");
+            m_aiReqId    = m_ipc->call("get_ai_model");
         });
         connect(m_ipc, &IpcClient::disconnected, this, [this]() {
             m_terminal->log("Shadow daemon offline — retrying…", "WARNING");
+            setDaemonOnline(false);
         });
     }
 
-    m_terminal->log("ShadowCypher Qt6 operational. All systems ready.", "SYSTEM");
+    m_terminal->log("ShadowCypher started. Waiting for the background daemon…", "SYSTEM");
     m_lastNetTime = QDateTime::currentMSecsSinceEpoch();
 }
 
@@ -59,7 +61,6 @@ void DashboardPage::buildUi() {
     headerRow->addWidget(titleLbl);
     headerRow->addStretch();
     m_statusLabel = new QLabel;
-    m_statusLabel->setText("<span style='color:#10b981;font-weight:700;'>● ALL SYSTEMS NOMINAL</span>");
     m_statusLabel->setTextFormat(Qt::RichText);
     headerRow->addWidget(m_statusLabel);
     lay->addLayout(headerRow);
@@ -90,20 +91,17 @@ void DashboardPage::buildUi() {
     // Stats grid
     auto* statsGrid = new QGridLayout;
     statsGrid->setSpacing(8);
-    m_statAi        = new MiniStat("AI_CORE",            "NOMINAL",      "#8b5cf6", this);
-    m_statMissions  = new MiniStat("ACTIVE_MISSIONS",    "0",            "#f43f5e", this);
-    m_statUptime    = new MiniStat("MISSION_UPTIME",     "0:00:00",      "#38bdf8", this);
-    m_statStealth   = new MiniStat("STEALTH_SIGNATURE",  "CHECKING…",    "#fbbf24", this);
-    m_statThreats   = new MiniStat("THREAT_INTEL",       "0 HITS",       "#f97316", this);
-    m_statIntegrity = new MiniStat("CORE_INTEGRITY",     "VERIFIED",     "#10b981", this);
-    m_statRelay     = new MiniStat("SHADOW_PLANE",       "CONNECTING…",  "#0ea5e9", this);
-    m_statNet       = new MiniStat("GHOST_IO_SPEED",     "0 B/s",        "#64748b", this);
-    m_statEntropy   = new MiniStat("ENTROPY_SIGNATURE",  "NOMINAL",      "#00ff9d", this);
+    // Every tile shows a measured value, or "—" until there is one.
+    m_statAi        = new MiniStat("LOCAL_AI",           "—",            "#8b5cf6", this);
+    m_statIncidents = new MiniStat("OPEN_INCIDENTS",     "—",            "#f43f5e", this);
+    m_statUptime    = new MiniStat("DAEMON_UPTIME",      "—",            "#38bdf8", this);
+    m_statGhost     = new MiniStat("GHOST_MODE",         "—",            "#fbbf24", this);
+    m_statLogged    = new MiniStat("INCIDENTS_LOGGED",   "—",            "#f97316", this);
+    m_statNet       = new MiniStat("NETWORK_IO",         "0 B/s",        "#64748b", this);
 
     QList<MiniStat*> stats = {
-        m_statAi, m_statMissions, m_statUptime,
-        m_statStealth, m_statThreats, m_statIntegrity,
-        m_statRelay, m_statNet, m_statEntropy
+        m_statAi, m_statIncidents, m_statUptime,
+        m_statGhost, m_statLogged, m_statNet
     };
     for (int i = 0; i < stats.size(); ++i)
         statsGrid->addWidget(stats[i], i / 3, i % 3);
@@ -127,12 +125,32 @@ void DashboardPage::buildUi() {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->addWidget(scroll);
+    setDaemonOnline(false);
+}
+
+void DashboardPage::setDaemonOnline(bool online) {
+    m_statusLabel->setText(online
+        ? "<span style='color:#10b981;font-weight:700;'>● DAEMON CONNECTED</span>"
+        : "<span style='color:#94a3b8;font-weight:700;'>● DAEMON OFFLINE</span>");
+    if (!online) {
+        m_statIncidents->setValue("—");
+        m_statUptime->setValue("—");
+        m_statGhost->setValue("—");
+        m_statLogged->setValue("—");
+        m_statAi->setValue("—");
+    }
 }
 
 void DashboardPage::tick() {
     if (!isVisible()) return;
     refreshLocalMetrics();
-    if (m_ipc && m_ipc->isConnected()) requestDaemonStats();
+    if (m_ipc && m_ipc->isConnected()) {
+        requestDaemonStats();
+        // Ghost status runs systemctl, and the model list asks Ollama: less often.
+        if (m_ticks % 10 == 0) m_ghostReqId = m_ipc->call("ghost_mode_status");
+        if (m_ticks % 20 == 0) m_aiReqId    = m_ipc->call("get_ai_model");
+    }
+    ++m_ticks;
 }
 
 void DashboardPage::refreshLocalMetrics() {
@@ -140,7 +158,6 @@ void DashboardPage::refreshLocalMetrics() {
     refreshRam();
     refreshDisk();
     updateNetSpeed();
-    updateEntropy();
 }
 
 // ── Disk — QStorageInfo works on all platforms ──────────────────────────────
@@ -218,18 +235,6 @@ void DashboardPage::updateNetSpeed() {
     m_statNet->setValue(spd);
 }
 
-void DashboardPage::updateEntropy() {
-    QFile f("/dev/urandom");
-    if (!f.open(QIODevice::ReadOnly)) { m_statEntropy->setValue("NOMINAL"); return; }
-    QByteArray raw = f.read(64); f.close();
-    int counts[256] = {};
-    for (unsigned char b : raw) counts[b]++;
-    double ent = 0.0;
-    for (int c : counts) {
-        if (c > 0) { double p = c / 64.0; ent -= p * std::log2(p); }
-    }
-    m_statEntropy->setValue(QString::number(ent, 'f', 2) + " bits");
-}
 
 #elif defined(Q_OS_MACOS)
 void DashboardPage::refreshCpu() {
@@ -322,18 +327,6 @@ void DashboardPage::updateNetSpeed() {
     }));
 }
 
-void DashboardPage::updateEntropy() {
-    QFile f("/dev/urandom");
-    if (!f.open(QIODevice::ReadOnly)) { m_statEntropy->setValue("NOMINAL"); return; }
-    QByteArray raw = f.read(64); f.close();
-    int counts[256] = {};
-    for (unsigned char b : raw) counts[b]++;
-    double ent = 0.0;
-    for (int c : counts) {
-        if (c > 0) { double p = c / 64.0; ent -= p * std::log2(p); }
-    }
-    m_statEntropy->setValue(QString::number(ent, 'f', 2) + " bits");
-}
 
 #elif defined(Q_OS_WIN)
 void DashboardPage::refreshCpu() {
@@ -404,31 +397,33 @@ void DashboardPage::updateNetSpeed() {
     }));
 }
 
-void DashboardPage::updateEntropy() {
-    // Use Qt's cryptographically seeded RNG to estimate entropy quality
-    quint64 v = QRandomGenerator::securelySeeded().generate64();
-    int counts[8] = {};
-    for (int i = 0; i < 8; ++i) counts[i] = (v >> (i * 8)) & 0xFF;
-    m_statEntropy->setValue("NOMINAL");
-    (void)counts;
-}
 #endif
 
 void DashboardPage::requestDaemonStats() {
-    m_ipc->call("get_tactical_summary");
+    m_summaryReqId = m_ipc->call("get_tactical_summary");
 }
 
-void DashboardPage::onIpcResult(int /*id*/, QJsonObject result) {
-    if (result.contains("active_missions"))
-        m_statMissions->setValue(QString::number(result["active_missions"].toInt()));
-    if (result.contains("uptime"))
-        m_statUptime->setValue(result["uptime"].toString());
-    if (result.contains("threat_hits"))
-        m_statThreats->setValue(QString::number(result["threat_hits"].toInt()) + " HITS");
-    if (result.contains("integrity"))
-        m_statIntegrity->setValue(result["integrity"].toBool() ? "VERIFIED" : "TAMPERED");
-    if (result.contains("stealth_active"))
-        m_statStealth->setValue(result["stealth_active"].toBool() ? "ACTIVE" : "EXPOSED");
-    if (result.contains("relay_connected"))
-        m_statRelay->setValue(result["relay_connected"].toBool() ? "SECURE" : "OFFLINE");
+static QString formatUptime(qint64 secs) {
+    const qint64 d = secs / 86400, h = (secs % 86400) / 3600, m = (secs % 3600) / 60, s = secs % 60;
+    const QString hms = QString("%1:%2:%3").arg(h).arg(m, 2, 10, QChar('0')).arg(s, 2, 10, QChar('0'));
+    return d > 0 ? QString("%1d %2").arg(d).arg(hms) : hms;
+}
+
+void DashboardPage::onIpcResult(int id, QJsonObject result) {
+    if (id == m_summaryReqId) {
+        m_statIncidents->setValue(QString::number(result["open_incidents"].toInt()));
+        m_statLogged->setValue(QString::number(result["incidents_total"].toInt()));
+        m_statUptime->setValue(formatUptime(static_cast<qint64>(result["uptime_seconds"].toDouble())));
+    } else if (id == m_ghostReqId) {
+        // Same test the Ghost page uses: Tor running and the kill-switch in place.
+        if (result["active"].toBool())
+            m_statGhost->setValue("ON");
+        else if (result["tor"].toBool() || result["kill_switch"].toBool())
+            m_statGhost->setValue("PARTIAL");
+        else
+            m_statGhost->setValue("OFF");
+    } else if (id == m_aiReqId) {
+        const QString model = result["model"].toString();
+        m_statAi->setValue(model.isEmpty() || model == "ollama-unavailable" ? "NOT RUNNING" : model);
+    }
 }

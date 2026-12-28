@@ -17,6 +17,8 @@
 #include "pages/NetworkPage.h"
 #include "pages/ThreatPage.h"
 #include "pages/VulnPage.h"
+#include "LoginDialog.h"
+#include "api/ApiClient.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QHBoxLayout>
@@ -153,15 +155,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_stack->addWidget(new ArsenalPage(this));                // 7
     m_stack->addWidget(new AiPage(m_ipc, this));              // 8
     m_stack->addWidget(new ShadowScriptPage(this));           // 9
-    m_stack->addWidget(new ChatPage(m_ipc, this));            // 10
+    m_stack->addWidget(accountPage("Chat", [this] { return new ChatPage(m_ipc, this); }));   // 10
     m_stack->addWidget(new GhostPage(m_ipc, this));           // 11
-    m_stack->addWidget(new MailPage(this));            // 12
-    m_stack->addWidget(new DrivePage(this));                  // 13
-    m_stack->addWidget(new CalendarPage(this));               // 14
+    m_stack->addWidget(accountPage("Shadow Mail", [this] { return new MailPage(this); }));   // 12
+    m_stack->addWidget(accountPage("Shadow Drive", [this] { return new DrivePage(this); })); // 13
+    m_stack->addWidget(accountPage("Calendar", [this] { return new CalendarPage(this); }));  // 14
     m_stack->addWidget(new CveFeedPage(m_ipc, this));         // 15
     m_stack->addWidget(new SettingsPage(this));               // 16
 
     rootLayout->addWidget(m_stack);
+    connect(ApiClient::instance(), &ApiClient::apiKeyChanged, this, &MainWindow::fillAccountPages);
 
     // Status bar
     statusBar()->setStyleSheet(
@@ -181,6 +184,62 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         m_daemonProcess->start();
     }
     m_ipc->connectToDaemon();
+}
+
+QWidget* MainWindow::accountPage(const QString& name, std::function<QWidget*()> make) {
+    auto* holder = new QStackedWidget;
+    if (ApiClient::instance()->isAuthenticated()) {
+        holder->addWidget(make());
+        return holder;
+    }
+    auto* prompt = new QWidget;
+    auto* lay = new QVBoxLayout(prompt);
+    lay->setContentsMargins(40, 40, 40, 40);
+    lay->addStretch();
+    auto* title = new QLabel("Sign in to use " + name);
+    title->setAlignment(Qt::AlignCenter);
+    title->setStyleSheet("color: #e2e8f0; font-size: 18px; font-weight: 700;");
+    lay->addWidget(title);
+    auto* text = new QLabel("Mail, Drive, Calendar and Chat live on your ShadowCypher account. "
+                            "Everything else here (network scans, counter-intel, Ghost mode, local AI) "
+                            "works without one.");
+    text->setWordWrap(true);
+    text->setAlignment(Qt::AlignCenter);
+    text->setStyleSheet("color: #94a3b8; font-size: 12px;");
+    lay->addWidget(text);
+    lay->addSpacing(14);
+    auto* btn = new QPushButton("SIGN IN");
+    btn->setFixedWidth(180);
+    btn->setStyleSheet(
+        "QPushButton { background: rgba(180,74,255,0.15); border: 1px solid rgba(180,74,255,0.45);"
+        " color: #b44aff; font-family: 'JetBrains Mono'; font-size: 11px; letter-spacing: 1px;"
+        " padding: 10px 0; border-radius: 8px; font-weight: 700; }"
+        "QPushButton:hover { background: rgba(180,74,255,0.28); }");
+    connect(btn, &QPushButton::clicked, this, &MainWindow::openSignIn);
+    lay->addWidget(btn, 0, Qt::AlignHCenter);
+    lay->addStretch();
+    holder->addWidget(prompt);
+    m_accountPages.append({holder, std::move(make)});
+    return holder;
+}
+
+void MainWindow::openSignIn() {
+    LoginDialog dlg(ApiClient::instance(), this, /*atStartup=*/false);
+    dlg.exec();   // a successful sign-in saves the key, which fills the pages
+}
+
+void MainWindow::fillAccountPages() {
+    if (!ApiClient::instance()->isAuthenticated()) return;
+    for (const AccountPage& p : std::as_const(m_accountPages)) {
+        QWidget* page = p.make();
+        p.holder->addWidget(page);
+        p.holder->setCurrentWidget(page);
+        if (QWidget* prompt = p.holder->widget(0); prompt != page) {
+            p.holder->removeWidget(prompt);
+            prompt->deleteLater();
+        }
+    }
+    m_accountPages.clear();
 }
 
 void MainWindow::onNavChanged(int row) {

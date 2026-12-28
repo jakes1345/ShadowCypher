@@ -9,9 +9,10 @@
 #include <QFrame>
 #include "../ipc/IpcClient.h"
 
-// AES-256-GCM via OpenSSL EVP.
-// Key: PBKDF2-SHA256(api_key, salt, 100k iters) — 32 bytes.
-// Wire format: base64(nonce[12] || ciphertext || tag[16])
+// Room chat over the API's WebSocket (/v1/chat/ws). With a room password set,
+// messages are encrypted exactly as the web app does it (see chat/ChatCrypto.h),
+// so the two read each other. Without one, the page says plainly that messages
+// are not end-to-end encrypted.
 class ChatPage : public QWidget {
     Q_OBJECT
 public:
@@ -30,6 +31,7 @@ private slots:
     void onIpcResult(int id, QJsonObject result);
     void toggleTor();
     void scheduleReconnect();
+    void toggleRoomKey();
 
 private:
     IpcClient*   m_ipc;
@@ -41,6 +43,9 @@ private:
     QPushButton* m_torBtn;
     QLabel*      m_connDot;
     QLabel*      m_encLabel;
+    QLabel*      m_encNotice;
+    QLineEdit*   m_passInput;
+    QPushButton* m_unlockBtn;
 
     // Message area
     QScrollArea* m_scrollArea;
@@ -54,6 +59,9 @@ private:
     QString m_currentRoom;
     QString m_apiKey;
     QString m_serverUrl;
+    QString m_myUserId;
+    QByteArray m_roomKey;     // in memory only, never saved
+    bool    m_everConnected = false;
     bool    m_torEnabled  = false;
     bool    m_reconnecting = false;
     int     m_statusReqId = -1;
@@ -65,8 +73,6 @@ private:
     void scrollToBottom();
     void updateBubbleWidths();
     void applyProxy();
-
-    // AES-256-GCM via OpenSSL EVP
-    QString encryptMessage(const QString& plaintext);
-    QString decryptMessage(const QString& ciphertext);
+    void updateEncryptionUi();
+    void showMessage(const QJsonObject& m);
 };

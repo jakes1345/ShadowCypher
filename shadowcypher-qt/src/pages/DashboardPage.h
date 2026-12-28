@@ -26,20 +26,22 @@ private:
     ArcGauge* m_diskGauge;
 
     MiniStat* m_statAi;
-    MiniStat* m_statMissions;
+    MiniStat* m_statIncidents;   // open incidents
     MiniStat* m_statUptime;
-    MiniStat* m_statStealth;
-    MiniStat* m_statThreats;
-    MiniStat* m_statIntegrity;
-    MiniStat* m_statRelay;
+    MiniStat* m_statGhost;
+    MiniStat* m_statLogged;      // every incident on record
     MiniStat* m_statNet;
-    MiniStat* m_statEntropy;
 
     TacticalTerminal* m_terminal;
     QLabel* m_statusLabel;
 
     qint64 m_lastNetBytes = 0;
     qint64 m_lastNetTime  = 0;
+
+    int m_ticks        = 0;
+    int m_summaryReqId = -1;
+    int m_ghostReqId   = -1;
+    int m_aiReqId      = -1;
 
     void buildUi();
     void refreshLocalMetrics();
@@ -48,5 +50,5 @@ private:
     void refreshDisk();
     void requestDaemonStats();
     void updateNetSpeed();
-    void updateEntropy();
+    void setDaemonOnline(bool online);
 };

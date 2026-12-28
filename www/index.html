@@ -106,7 +106,7 @@
                         <li>Mail between ShadowCypher users never leaves the platform</li>
                         <li>Chat rooms and direct messages</li>
                         <li>Drive for your files</li>
-                        <li>Office: documents, spreadsheets and slides</li>
+                        <li>Office: documents, spreadsheets and slides, saved in this browser only, not synced</li>
                         <li>Guardian dashboard and push alerts</li>
                         <li>Shadow AI assistant</li>
                     </ul>
@@ -137,10 +137,11 @@
                 <table class="info-table">
                     <tr><th>Area</th><th>Status</th><th>Details</th></tr>
                     <tr><td>Telemetry</td><td class="yes">None</td><td>The apps send no usage data. Syncing scan results to your account is off until you turn it on.</td></tr>
-                    <tr><td>Chat</td><td class="yes">End-to-end</td><td>Messages are encrypted in your browser with AES-GCM while your chat vault is unlocked. The key stays in memory and never reaches the server.</td></tr>
+                    <tr><td>Chat</td><td class="not-yet">Opt-in</td><td>Messages are encrypted in your browser with AES-GCM only while a chat password is set, and only people who use the same password can read them. Signing in with your password sets one derived from it, which only you know; for a room, everyone enters the same room password. Without one (after a page reload, for example) messages are sent and stored as plain text. Attachments aren't encrypted yet.</td></tr>
                     <tr><td>Password</td><td class="yes">Split</td><td>New web accounts stretch the password with Argon2id on your device. The server gets a derived login secret; the other half unlocks your OpenPGP key, which only unlocks on your device.</td></tr>
-                    <tr><td>Mail</td><td class="yes">Zero-access</td><td>Bodies are stored encrypted to your OpenPGP key and opened only in your browser. Mail from outside arrives over SMTP in the clear and is encrypted as it lands; subjects and addresses are not encrypted. Mail between ShadowCypher users never goes through an outside mail provider.</td></tr>
-                    <tr><td>Drive</td><td class="yes">End-to-end</td><td>Files are encrypted to your OpenPGP key in your browser before upload; the server stores only ciphertext. File names are not encrypted.</td></tr>
+                    <tr><td>Mail</td><td class="yes">Encrypted at rest</td><td>For accounts with an identity key (the web app makes one when you sign in), bodies are stored encrypted to your OpenPGP key and opened only in your browser. Mail from outside arrives over SMTP in the clear and our server encrypts it as it lands, so it passes through our server readable. Mail you send to other providers goes out through Resend unencrypted. Subjects and addresses are not encrypted. Accounts without a key have their mail stored as plain text. Mail between ShadowCypher users never goes through an outside mail provider.</td></tr>
+                    <tr><td>Drive</td><td class="yes">End-to-end, from the web app</td><td>Files uploaded from the web app are encrypted to your OpenPGP key in your browser, so the server stores only ciphertext, if your account has an identity key. Files uploaded without one, or from the desktop app, are stored as they are. File names are not encrypted.</td></tr>
+                    <tr><td>Office</td><td class="not-yet">Local only</td><td>Documents are saved in this browser only, not synced or backed up. Spreadsheets and slides aren't saved at all: export them to keep them.</td></tr>
                     <tr><td>Self-hosting</td><td class="yes">Supported</td><td>Run the API, database and storage yourself. <a href="/self-host.html" class="text-link">Self-hosting guide</a></td></tr>
                 </table>
             </div>
@@ -189,12 +190,15 @@ bash qemu-test.sh      # boot it in QEMU</code>
         <section id="download" class="site-section">
             <div class="section-label">// Download</div>
             <h2 class="section-title">Get ShadowCypher.</h2>
-            <p class="section-lead">The web app needs nothing installed. The desktop app is built from source; there's no packaged release yet.</p>
+            <p class="section-lead">The web app needs nothing installed. On Arch Linux and ShadowOS the desktop app comes from our signed pacman repository; everywhere else you build it from source.</p>
             <div class="site-grid">
                 <div class="site-card">
                     <div class="card-tag">Linux desktop · v1.0</div>
                     <h3>Desktop app</h3>
-                    <p>Needs CMake, Ninja, a C++17 compiler, OpenSSL and Qt 6.4 or newer.</p>
+                    <p>On Arch, add the signed [shadowos] repository (read <a href="/arch/install.sh" class="text-link">the script</a> first), then install the <code>shadowcypher</code> package. ShadowOS has the repository set up already.</p>
+                    <code class="code-block">curl -fsSL https://shadowcypher.site/arch/install.sh | sudo bash
+sudo pacman -S shadowcypher</code>
+                    <p>Anywhere else, build it. You need CMake, Ninja, a C++17 compiler, OpenSSL and Qt 6.4 or newer.</p>
                     <code class="code-block">git clone https://github.com/jakes1345/ShadowCypher
 cd ShadowCypher
 cmake -S shadowcypher-qt -B build -G Ninja
@@ -216,6 +220,13 @@ cmake --build build</code>
                     <p>Create an account with a handle and you get your mail address, chat, drive and dashboard right away.</p>
                     <a href="/app/" class="btn-primary" style="display:block;text-align:center;">Open the web app</a>
                 </div>
+                <div class="site-card" id="guardian">
+                    <div class="card-tag">Linux · macOS · Windows</div>
+                    <h3>Guardian agent</h3>
+                    <p>A small agent that scans your network and sends new-device incidents to your dashboard. It needs Python 3.9 or newer; read <a href="/agent/install.sh" class="text-link">the installer</a> first.</p>
+                    <code class="code-block">curl -fsSL https://shadowcypher.site/agent/install.sh | bash</code>
+                    <p class="fine-print">Windows (PowerShell): <code style="word-break:break-all;">iex (iwr https://shadowcypher.site/agent/install.ps1 -UseBasicParsing).Content</code></p>
+                </div>
             </div>
         </section>
 
@@ -231,7 +242,7 @@ cmake --build build</code>
                     <div class="price-period">forever</div>
                     <ul class="price-features">
                         <li>Desktop app, all local features</li>
-                        <li>Mail, chat, drive and office</li>
+                        <li>Mail, chat, drive, and office (saved in this browser only)</li>
                         <li>1 Guardian agent</li>
                         <li>7 days of scan history</li>
                         <li>Shadow AI with your own Anthropic key</li>
