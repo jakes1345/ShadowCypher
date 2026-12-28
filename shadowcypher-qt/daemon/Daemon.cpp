@@ -1,7 +1,7 @@
 #include "Daemon.h"
 #include "../core/CounterIntel.h"
 #include "../core/LanInfo.h"
-#include "../core/Process.h"
+#include "../core/ShadowProcess.h"
 #include "../core/RemoteAccess.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -76,7 +76,10 @@ Daemon::Daemon(QObject* parent) : QObject(parent) {
         static_cast<qsizetype>(raw.size() / sizeof(quint32)));
     m_token = raw.toHex();
 
-    const QString tokenDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    // Same path as IpcClient.cpp. Not AppLocalDataLocation: the app and the
+    // daemon register different names, so each would get its own folder.
+    const QString tokenDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                             + QStringLiteral("/ShadowCypher");
     QDir().mkpath(tokenDir);
     const QString tokenPath = tokenDir + QStringLiteral("/daemon.token");
     QFile tf(tokenPath);

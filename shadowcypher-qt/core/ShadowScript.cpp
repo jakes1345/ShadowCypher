@@ -405,7 +405,8 @@ QString ShadowScript::invokeNative(const Statement& definition, const QStringLis
     const auto result = runProcess(executable, {}, m_cancel, 60000, QJsonDocument(payload).toJson(QJsonDocument::Compact));
     if (result.exitCode) throw Error("Native function failed: " + QString::fromUtf8(result.err).right(4000));
     QStringList lines;
-    for (const auto& line : QString::fromUtf8(result.out).split('\n', Qt::SkipEmptyParts)) {
+    // A program built on Windows ends its lines with \r\n.
+    for (const auto& line : QString::fromUtf8(result.out).replace("\r\n", "\n").split('\n', Qt::SkipEmptyParts)) {
         if (line.startsWith("SHADOWVAR:")) {
             const auto equals = line.indexOf('=', 10);
             if (equals >= 0) m_variables[line.mid(10, equals-10).trimmed()] = line.mid(equals+1).trimmed();

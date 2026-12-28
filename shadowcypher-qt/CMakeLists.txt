@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ShadowCypher VERSION 1.0.0 LANGUAGES CXX)
+project(ShadowCypher VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -207,3 +207,23 @@ install(FILES assets/shadowcypher.desktop DESTINATION share/applications)
 install(FILES assets/icon-512.png
     DESTINATION share/icons/hicolor/512x512/apps
     RENAME shadowcypher.png)
+
+# Debian/Ubuntu package: cpack -G DEB in a build configured with
+# -DCMAKE_INSTALL_PREFIX=/usr. It depends on the distribution's own Qt and
+# OpenSSL (found by dpkg-shlibdeps), so it suits releases that ship Qt 6.4 or
+# later: Debian 12, Ubuntu 24.04 and newer. Other systems use the AppImage.
+set(CPACK_PACKAGE_NAME "shadowcypher")
+set(CPACK_PACKAGE_VENDOR "ShadowCypher")
+set(CPACK_PACKAGE_CONTACT "ShadowCypher <admin@shadowcypher.site>")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://shadowcypher.site")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "Personal security platform: network guardian, CVE feed, encrypted mail, Ghost mode")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE")
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_SECTION "net")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-wayland, policykit-1 | polkitd")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "nmap, tor, iptables")
+set(CPACK_DEBIAN_PACKAGE_SUGGESTS
+    "whois, dnsutils, iw, net-tools, lynis, rkhunter, libimage-exiftool-perl, binwalk")
+include(CPack)

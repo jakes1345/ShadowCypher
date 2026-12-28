@@ -2,7 +2,7 @@
 # The ShadowCypher desktop app (Qt6 C++), built from shadowcypher-qt/ in this
 # checkout. CMake also installs the missions from shadowscript/ next to it.
 pkgname=shadowcypher
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
 pkgdesc="ShadowCypher — personal security platform: network guardian, CVE feed, encrypted mail, Ghost mode"
 arch=('x86_64')

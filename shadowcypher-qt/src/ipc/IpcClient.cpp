@@ -97,8 +97,10 @@ void IpcClient::onConnected() {
     }
 #else
     // Authenticate: read the per-session token written by the daemon at startup
-    const QString tokenPath = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
-                              + QStringLiteral("/daemon.token");
+    // Same path as Daemon.cpp. Not AppLocalDataLocation: the app and the daemon
+    // register different names, so each would get its own folder.
+    const QString tokenPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                              + QStringLiteral("/ShadowCypher/daemon.token");
     QFile tf(tokenPath);
     if (tf.open(QIODevice::ReadOnly)) {
         const QByteArray token = tf.readAll().trimmed();

@@ -5,7 +5,7 @@
 #include "RemoteAccess.h"
 #include "NativeTools.h"
 #include "MissionRunner.h"
-#include "Process.h"
+#include "ShadowProcess.h"
 #include "Protocol.h"
 #include "ShadowScript.h"
 #include <QCoreApplication>
@@ -25,6 +25,10 @@
 #include <QThread>
 #include <thread>
 #include <cstdio>
+#ifdef _WIN32
+#  include <fcntl.h>
+#  include <io.h>
+#endif
 
 using namespace shadow;
 
@@ -64,6 +68,15 @@ static QJsonArray cveRows(const QStringList& ids) {
 
 // A stand-in for /sys/bus/usb/devices and /proc/bus/input/devices, laid out
 // the way the kernel lays them out.
+// Real sysfs names have colons (1-2:1.0/bInterfaceClass), which Windows file
+// names can't, so this fixture can't be laid out there. The hardware watch
+// reads /sys and runs only on Linux.
+#ifdef Q_OS_WIN
+#  define SKIP_WITHOUT_SYSFS_NAMES() QSKIP("sysfs file names contain ':', which Windows can't create; the hardware watch is Linux-only")
+#else
+#  define SKIP_WITHOUT_SYSFS_NAMES() do {} while (false)
+#endif
+
 struct UsbFixture {
     QTemporaryDir dir;
     QByteArray inputs;
@@ -447,6 +460,7 @@ private slots:
         QCOMPARE(usbPortOf("/devices/virtual/input/input40"), QString());
     }
     void readsWhatEachUsbDeviceIsAndCanDo() {
+        SKIP_WITHOUT_SYSFS_NAMES();
         UsbFixture fx;
         fx.put("usb1/idVendor", "1d6b");                       // root hub: not a device anyone plugged in
         fx.iface("1-0", 0, "09");
@@ -555,6 +569,7 @@ private slots:
         QVERIFY(!matchAttackHardware(fx.at("2-2")).has_value());
     }
     void whatIsAlreadyPluggedInIsRememberedNotReported() {
+        SKIP_WITHOUT_SYSFS_NAMES();
         UsbFixture fx;
         fx.device("1-2", "046d", "c31c", {"Logitech", "Logitech USB Keyboard"});
         fx.iface("1-2", 0, "03");
@@ -598,6 +613,7 @@ private slots:
         QVERIFY(watch.observe(moved.read()).isEmpty());
     }
     void aDriveThatTypesIsHighEvenIfItsDriveHalfWasSeenFirst() {
+        SKIP_WITHOUT_SYSFS_NAMES();
         UsbFixture fx;
         HardwareWatch watch;
         watch.observe(fx.read());
@@ -615,6 +631,7 @@ private slots:
         QVERIFY(found[0].description.contains("Raspberry Pi Pico (239a:80f4)"));
     }
     void aKeyboardThatIsAlsoANetworkAdapterIsHigh() {
+        SKIP_WITHOUT_SYSFS_NAMES();
         UsbFixture fx;
         HardwareWatch watch;
         watch.observe(fx.read());
@@ -629,6 +646,7 @@ private slots:
         QVERIFY(found[0].description.contains("both a keyboard and a network adapter"));
     }
     void aNewNetworkAdapterIsReportedOnce() {
+        SKIP_WITHOUT_SYSFS_NAMES();
         UsbFixture fx;
         HardwareWatch watch;
         watch.observe(fx.read());
@@ -831,13 +849,18 @@ private slots:
         NativeTools tools({{"api_base", "http://127.0.0.1:" + QString::number(server.serverPort())}, {"api_key", "test-only"}},
             [](const Cancel&) { return QJsonArray{QJsonObject{{"ip", "192.0.2.1"}, {"mac", "aa:bb:cc:dd:ee:ff"}}}; });
         const auto state = dir.filePath("state.json");
-        auto first = tools.agentCycle(state, false, {});
+        QJsonObject first;
+        try { first = tools.agentCycle(state, false, {}); }
+        catch (const std::exception& e) { QFAIL(e.what()); }
         QCOMPARE(first["device_count"].toInt(), 1);
         QCOMPARE(paths, QStringList({"/v1/agents/register", "/v1/agents/heartbeat", "/v1/scans"}));
         QVERIFY(!posted["/v1/agents/register"]["hostname"].toString().isEmpty());
         QCOMPARE(posted["/v1/scans"]["agent_id"].toString(), "test-agent");
         paths.clear();
-        QCOMPARE(tools.agentCycle(state, true, {})["missions_executed"].toInt(), 1);
+        QJsonObject second;
+        try { second = tools.agentCycle(state, true, {}); }
+        catch (const std::exception& e) { QFAIL(e.what()); }
+        QCOMPARE(second["missions_executed"].toInt(), 1);
         QVERIFY(!paths.contains("/v1/agents/register"));
         QCOMPARE(posted["/v1/missions/mission-1/result"]["exit_code"].toInt(-1), 0);
         QCOMPARE(posted["/v1/missions/mission-1/result"]["output"].toString(), "native mission");
@@ -881,7 +904,10 @@ private slots:
         seed.close();
         NativeTools tools({{"api_base", "http://127.0.0.1:" + QString::number(server.serverPort())}, {"api_key", "test-only"}},
             [](const Cancel&) { return QJsonArray{}; });
-        QCOMPARE(tools.agentCycle(state, false, {})["agent_id"].toString(), "new-agent");
+        QJsonObject cycle;
+        try { cycle = tools.agentCycle(state, false, {}); }
+        catch (const std::exception& e) { QFAIL(e.what()); }
+        QCOMPARE(cycle["agent_id"].toString(), "new-agent");
         QCOMPARE(calls, QStringList({"/v1/agents/heartbeat old-agent", "/v1/agents/register ",
                                      "/v1/agents/heartbeat new-agent", "/v1/scans new-agent"}));
         QFile saved(state);
@@ -893,7 +919,13 @@ private slots:
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
-    if (args.contains("--helper-exit")) { std::fputs("output\n", stdout); return 7; }
+    if (args.contains("--helper-exit")) {
+#ifdef _WIN32
+        // Text mode would turn "\n" into "\r\n"; the test checks the exact bytes.
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        std::fputs("output\n", stdout); return 7;
+    }
     if (args.contains("--helper-sleep")) { QThread::sleep(10); return 0; }
     RuntimeTests tests;
     return QTest::qExec(&tests, argc, argv);
