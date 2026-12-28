@@ -207,7 +207,8 @@ repackage() {
     [[ -f $cand ]] || { echo "makepkg did not produce $cand"; return 1; }
 }
 
-settle_versions() {
+LISTED_BUT_GONE=75
+settle_against_published() {
     local index="$published/index.tsv" name cand cver pver pfile psum rel rc db
     : > "$index"; : > "$work/final.list"; : > "$work/versions.tsv"
 
@@ -276,7 +277,12 @@ settle_versions() {
             return 1
         fi
 
-        fetch "$PUBLISHED_URL/$pfile" "$published/$pfile" || { echo "Could not download the published $pfile"; return 1; }
+        rc=0; fetch "$PUBLISHED_URL/$pfile" "$published/$pfile" || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            echo "Could not download the published $pfile"
+            [[ $rc -eq 4 ]] && return "$LISTED_BUT_GONE"
+            return 1
+        fi
         echo "$psum  $published/$pfile" | sha256sum --check --quiet || {
             echo "$pfile at $PUBLISHED_URL is not the file its database lists"; return 1; }
 
@@ -300,6 +306,23 @@ settle_versions() {
 
     printf '\n'
     column -t -s $'\t' -N 'PACKAGE,PUBLISHED,THIS BUILD,CHANGE' "$work/versions.tsv"
+}
+
+# Publishing takes a package's old file away once the database lists the new
+# one. A build that read the database just before then asks for a file that is
+# gone. It starts over with the database that is there now. One that goes on
+# listing a file that is not there is broken, and that fails.
+settle_versions() {
+    local try rc
+    for try in 1 2 3 4 5; do
+        rc=0; settle_against_published || rc=$?
+        [[ $rc -eq $LISTED_BUT_GONE ]] || return "$rc"
+        (( try == 5 )) && break
+        echo "Another version may have been published just now: reading the database again in 15 seconds."
+        sleep 15
+    done
+    echo "The database at $PUBLISHED_URL still lists a file that is not there."
+    return 1
 }
 check "Settle versions" "Could not settle the package versions" settle_versions
 
