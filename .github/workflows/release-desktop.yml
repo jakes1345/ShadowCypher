@@ -206,7 +206,7 @@ jobs:
         shell: pwsh
         run: |
           $vcpkg = $env:VCPKG_INSTALLATION_ROOT
-          & "$vcpkg\vcpkg.exe" install --triplet x64-windows argon2 json-c bzip2 zlib
+          & "$vcpkg\vcpkg.exe" install --triplet x64-windows argon2 json-c bzip2 zlib getopt dirent
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Invoke-WebRequest -Uri "https://github.com/rnpgp/rnp/releases/download/v$env:RNP_VERSION/rnp-v$env:RNP_VERSION.tar.gz" -OutFile rnp.tar.gz
           $hash = (Get-FileHash rnp.tar.gz -Algorithm SHA256).Hash.ToLower()
