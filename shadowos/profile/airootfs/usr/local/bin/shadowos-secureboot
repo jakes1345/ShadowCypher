@@ -30,6 +30,12 @@
 # For the same reason no kernel is ever signed on its own here, and the images take
 # no credentials: systemd's small files with settings, which can hold a whole
 # service, and which it reads from beside a signed image without a signature.
+#
+# Started this way, systemd also begins to record the start, and everybody who logs
+# in, in the TPM. Nothing here uses that, GRUB's starts never did it, and in the
+# initramfs Arch makes, that service does not wait for the TPM and fails now and
+# then. So the images switch it off. Setting it to "yes" in /etc/kernel/cmdline wins,
+# because that comes later.
 
 set -euo pipefail
 
@@ -47,7 +53,7 @@ SETTINGS=$STATE/settings
 CMDLINE=/etc/kernel/cmdline
 STUB=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
 KEYS=/var/lib/sbctl
-# What goes into the images: those settings, and one more.
+# What goes into the images: those settings, and two of their own.
 IMAGE_CMDLINE=$STATE/cmdline
 LOG=/var/log/shadowos-secureboot.log
 # mkinitcpio runs one hook of each name, and those in /etc come first: this takes
@@ -241,7 +247,7 @@ forget_gone() {
 # Every kernel gets settings for mkinitcpio that make one image of it.
 write_presets() {
     local kernel
-    { cat "$CMDLINE" 2> /dev/null || true; echo systemd.import_credentials=no; } | put "$IMAGE_CMDLINE"
+    { echo systemd.tpm2_measured_os=no; cat "$CMDLINE" 2> /dev/null || true; echo systemd.import_credentials=no; } | put "$IMAGE_CMDLINE"
     for kernel in $(kernels); do
         # Kept, to go back to if this does not work out.
         if [[ -e /etc/mkinitcpio.d/$kernel.preset ]] && ! grep -qF "$STATE/" "/etc/mkinitcpio.d/$kernel.preset"; then
