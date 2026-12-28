@@ -76,6 +76,16 @@ export function getEffectivePlan(profile: ProfileForPlan | null | undefined): Pl
   return "community";
 }
 
+/**
+ * A team member's plan. Teams are an Operator feature, so only an owner who
+ * is on Operator right now passes a plan on: Operator. An owner who has
+ * dropped to a lower plan passes nothing on, and a member never drops below
+ * their own plan.
+ */
+export function withTeamPlans(own: PlanName, ownerPlans: PlanName[]): PlanName {
+  return ownerPlans.includes("operator") ? "operator" : own;
+}
+
 export function trialDaysRemaining(profile: ProfileForPlan | null | undefined): number {
   if (!profile?.trial_ends_at) return 0;
   const ends = new Date(profile.trial_ends_at).getTime();

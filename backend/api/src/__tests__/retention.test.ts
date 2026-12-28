@@ -60,6 +60,8 @@ describe("purgeExpiredScans", () => {
   it("deletes each owner's scans past their window and leaves the rest", async () => {
     const be = fakeBackend({
       tables: {
+        team_members: [],
+        teams: [],
         profiles: [
           { user_id: FREE, plan: "community", trial_ends_at: null, subscription_status: null, current_period_end: null },
           { user_id: PRO, plan: "guardian_pro", trial_ends_at: null, subscription_status: "active", current_period_end: null },
@@ -88,7 +90,7 @@ describe("purgeExpiredScans", () => {
       user_id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, "0")}`,
       plan: "community", trial_ends_at: null, subscription_status: null, current_period_end: null,
     }));
-    const be = fakeBackend({ tables: { profiles, scans: [{ id: "old", user_id: profiles[249].user_id, started_at: daysAgo(30) }] } });
+    const be = fakeBackend({ tables: { team_members: [], teams: [], profiles, scans: [{ id: "old", user_id: profiles[249].user_id, started_at: daysAgo(30) }] } });
     vi.stubGlobal("fetch", be.fetch);
 
     const result = await purgeExpiredScans(be.env, NOW);
@@ -98,8 +100,46 @@ describe("purgeExpiredScans", () => {
     expect(be.tables.scans).toEqual([]);
   });
 
+  it("keeps a team member's history as long as the Operator owner's plan does", async () => {
+    const MEMBER = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const EX_MEMBER = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const LAPSED_OWNER = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const MEMBER_OF_LAPSED = "12121212-1212-4121-8121-121212121212";
+    const free = { plan: "community", trial_ends_at: null, subscription_status: null, current_period_end: null };
+    const be = fakeBackend({
+      tables: {
+        profiles: [
+          { user_id: OPERATOR, plan: "operator", trial_ends_at: null, subscription_status: "active", current_period_end: null },
+          { user_id: LAPSED_OWNER, plan: "operator", trial_ends_at: null, subscription_status: "canceled", current_period_end: null },
+          { user_id: MEMBER, ...free },
+          { user_id: EX_MEMBER, ...free },
+          { user_id: MEMBER_OF_LAPSED, ...free },
+        ],
+        teams: [
+          { id: "t-live", owner_id: OPERATOR },
+          { id: "t-lapsed", owner_id: LAPSED_OWNER },
+        ],
+        team_members: [
+          { team_id: "t-live", user_id: MEMBER, status: "active" },
+          { team_id: "t-live", user_id: EX_MEMBER, status: "left" },
+          { team_id: "t-lapsed", user_id: MEMBER_OF_LAPSED, status: "active" },
+        ],
+        scans: [
+          { id: "member-old", user_id: MEMBER, started_at: daysAgo(400) },
+          { id: "ex-old", user_id: EX_MEMBER, started_at: daysAgo(30) },
+          { id: "lapsed-old", user_id: MEMBER_OF_LAPSED, started_at: daysAgo(30) },
+        ],
+      },
+    });
+    vi.stubGlobal("fetch", be.fetch);
+
+    await purgeExpiredScans(be.env, NOW);
+
+    expect(be.tables.scans.map((s) => s.id)).toEqual(["member-old"]);
+  });
+
   it("does nothing when there is nobody to purge for", async () => {
-    const be = fakeBackend({ tables: { profiles: [], scans: [{ id: "s", user_id: FREE, started_at: daysAgo(400) }] } });
+    const be = fakeBackend({ tables: { team_members: [], teams: [], profiles: [], scans: [{ id: "s", user_id: FREE, started_at: daysAgo(400) }] } });
     vi.stubGlobal("fetch", be.fetch);
     expect(await purgeExpiredScans(be.env, NOW)).toEqual({ profiles: 0, deleted: 0 });
     expect(be.calls.includes("DELETE scans")).toBe(false);

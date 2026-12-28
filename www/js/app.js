@@ -821,11 +821,13 @@
                 : 'Agent offline — last seen ' + new Date(agents[0].last_seen_at).toLocaleString();
             list.innerHTML = agents.map(a => {
                 const since = a.last_seen_at ? new Date(a.last_seen_at).toLocaleString() : 'never';
-                const statusColor = a.online ? 'var(--success)' : '#888';
+                const paused = a.paused_by_plan === true;
+                const statusColor = paused ? 'var(--warning)' : a.online ? 'var(--success)' : '#888';
+                const status = paused ? '⏸ PAUSED: OVER THE PLAN AGENT LIMIT' : a.online ? '● ONLINE' : '○ OFFLINE';
                 return `<div style="padding:12px 16px;background:rgba(180,74,255,0.04);border-left:3px solid ${statusColor};display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
                     <div>
                         <strong style="color:#fff;font-family:var(--font-mono);font-size:0.85rem;">${escapeHtml(a.hostname)}</strong>
-                        <span style="margin-left:10px;font-size:0.7rem;color:${statusColor};">${a.online ? '● ONLINE' : '○ OFFLINE'}</span>
+                        <span style="margin-left:10px;font-size:0.7rem;color:${statusColor};">${status}</span>${paused ? ' <a href="/app/?nav=pricing" style="margin-left:8px;font-size:0.7rem;color:var(--accent-primary);">Upgrade</a>' : ''}
                     </div>
                     <div style="font-size:0.72rem;color:#666;">${escapeHtml(a.os || '')} · v${escapeHtml(a.agent_version || '?')} · last seen ${escapeHtml(since)}</div>
                 </div>`;

@@ -17,7 +17,8 @@
 
 import type { Env } from "./index";
 import { dbInsert, dbSelect, dbUpdate } from "./supabase";
-import { getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { planRequired } from "./plans";
+import { planForUser } from "./plan_access";
 
 interface AuthedUser { id: string; email: string; }
 
@@ -52,12 +53,7 @@ function generateSecret(): string {
 }
 
 async function getProfilePlan(env: Env, userId: string): Promise<"community" | "guardian_pro" | "operator"> {
-  const rows = await dbSelect<ProfileForPlan>(env, "profiles", {
-    select: "plan,trial_ends_at,subscription_status,current_period_end",
-    filters: { user_id: `eq.${userId}` },
-    limit: 1,
-  });
-  return getEffectivePlan(rows[0]);
+  return planForUser(env, userId);
 }
 
 // ─── Endpoints ──────────────────────────────────────────────────────────────
@@ -560,6 +556,8 @@ export interface MailWebhookPayload {
 }
 
 export async function dispatchMailWebhook(env: Env, mail: MailWebhookPayload): Promise<void> {
+  // Webhooks are a paid feature; one made during a trial stops when it ends.
+  if ((await getProfilePlan(env, mail.user_id)) === "community") return;
   const rows = await dbSelect<WebhookRow>(env, "webhooks", {
     select: "*",
     filters: { user_id: `eq.${mail.user_id}`, is_active: `eq.true` },

@@ -149,7 +149,7 @@ QJsonObject NativeTools::request(const QUrl& url, const QJsonObject& body, bool 
     if (tooLarge || bytes.size() > 4 * 1024 * 1024) throw Error("HTTP response exceeds 4 MiB");
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300)
-        throw Error(QString("HTTP request failed (status %1): %2").arg(status).arg(reply->errorString()));
+        throw HttpError(status, QString("HTTP request failed (status %1): %2").arg(status).arg(reply->errorString()));
     if (status == 204) return {};
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(bytes, &error);
@@ -236,16 +236,27 @@ QJsonObject NativeTools::agentCycle(const QString& statePath, bool executeMissio
         if (error.error != QJsonParseError::NoError || !document.isObject()) throw Error("Invalid agent state");
         state = document.object();
     }
-    auto agentId = state.value("agent_id").toString();
-    if (agentId.isEmpty()) {
+    auto registerAgent = [&]() {
         const auto registered = api("/v1/agents/register", {{"hostname", QSysInfo::machineHostName()},
             {"os", QSysInfo::prettyProductName()}, {"agent_version", "0.1.0-cpp"}}, true, cancel);
-        agentId = registered.value("agent_id").toString();
-        if (agentId.isEmpty()) agentId = registered.value("id").toString();
-        if (agentId.isEmpty()) throw Error("Agent registration returned no ID");
-        state.insert("agent_id", agentId); saveState(statePath, state);
+        auto id = registered.value("agent_id").toString();
+        if (id.isEmpty()) id = registered.value("id").toString();
+        if (id.isEmpty()) throw Error("Agent registration returned no ID");
+        state.insert("agent_id", id); saveState(statePath, state);
+        return id;
+    };
+    auto agentId = state.value("agent_id").toString();
+    if (agentId.isEmpty()) agentId = registerAgent();
+    try {
+        api("/v1/agents/heartbeat", {{"agent_id", agentId}}, true, cancel);
+    } catch (const HttpError& error) {
+        // 404: the saved agent is not this account's (the API key changed, or the
+        // agent was removed). Register this machine again under the current key.
+        if (error.status() != 404) throw;
+        state.remove("agent_id"); saveState(statePath, state);
+        agentId = registerAgent();
+        api("/v1/agents/heartbeat", {{"agent_id", agentId}}, true, cancel);
     }
-    api("/v1/agents/heartbeat", {{"agent_id", agentId}}, true, cancel);
     const auto devices = discover(cancel);
     api("/v1/scans", {{"agent_id", agentId}, {"scan_type", "network"}, {"target", "local"},
         {"devices", devices}, {"result", QJsonObject{{"source", "neighbor_table"}}}}, true, cancel);

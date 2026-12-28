@@ -9,9 +9,9 @@
  *   POST   /v1/teams/accept       { team_id } — accept an invite addressed to my email
  *   DELETE /v1/teams/leave        { team_id } — leave a team I'm a member of
  *
- * Team plan inheritance: members of an Operator-owner team get effective_plan
- * upgraded to 'operator'. We do this by checking the user's owned/joined teams
- * inside getEffectivePlan callers — see `effectivePlanForUser()` below.
+ * Team plan inheritance: active members of a team get the owner's plan if it
+ * is higher than their own. Every feature gate reads the plan through
+ * planForUser() in plan_access.ts, which applies this.
  */
 
 import type { Env } from "./index";
@@ -244,50 +244,4 @@ export async function leaveTeam(req: Request, env: Env, user: AuthedUser, cors: 
     { status: "left", joined_at: null }
   );
   return json({ left: true }, {}, cors);
-}
-
-// ─── Helper: effective plan with team inheritance ───────────────────────────
-
-/**
- * Returns user's effective plan, considering team membership.
- * If the user belongs to an Operator-owner team, they inherit operator.
- * Used by callers that want to gate features (in addition to plain getEffectivePlan).
- */
-export async function effectivePlanForUserWithTeams(
-  env: Env,
-  userId: string,
-  baseProfile: ProfileForPlan | null
-): Promise<"community" | "guardian_pro" | "operator"> {
-  const base = getEffectivePlan(baseProfile);
-  if (base === "operator") return base;
-
-  // Find active team memberships
-  const memberships = await dbSelect<{ team_id: string }>(env, "team_members", {
-    select: "team_id",
-    filters: { user_id: `eq.${userId}`, status: `eq.active` },
-    limit: 50,
-  });
-  if (!memberships.length) return base;
-
-  const teamIds = memberships.map((m) => m.team_id);
-  const filter = `in.(${teamIds.map((id) => `"${id}"`).join(",")})`;
-  const teams = await dbSelect<{ owner_id: string }>(env, "teams", {
-    select: "owner_id",
-    filters: { id: filter },
-    limit: 50,
-  });
-  const ownerIds = [...new Set(teams.map((t) => t.owner_id))];
-  if (!ownerIds.length) return base;
-
-  // Pull owners' profiles
-  const ownerFilter = `in.(${ownerIds.map((id) => `"${id}"`).join(",")})`;
-  const owners = await dbSelect<ProfileForPlan>(env, "profiles", {
-    select: "plan,trial_ends_at,subscription_status,current_period_end",
-    filters: { user_id: ownerFilter },
-    limit: 50,
-  });
-  const ownerPlans = owners.map((o) => getEffectivePlan(o));
-  if (ownerPlans.includes("operator")) return "operator";
-  if (ownerPlans.includes("guardian_pro") && base === "community") return "guardian_pro";
-  return base;
 }
