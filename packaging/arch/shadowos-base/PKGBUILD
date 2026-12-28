@@ -27,6 +27,7 @@ optdepends=(
 backup=(
     'etc/sysctl.d/99-shadowos.conf'
     'etc/modprobe.d/99-shadowos-blacklist.conf'
+    'etc/apparmor.d/local/tar'
     'etc/apparmor.d/local/tshark'
 )
 install=shadowos-base.install
@@ -48,6 +49,10 @@ package() {
     # protocols and filesystems.
     install -Dm644 "$AIROOTFS/etc/modprobe.d/99-shadowos-blacklist.conf" \
         "$pkgdir/etc/modprobe.d/99-shadowos-blacklist.conf"
+
+    # tar may unpack into /, which its profile leaves out.
+    install -Dm644 "$AIROOTFS/etc/apparmor.d/local/tar" \
+        "$pkgdir/etc/apparmor.d/local/tar"
 
     # tshark may open captures in the home directory, not only in /tmp.
     install -Dm644 "$AIROOTFS/etc/apparmor.d/local/tshark" \

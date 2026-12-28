@@ -530,6 +530,8 @@ expect "left alone, the machine looks up nothing but a time server" \
 # a file of another name does not.
 reads() { install -o shadow -m 600 "$air/asked.pcap" "/home/shadow/$1"; sudo -u shadow tshark -r "/home/shadow/$1" -c 1 2> /dev/null | wc -l; }
 expect "tshark opens a capture in the home directory, and nothing that is not one" "$(reads capture.pcapng) $(reads letter.txt)" "1 0"
+# AppArmor keeps an eye on tar too, and / itself is the one place it forgot.
+expect "root can unpack an archive into /, as a backup is put back" "$(tar -cf - -C / etc/hostname 2>&1 | tar -xf - -C / 2>&1; echo "$?")" 0
 for how in key launcher link; do
     if opens "$how"; then ok "the browser opens ($how)"; else bad "the browser opens ($how)" "$(browser_trouble "$how")"; fi
     close_browser
