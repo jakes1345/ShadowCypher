@@ -269,13 +269,17 @@ else
     echo
     echo "With a network, asked for $NAME:"
     port=5390
-    for entry in "${entries[@]}"; do
+    # one_answers <entry> <log level>: with that resolver and no other. The
+    # answer is left in $answer, and what dnscrypt-proxy said in a log.
+    one_answers() {
+        local entry=$1 one status=0
         port=$((port + 1))
         cat > "$work/one.toml" << EOF
 listen_addresses = ['127.0.0.1:$port']
 server_names = ['$entry']
 netprobe_timeout = 0
 ignore_system_dns = true
+log_level = $2
 
 [static.'$entry']
 stamp = '$(stamp_of "$entry")'
@@ -283,15 +287,30 @@ EOF
         dnscrypt-proxy -config "$work/one.toml" > "$work/$entry.log" 2>&1 &
         one=$!
         pids+=("$one")
-        if answer=$(asks "$port"); then
-            ok "$entry answers ($answer)"
+        answer=$(asks "$port") || status=1
+        stop "$one"
+        return "$status"
+    }
+    silent=()
+    for entry in "${entries[@]}"; do
+        if one_answers "$entry" 2; then ok "$entry answers ($answer)"; else silent+=("$entry"); fi
+    done
+    # A resolver can be out for a moment, or have had enough of the address
+    # this is asked from, without being gone. One that is gone, or has another
+    # key now, is still that a minute later.
+    if (( ${#silent[@]} )); then
+        echo "  ...   no answer in half a minute from ${silent[*]}; asking again in a minute"
+        sleep 60
+    fi
+    for entry in "${silent[@]}"; do
+        if one_answers "$entry" 0; then
+            ok "$entry answers ($answer), asked a second time"
         else
-            bad "$entry answers" "no answer in half a minute. dnscrypt-proxy said:" \
-                "$(grep -vE 'Now listening|Hot reload|Firefox workaround|load balancing' "$work/$entry.log" | tail -n 3 | cut -c1-200)" \
+            bad "$entry answers" "no answer in half a minute, twice. dnscrypt-proxy said:" \
+                "$(grep -vE 'Now listening|Hot reload|Firefox workaround|load balancing' "$work/$entry.log" | tail -n 12 | cut -c1-200)" \
                 "If this resolver is gone or has changed its key or certificate, copy its entry in" \
                 "dnscrypt-proxy.toml again from the list named there, or take it out."
         fi
-        stop "$one"
     done
 
     port=$((port + 1))
