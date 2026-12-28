@@ -1,32 +1,35 @@
 #!/usr/bin/env bash
 # shadowos-secureboot — UEFI Secure Boot with your own keys, for an installed ShadowOS.
 #
-# Uses sbctl (https://github.com/Foxboron/sbctl), the Arch tool for owner keys:
-#   status    Secure Boot state, enrolled keys, and which boot files are signed
-#   enable    Create keys, enroll them, reinstall GRUB so it runs without shim,
-#             sign GRUB and every kernel in /boot, then check nothing is unsigned
-#   sign      Sign anything `sbctl verify` reports as unsigned (after a manual
-#             grub-install, for example). Kernel updates are signed by sbctl's
-#             own pacman hook, so this is rarely needed.
+#   status    Is Secure Boot on, and is every boot image signed?
+#   enable    Make keys, pack each kernel with its initramfs and its settings into
+#             one signed image, have the firmware start those directly, and give
+#             the firmware the keys. GRUB is taken away: nothing needs it then.
+#   sign      Build and sign the images again: after a change to
+#             /etc/kernel/cmdline, or to add a kernel you installed. Updates of
+#             a kernel that has an image do this by themselves.
 #
 # Options for enable:
-#   --no-microsoft   Enroll only your keys. Firmware drivers on many GPUs and NICs
-#                    are signed by Microsoft; without its keys those cards may not
-#                    initialise before the OS loads, and some boards won't POST.
-#                    Only use this if you know your hardware does not need them.
-#   --dry-run        Print every command instead of running it.
+#   --no-microsoft   Give the firmware your keys only. With Microsoft's keys it also
+#                    starts what Microsoft has signed: other systems, which could
+#                    show a passphrase prompt that looks like yours. But firmware
+#                    code on many graphics and network cards is signed by Microsoft
+#                    too. Without its keys such a card may stay dark until Linux
+#                    has started, and some boards do not start at all.
+#   --dry-run        Print what would be done, and do nothing.
 #
-# What it covers: the firmware starts no GRUB and no kernel but the ones signed
-# here. The initramfs and GRUB's settings, which are on the same unencrypted
-# /boot, are not signed: someone with the disk in their hands can still change
-# those, also to catch the passphrase.
-#
-# The computer needs a TPM that is switched on: without shim, GRUB leaves it to
-# its TPM code to let a kernel through, and that code runs only where there is one.
-#
-# Before `enable`: put the firmware in Setup Mode (in its Secure Boot settings,
-# "Clear keys", "Reset to setup mode" or similar). Afterwards: reboot and turn
-# Secure Boot on in the firmware.
+# Before "enable", put the firmware in Setup Mode (in its Secure Boot settings:
+# "Clear keys", "Reset to setup mode" or similar). Afterwards restart, and switch
+# Secure Boot on in the firmware. Set a password for the firmware's settings, or
+# whoever has the computer in their hands can switch it off again.
+
+# Why there is no boot menu: a menu program signed with these keys starts a signed
+# image and hands it files from the unencrypted boot partition on the way
+# (systemd-boot does, by an "initrd" line anybody can write there). They land in
+# the initramfs, beside what was signed, where they can wait for the passphrase.
+# For the same reason no kernel is ever signed on its own here, and the images take
+# no credentials: systemd's small files with settings, which can hold a whole
+# service, and which it reads from beside a signed image without a signature.
 
 set -euo pipefail
 
@@ -36,24 +39,51 @@ ok()   { echo -e "${GREEN}[+]${NC} $*"; }
 warn() { echo -e "${YELLOW}[~]${NC} $*"; }
 die()  { echo -e "${RED}[-]${NC} $*" >&2; exit 1; }
 
+SELF=$(readlink -f "$0")
+# On the system's own disk, which is encrypted if the person chose so: the images
+# are put together and signed here, and only then copied to the boot partition.
+STATE=/var/lib/shadowos/signed-boot
+SETTINGS=$STATE/settings
+CMDLINE=/etc/kernel/cmdline
+STUB=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
+KEYS=/var/lib/sbctl
+# What goes into the images: those settings, and one more.
+IMAGE_CMDLINE=$STATE/cmdline
+LOG=/var/log/shadowos-secureboot.log
+# mkinitcpio runs one hook of each name, and those in /etc come first: this takes
+# the place of the hook sbctl brings, which signs kernels on their own.
+POST_HOOK=/etc/initcpio/post/sbctl
+PACMAN_HOOK=/etc/pacman.d/hooks/90-shadowos-signed-boot.hook
+
 ORIG_ARGS=("$@")
 DRY=0
 MICROSOFT=1
 CMD="${1:-status}"
 [[ $# -gt 0 ]] && shift
-for arg in "$@"; do
-    case "$arg" in
-        --dry-run)      DRY=1 ;;
-        --no-microsoft) MICROSOFT=0 ;;
-        *) die "unknown option: $arg" ;;
-    esac
-done
+if [[ $CMD != after-mkinitcpio ]]; then
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run)      DRY=1 ;;
+            --no-microsoft) MICROSOFT=0 ;;
+            *) die "unknown option: $arg" ;;
+        esac
+    done
+fi
 
 run() {
-    if [[ "$DRY" -eq 1 ]]; then
+    if (( DRY )); then
         printf '    %q' "$@"; echo
     else
         "$@"
+    fi
+}
+# put <file> [mode]: standard input becomes that file.
+put() {
+    if (( DRY )); then
+        echo "    writes $1"
+        cat > /dev/null
+    else
+        install -D -m "${2:-0644}" /dev/stdin "$1"
     fi
 }
 
@@ -62,154 +92,466 @@ need_root() {
 }
 
 need_tools() {
-    command -v sbctl >/dev/null || die "sbctl is not installed: sudo pacman -S sbctl"
-    [[ -d /sys/firmware/efi ]] || die "this machine booted in legacy BIOS mode; Secure Boot needs UEFI"
-    [[ -e /etc/shadowos/live-iso ]] && die "run this on the installed system, not the live ISO"
-    return 0
+    local tool
+    [[ ! -e /etc/shadowos/live-iso ]] || die "run this on the installed system, not on the live one"
+    [[ -d /sys/firmware/efi ]] || die "this computer started in legacy BIOS mode; Secure Boot needs UEFI"
+    for tool in sbctl jq efibootmgr mkinitcpio objcopy:binutils; do
+        command -v "${tool%%:*}" > /dev/null || die "${tool%%:*} is not installed: sudo pacman -S ${tool##*:}"
+    done
+    [[ -r $STUB ]] || die "$STUB is missing. It is part of the systemd package."
 }
 
-# A sbctl status field as true/false. sbctl --json is stable across 0.x releases.
-sb_field() {
-    sbctl status --json 2>/dev/null | jq -r ".${1} // false"
+# A field of sbctl's status, as true or false.
+sb_field() { sbctl status --json 2> /dev/null | jq -r ".${1} // false"; }
+
+is_signed() {
+    local said
+    said=$(sbctl verify "$1" 2>&1 | sed 's/\x1b\[[0-9;]*m//g') || true
+    [[ $said == *"✓ $1 is signed"* ]]
 }
 
 esp_path() {
-    local p
-    for p in /boot/efi /efi /boot; do
-        if mountpoint -q "$p" && [[ "$(findmnt -no FSTYPE "$p")" == vfat ]]; then
-            echo "$p"; return 0
+    local place
+    for place in /boot /efi /boot/efi; do
+        # Looking inside mounts one that is mounted when it is needed.
+        ls "$place" > /dev/null 2>&1 || continue
+        if [[ $(findmnt -no FSTYPE "$place" | tail -n 1) == vfat && -d $place/EFI ]]; then
+            echo "$place"
+            return 0
+        fi
+    done
+    return 1
+}
+free_on() { df -B1 --output=avail "$1" | tail -n 1; }
+
+# The kernels that are installed, by the names of their packages.
+kernels() {
+    local dir
+    for dir in /usr/lib/modules/*/; do
+        if [[ -f ${dir}vmlinuz && -f ${dir}pkgbase ]]; then cat "${dir}pkgbase"; fi
+    done | sort -u
+}
+installed() { grep -qxF -- "$1" <<< "$(kernels)"; }
+kernel_file() {
+    local dir
+    for dir in /usr/lib/modules/*/; do
+        if [[ -f ${dir}vmlinuz && -f ${dir}pkgbase && $(< "${dir}pkgbase") == "$1" ]]; then
+            echo "${dir}vmlinuz"
+            return 0
         fi
     done
     return 1
 }
 
-# The directory under EFI/ that holds GRUB, as the installer put it there (EFI/ShadowOS).
-grub_id() {
-    local esp="$1" f
-    for f in "$esp"/EFI/*/grubx64.efi; do
-        [[ -f "$f" ]] || continue
-        local id; id="$(basename "$(dirname "$f")")"
-        [[ "$id" == BOOT ]] && continue
-        echo "$id"; return 0
+# Where a kernel's image lies on the boot partition. The one that normally starts
+# is at the place firmware looks at when it has lost its boot entries.
+image_name() { if [[ $1 == "$default" ]]; then echo EFI/BOOT/BOOTX64.EFI; else echo "EFI/Linux/shadowos-$1.efi"; fi; }
+label()      { if [[ $1 == "$default" ]]; then echo ShadowOS; else echo "ShadowOS ($1)"; fi; }
+
+# ── The firmware's boot entries ──────────────────────────────────────────────
+# entries: "<number><tab><label><tab><file, with slashes>" for each one that starts
+# a file on this boot partition. Another disk can hold a ShadowOS as well, with
+# entries of the same names.
+entries() {
+    local id
+    id=$(lsblk -ndo PARTUUID "$(findmnt -no SOURCE "$esp" | tail -n 1)")
+    [[ -n $id ]] || die "cannot tell which partition $esp is"
+    # shellcheck disable=SC1003 # a backslash, as the firmware writes paths
+    efibootmgr 2> /dev/null | tr '\\' / | awk -v id="${id,,}" '
+        /^Boot[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][* ] / && index(tolower($0), id) {
+            number = substr($0, 5, 4)
+            rest = $0
+            sub(/^Boot....[* ] /, "", rest)
+            label = file = rest
+            sub(/\t.*/, "", label)
+            if (match(file, /\/EFI\/[^)\t]*/)) print number "\t" label "\t" substr(file, RSTART + 1, RLENGTH - 1)
+        }'
+}
+# entry_for <label> <file>
+entry_for() {
+    awk -F '\t' -v label="$1" -v file="$2" '$2 == label && tolower($3) == tolower(file) { print $1; exit }' <<< "$(entries)"
+}
+
+# make_entries: every image has one, and they are tried before all others, the
+# kernel that normally starts first.
+make_entries() {
+    local device disk part kernel file number said ours=() rest=()
+    device=$(findmnt -no SOURCE "$esp" | tail -n 1)
+    disk=$(lsblk -ndpo PKNAME "$device")
+    part=$(cat "/sys/class/block/${device##*/}/partition")
+    [[ -n $disk && -n $part ]] || die "cannot tell which disk $esp is on"
+    while IFS= read -r kernel; do
+        file=$(image_name "$kernel")
+        number=$(entry_for "$(label "$kernel")" "$file")
+        if [[ -z $number ]]; then
+            if (( DRY )); then
+                run efibootmgr -q -C -d "$disk" -p "$part" -L "$(label "$kernel")" -l "/$file"
+                continue
+            fi
+            # It warns when another entry has the same name, as GRUB's has at first.
+            said=$(efibootmgr -q -C -d "$disk" -p "$part" -L "$(label "$kernel")" -l "/$file" 2>&1) || true
+            number=$(entry_for "$(label "$kernel")" "$file")
+            [[ -n $number ]] || die "the firmware did not take a boot entry for $kernel. $said"
+        fi
+        ours+=("$number")
+    done < <(echo "$default"; kernels | grep -vxF -- "$default")
+    (( ! DRY )) || return 0
+    mapfile -t rest < <(efibootmgr | sed -n 's/^BootOrder: //p' | tr ',' '\n' | grep -vxF -f <(printf '%s\n' "${ours[@]}"))
+    efibootmgr -q -o "$(printf '%s\n' "${ours[@]}" "${rest[@]}" | sed '/^$/d' | paste -sd,)"
+}
+
+# ── The images ───────────────────────────────────────────────────────────────
+# to_boot <kernel>: its finished image, signed, takes its place on the boot
+# partition. The one that is there stays whole until the new one is.
+to_boot() {
+    local image=$STATE/$1.efi target
+    target=$esp/$(image_name "$1")
+    is_signed "$image" || sbctl sign "$image" > /dev/null
+    is_signed "$image" || die "the image of $1 could not be signed; what is on $esp was left as it was"
+    mkdir -p "${target%/*}"
+    if ! { cp "$image" "$target.new" && sync -f "$target.new" && cmp -s "$image" "$target.new"; }; then
+        rm -f "$target.new"
+        die "the image of $1 does not fit on $esp, or could not be written; what was there was left as it was"
+    fi
+    mv -f "$target.new" "$target"
+    sync -f "$esp"
+    rm -f "$image"
+}
+
+# forget_gone: images and boot entries of kernels that are no longer installed.
+forget_gone() {
+    local image kernel number
+    for image in "$esp"/EFI/Linux/shadowos-*.efi; do
+        [[ -e $image ]] || continue
+        kernel=${image##*/shadowos-}
+        kernel=${kernel%.efi}
+        if [[ $kernel != "$default" ]] && installed "$kernel"; then continue; fi
+        rm -f "$image"
+        number=$(entry_for "ShadowOS ($kernel)" "EFI/Linux/shadowos-$kernel.efi")
+        [[ -z $number ]] || efibootmgr -q -b "$number" -B
+        [[ $kernel == "$default" ]] || log "The image of $kernel was removed: that kernel is not installed any more."
     done
-    return 1
+}
+
+# Every kernel gets settings for mkinitcpio that make one image of it.
+write_presets() {
+    local kernel
+    { cat "$CMDLINE" 2> /dev/null || true; echo systemd.import_credentials=no; } | put "$IMAGE_CMDLINE"
+    for kernel in $(kernels); do
+        # Kept, to go back to if this does not work out.
+        if [[ -e /etc/mkinitcpio.d/$kernel.preset ]] && ! grep -qF "$STATE/" "/etc/mkinitcpio.d/$kernel.preset"; then
+            run install -D -m 0644 "/etc/mkinitcpio.d/$kernel.preset" "$STATE/before/$kernel.preset"
+        fi
+        # The kernel's own copy is off the boot partition as well: nothing there
+        # is to be of use to somebody who brings an initramfs of their own.
+        run install -D -m 0644 "$(kernel_file "$kernel")" "$STATE/vmlinuz-$kernel"
+        put "/etc/mkinitcpio.d/$kernel.preset" << EOF
+# mkinitcpio preset file for the '$kernel' package, written by shadowos-secureboot.
+# The image is signed and copied to the boot partition by $POST_HOOK.
+
+ALL_kver="$STATE/vmlinuz-$kernel"
+ALL_cmdline="$IMAGE_CMDLINE"
+
+PRESETS=('default')
+
+default_uki="$STATE/$kernel.efi"
+EOF
+    done
+    put "$POST_HOOK" 0755 << EOF
+#!/bin/sh
+# Written by shadowos-secureboot. Signs a new boot image and puts it in its place.
+# It has the name of sbctl's own hook, and runs instead of it.
+exec "$SELF" after-mkinitcpio "\$@"
+EOF
+    put "$PACMAN_HOOK" << EOF
+# Written by shadowos-secureboot: a kernel that is removed leaves no signed image.
+[Trigger]
+Type = Path
+Operation = Remove
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Looking after the signed boot images...
+When = PostTransaction
+Exec = $SELF after-removal
+EOF
+    put "$SETTINGS" << EOF
+esp=$esp
+default=$default
+EOF
+}
+
+# Built on the disk, not in memory: the files of one image come to most of a
+# gigabyte before they are packed.
+build_images() {
+    local kernel
+    log "Building the signed images, one for each kernel. This takes a minute or two…"
+    if (( DRY )); then
+        run env TMPDIR=/var/tmp mkinitcpio -P
+        return 0
+    fi
+    if ! env TMPDIR=/var/tmp mkinitcpio -P > "$LOG" 2>&1; then
+        tail -n 12 "$LOG" | sed 's/^/    /' >&2
+        return 1
+    fi
+    for kernel in $(kernels); do
+        if ! is_signed "$esp/$(image_name "$kernel")"; then
+            warn "$esp/$(image_name "$kernel") is not there, or not signed."
+            return 1
+        fi
+        ok "$kernel: $esp/$(image_name "$kernel")"
+    done
+}
+
+# What the kernels had on the boot partition until now.
+remove_loose_kernels() {
+    local kernel file
+    for kernel in $(kernels); do
+        for file in "/boot/vmlinuz-$kernel" "/boot/initramfs-$kernel.img" "/boot/initramfs-$kernel-fallback.img"; do
+            [[ ! -e $file ]] || run rm -f "$file"
+        done
+    done
+}
+
+# ── Commands ─────────────────────────────────────────────────────────────────
+in_use() { [[ -r $SETTINGS ]]; }
+load_settings() {
+    # shellcheck disable=SC1090 # written above
+    . "$SETTINGS"
+    ls "$esp" > /dev/null 2>&1 || true
+    [[ $(findmnt -no FSTYPE "$esp" | tail -n 1) == vfat ]] || die "the boot partition is not mounted at $esp"
 }
 
 cmd_status() {
+    need_root
     need_tools
+    local kernel image name bad=0 file
     sbctl status
     echo
-    log "Signature check of the files sbctl tracks and the ESP:"
-    sbctl verify 2>&1 || true
-}
-
-sign_unsigned() {
-    # sbctl verify prints "✗ <path> is not signed" for each unsigned EFI binary.
-    local f any=0
-    while IFS= read -r f; do
-        [[ -n "$f" ]] || continue
-        any=1
-        log "Signing $f"
-        run sbctl sign -s "$f"
-    done < <(sbctl verify 2>/dev/null | sed -n 's/^✗ \(.*\) is not signed$/\1/p')
-    [[ "$any" -eq 1 ]] || ok "Nothing unsigned."
+    if ! in_use; then
+        log "GRUB starts this system, and nothing on the boot partition is checked. To change that: sudo shadowos-secureboot enable"
+        return 0
+    fi
+    load_settings
+    if [[ $(sb_field secure_boot) != true ]]; then
+        warn "Secure Boot is off, so nothing is checked when this computer starts. Switch it on in the firmware's settings."
+        bad=1
+    fi
+    for kernel in $(kernels); do
+        name=$(image_name "$kernel")
+        image=$esp/$name
+        if [[ ! -e $image ]]; then
+            warn "$kernel has no boot image. Make one: sudo shadowos-secureboot sign"
+            bad=1
+        elif ! is_signed "$image"; then
+            warn "$image is not signed with your keys. Build it again: sudo shadowos-secureboot sign"
+            bad=1
+        elif [[ -z $(entry_for "$(label "$kernel")" "$name") ]]; then
+            ok "$kernel: signed, but the firmware has no entry for it. Make one: sudo shadowos-secureboot sign"
+        else
+            ok "$kernel: signed, and in the firmware's boot menu as \"$(label "$kernel")\""
+        fi
+    done
+    # Anything else that is signed with these keys can be started as well.
+    while IFS= read -r file; do
+        for kernel in $(kernels); do
+            [[ ${file,,} != "${esp,,}/$(image_name "$kernel" | tr '[:upper:]' '[:lower:]')" ]] || continue 2
+        done
+        if is_signed "$file"; then
+            warn "$file is signed with your keys too, and is not one of the images of this system."
+            bad=1
+        fi
+    done < <(find "$esp" -type f \( -iname '*.efi*' -o -name 'vmlinuz*' \))
+    return "$bad"
 }
 
 cmd_sign() {
     need_root
     need_tools
-    sign_unsigned
+    in_use || die "there are no signed images on this system yet: sudo shadowos-secureboot enable"
+    load_settings
+    if ! installed "$default"; then
+        if installed linux-hardened; then default=linux-hardened; else default=$(sed -n 1p <<< "$(kernels)"); fi
+        [[ -n $default ]] || die "no kernel is installed: sudo pacman -S linux-hardened"
+    fi
+    grep -qs 'root=' "$CMDLINE" || die "$CMDLINE does not say where the system is (root=...); an image made with it would not start"
+    write_presets
+    build_images || die "the images could not be built. Those on $esp that are not named above were left as they were. The whole log is $LOG"
+    make_entries
+    (( DRY )) || forget_gone
+    remove_loose_kernels
+    if (( DRY )); then ok "Dry run: nothing was changed."; else ok "Done. The next start uses them."; fi
+}
+
+# Back to how it was. Once the firmware has keys there is no way back: it would
+# refuse the GRUB of before.
+undo() {
+    local preset file number
+    trap - EXIT
+    # One step that fails must not keep the others from being taken.
+    set +e
+    if [[ $(sb_field setup_mode) != true ]]; then
+        warn "The firmware has keys already. The new images stay, because they are signed with them."
+        return 0
+    fi
+    warn "Putting everything back as it was…"
+    while IFS=$'\t' read -r number _ file; do
+        case "${file,,}" in
+            efi/boot/bootx64.efi | efi/linux/shadowos-*.efi) efibootmgr -q -b "$number" -B || true ;;
+        esac
+    done < <(entries)
+    for preset in "$STATE"/before/*.preset; do
+        [[ ! -e $preset ]] || install -m 0644 "$preset" "/etc/mkinitcpio.d/${preset##*/}"
+    done
+    if [[ -e $STATE/before/BOOTX64.EFI ]]; then
+        cp "$STATE/before/BOOTX64.EFI" "$esp/EFI/BOOT/BOOTX64.EFI"
+    else
+        rm -f "$esp/EFI/BOOT/BOOTX64.EFI"
+    fi
+    if [[ -e $STATE/before/cmdline ]]; then
+        install -m 0644 "$STATE/before/cmdline" "$CMDLINE"
+    else
+        rm -f "$CMDLINE"
+    fi
+    rm -f "$esp"/EFI/Linux/shadowos-*.efi "$esp"/EFI/Linux/shadowos-*.efi.new "$esp"/EFI/BOOT/BOOTX64.EFI.new \
+        "$POST_HOOK" "$PACMAN_HOOK"
+    rm -rf "$STATE" "$KEYS"
+    [[ -z $old_keys ]] || mv "$old_keys" "$KEYS"
+    sync -f "$esp"
+    log "The computer starts as it did before."
 }
 
 cmd_enable() {
     need_root
     need_tools
-    command -v jq >/dev/null || die "jq is not installed: sudo pacman -S jq"
-    command -v grub-install >/dev/null || die "GRUB is not installed; this tool supports the GRUB setup the ShadowOS installer creates"
+    local options grub=/boot/grub/grub.cfg kernel size need=0 number file others
+    old_keys=""
 
-    local esp id
-    esp="$(esp_path)" || die "no mounted EFI system partition at /boot/efi, /efi or /boot"
-    id="$(grub_id "$esp")" || die "no GRUB found under $esp/EFI/"
-    log "EFI system partition: $esp, GRUB at EFI/$id"
-
-    if [[ "$(sb_field secure_boot)" == true ]]; then
-        warn "Secure Boot is already on."
-    fi
-    if [[ "$(sb_field setup_mode)" != true ]]; then
-        if [[ "$DRY" -eq 1 ]]; then
-            warn "Firmware is not in Setup Mode (continuing because of --dry-run)."
+    esp=$(esp_path) || die "no EFI system partition is mounted at /boot, /efi or /boot/efi"
+    if [[ $(sb_field setup_mode) != true ]]; then
+        if (( DRY )); then
+            warn "The firmware is not in Setup Mode (going on, because of --dry-run)."
         else
-            die "the firmware is not in Setup Mode. Open its Secure Boot settings, clear or reset the keys to enter Setup Mode, boot back here and run this again."
+            die "the firmware is not in Setup Mode. Open its Secure Boot settings, clear or reset the keys to enter Setup Mode, start this system again and run this again."
         fi
     fi
 
-    # Without a TPM the GRUB made here stops at "grub rescue>" once Secure Boot
-    # is on: "verification requested but nobody cares".
-    if [[ ! -e /sys/class/tpm/tpm0 ]]; then
-        if [[ "$DRY" -eq 1 ]]; then
-            warn "This computer shows no TPM (continuing because of --dry-run)."
-        else
-            die "this computer shows no TPM, and without one GRUB does not start under Secure Boot. Switch it on in the firmware's settings (also called PTT or fTPM), boot back here and run this again. Nothing was changed."
-        fi
-    fi
-
-    # 1. Owner keys (kept in /var/lib/sbctl, root only).
-    if [[ "$(sb_field installed)" == true ]]; then
-        ok "sbctl keys already exist."
+    # What GRUB starts, and with which settings. They go into the images.
+    if in_use; then
+        load_settings
+        options=$(< "$CMDLINE")
     else
-        log "Creating Secure Boot keys (PK, KEK, db)…"
-        run sbctl create-keys
+        [[ -r $grub ]] || die "$grub is not there; this program goes by the settings in it"
+        read -r default options <<< "$(awk '$1 == "linux" { $1 = ""; print; exit }' "$grub")"
+        default=${default##*/vmlinuz-}
     fi
+    [[ $options == *root=* ]] || die "$grub does not say where the system is (root=...)"
+    installed "$default" || die "the kernel that starts now ($default) does not belong to an installed package"
+    log "Boot partition: $esp. Kernels: $(kernels | paste -sd' '), and $default is the one that starts."
 
-    # 2. Enroll.
-    if [[ "$MICROSOFT" -eq 1 ]]; then
-        log "Enrolling your keys together with Microsoft's (keeps GPU/NIC option ROMs working)…"
-        run sbctl enroll-keys --microsoft
-    else
-        warn "Enrolling only your keys (--no-microsoft)."
-        run sbctl enroll-keys --yes-this-might-brick-my-machine
-    fi
-
-    # 3. GRUB without shim: its shim_lock verifier is off, since the firmware itself
-    #    now checks GRUB's signature, and the TPM code that takes its place is built
-    #    in. The copy at EFI/BOOT, which the firmware starts when it has no boot
-    #    entry, has to be made the same way: signing it is not enough.
-    log "Reinstalling GRUB for Secure Boot without shim…"
-    local grub=(grub-install --target=x86_64-efi --efi-directory="$esp" --modules=tpm --disable-shim-lock)
-    run "${grub[@]}" --bootloader-id="$id"
-    if [[ -f "$esp/EFI/BOOT/BOOTX64.EFI" ]]; then
-        run "${grub[@]}" --removable --no-nvram
-    fi
-    run grub-mkconfig -o /boot/grub/grub.cfg
-
-    # 4. Sign GRUB, the fallback loader if there is one, and every kernel. -s saves
-    #    each path in sbctl's database, so its pacman hook re-signs them on updates.
-    local f
-    for f in "$esp/EFI/$id/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI" /boot/vmlinuz-*; do
-        [[ -f "$f" ]] || continue
-        log "Signing $f"
-        run sbctl sign -s "$f"
+    # Room for the new images beside what is there: until the end, what starts now
+    # goes on doing so.
+    for kernel in $(kernels); do
+        size=$(stat -Lc %s "/boot/initramfs-$kernel.img" 2> /dev/null || echo 240000000)
+        need=$(( need + size + $(stat -Lc %s "$(kernel_file "$kernel")") + 4000000 ))
     done
+    in_use || (( $(free_on "$esp") > need )) \
+        || die "$esp needs $(( need / 1000000 )) MB free for the images and has $(( $(free_on "$esp") / 1000000 )). Nothing was changed."
+    (( $(free_on /var/lib) > need * 2 )) \
+        || die "the disk needs $(( need * 2 / 1000000 )) MB free to build the images. Nothing was changed."
 
-    # 5. Anything else on the ESP that would fail to load.
-    [[ "$DRY" -eq 1 ]] || sign_unsigned
+    # Other systems that start from the same partition. Theirs is not touched.
+    others=$(find "$esp/EFI" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -vixE 'boot|linux|shadowos' | paste -sd' ') || true
+
+    # From here on, whatever goes wrong is taken back.
+    if (( ! DRY )) && ! in_use; then trap undo EXIT; fi
+
+    # 1. Keys, for root only. Always new ones: what the old ones signed, a GRUB for
+    #    example, must not be startable any more.
+    if [[ -e $KEYS ]]; then
+        old_keys=$KEYS.before-$(date +%Y%m%d-%H%M%S)
+        run mv "$KEYS" "$old_keys"
+    fi
+    log "Making keys…"
+    run sbctl create-keys
+
+    # 2. The images.
+    if ! in_use; then
+        [[ ! -e $CMDLINE ]] || run install -D -m 0644 "$CMDLINE" "$STATE/before/cmdline"
+        [[ ! -e $esp/EFI/BOOT/BOOTX64.EFI ]] || run install -D -m 0600 "$esp/EFI/BOOT/BOOTX64.EFI" "$STATE/before/BOOTX64.EFI"
+        put "$CMDLINE" <<< "$options"
+    fi
+    write_presets
+    build_images || die "the images could not be built. The whole log is $LOG"
+
+    # 3. The firmware starts them from now on, with or without Secure Boot.
+    log "Telling the firmware about them…"
+    make_entries
+
+    # 4. The keys go to the firmware last: from here on it may insist on them.
+    if (( MICROSOFT )); then
+        log "Giving the firmware your keys, and Microsoft's with them (for the firmware code on graphics and network cards)…"
+        run sbctl enroll-keys --microsoft || die "the firmware did not take the keys"
+    else
+        log "Giving the firmware your keys, and no others…"
+        run sbctl enroll-keys --yes-this-might-brick-my-machine || die "the firmware did not take the keys"
+    fi
+    trap - EXIT
+
+    # 5. What nothing starts any more.
+    while IFS=$'\t' read -r number _ file; do
+        [[ ${file,,} != efi/shadowos/grubx64.efi ]] || run efibootmgr -q -b "$number" -B
+    done < <(entries)
+    [[ ! -d $esp/EFI/ShadowOS ]] || run rm -rf "$esp/EFI/ShadowOS"
+    [[ ! -d /boot/grub ]] || run rm -rf /boot/grub
+    remove_loose_kernels
+    run rm -rf "$STATE/before"
 
     echo
-    if [[ "$DRY" -eq 0 ]] && grep -q '✗' <<< "$(sbctl verify 2> /dev/null)"; then
-        sbctl verify || true
-        die "some boot files are still unsigned (above). Don't turn Secure Boot on until they are signed: sudo shadowos-secureboot sign"
+    if (( DRY )); then ok "Dry run: nothing was changed."; return 0; fi
+    ok "The boot images are signed, and the firmware has your keys."
+    echo -e "    Restart, open the firmware's settings, and switch ${BOLD}Secure Boot${NC} on, if it is not on by itself."
+    echo    "    Set a password for the firmware's settings while you are there."
+    echo -e "    Then look at: ${TEAL}sudo shadowos-secureboot status${NC}"
+    echo    "    To start another kernel, pick it in the firmware's own boot menu."
+    [[ -z $others ]] || warn "Other systems start from $esp too ($others). With Secure Boot on, the firmware starts only those that Microsoft has signed, or that you sign yourself."
+}
+
+# mkinitcpio has made something: <kernel> <initramfs> [image].
+cmd_after_mkinitcpio() {
+    local image=${3:-} kernel
+    in_use || return 0
+    load_settings
+    if [[ $image == "$STATE"/*.efi ]]; then
+        kernel=${image##*/}
+        kernel=${kernel%.efi}
+        to_boot "$kernel"
+        ok "The image of $kernel is signed and in its place."
+    elif [[ -z $image ]]; then
+        warn "This kernel has no signed image, and Secure Boot will not start it. Make one: sudo shadowos-secureboot sign"
+    else
+        sbctl sign "$image"
     fi
-    if [[ "$DRY" -eq 1 ]]; then ok "Dry run: nothing was changed."; return 0; fi
-    ok "Keys enrolled and boot files signed."
-    echo -e "    Reboot, open the firmware settings, and turn ${BOLD}Secure Boot${NC} on."
-    echo -e "    Then check with: ${TEAL}shadowos-secureboot status${NC}"
-    echo "    Should it stop at \"grub rescue>\", turn Secure Boot off again: it starts as before."
+}
+
+# pacman has removed a kernel, or replaced it with a newer one.
+cmd_after_removal() {
+    in_use || return 0
+    load_settings
+    if installed "$default"; then
+        forget_gone
+    elif [[ -n $(kernels) ]]; then
+        # The one that normally starts is gone: another one takes its place.
+        cmd_sign
+    fi
 }
 
 case "$CMD" in
-    status) cmd_status ;;
-    enable) cmd_enable ;;
-    sign)   cmd_sign ;;
-    -h|--help|help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
+    status)           cmd_status ;;
+    enable)           cmd_enable ;;
+    sign)             cmd_sign ;;
+    after-mkinitcpio) cmd_after_mkinitcpio "$@" ;;
+    after-removal)    cmd_after_removal ;;
+    -h|--help|help)   sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command: $CMD (status, enable, sign)" ;;
 esac

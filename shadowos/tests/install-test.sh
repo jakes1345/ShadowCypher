@@ -19,18 +19,20 @@
 #   3. to 5. The disk again, three times: switched off in privacy mode, in ghost
 #      mode and in normal mode. Each has to be what it was switched off as,
 #      before anything leaves it. What is checked is in install-test-modes.sh.
-#   6. to 8. With UEFI, the disk in a machine with a TPM and firmware that can do
-#      Secure Boot: shadowos-secureboot enable, a start with Secure Boot on,
-#      and one more without ShadowOS's boot entry. What is checked is in
+#   6. to 8. With UEFI, the disk in a machine with firmware that can do Secure Boot:
+#      shadowos-secureboot enable, a start with Secure Boot on, and one more in a
+#      machine without a TPM, without ShadowOS's boot entries, and with things
+#      left on the boot partition by somebody. What is checked is in
 #      install-test-secureboot.sh.
 #
 # Nobody sits at any of them. As in boot-test.sh, QEMU hands each one
 # systemd credentials (SMBIOS type 11), which add the one service that runs
 # the checks. An encrypted disk is unlocked the same way, with the passphrase
 # as the credential cryptsetup.passphrase: that is how a virtual machine is
-# unlocked without a keyboard. A real machine asks at boot. One thing is
-# typed, through QEMU, as at a keyboard: the account's password at the login
-# screen of the installed system, to see that the account gets in.
+# unlocked without a keyboard. A real machine asks at boot. Two things are typed,
+# through QEMU, as at a keyboard: the account's password at the login screen of the
+# installed system, to see that the account gets in, and the disk's passphrase at
+# the starts with Secure Boot, which take no credentials.
 #
 #   INSTALL_TEST_FIRMWARE=uefi|bios   default: UEFI where OVMF is installed
 #   INSTALL_TEST_ENCRYPT=yes|no       default: yes
@@ -152,10 +154,10 @@ fi
 # own_disk <its place in the boot order>: the device for QEMU.
 if [[ $booted == uefi ]]; then
     connection=nvme
-    own_disk() { echo "nvme,drive=disk,serial=shadowos-install-test,bootindex=$1"; }
+    own_disk() { echo "nvme,drive=disk,serial=shadowos-test,bootindex=$1"; }
 else
     connection=sata
-    own_disk() { echo "ide-hd,drive=disk,bus=ide.0,serial=shadowos-install-test,bootindex=$1"; }
+    own_disk() { echo "ide-hd,drive=disk,bus=ide.0,serial=shadowos-test,bootindex=$1"; }
 fi
 echo "Firmware: ${booted^^}. Disk: ${connection^^}. Disk encryption: $encrypt."
 
@@ -244,17 +246,24 @@ hand() {
 mkfifo "$work/monitor.in" "$work/monitor.out"
 say() { printf '%s\n' "$1" > "$work/monitor.in"; }
 
-# The keys that spell the account's password on the keyboard layout chosen
-# above, a German one: its hyphen is where a US keyboard has the slash. The
-# script on the installed system asks for them at the login screen.
-password_keys=(p a p e r slash shift-l a n t e r n spc 7 ret)
-type_password() {
+# press <key...>: one after the other, as QEMU calls them.
+press() {
     local key
-    for key in "${password_keys[@]}"; do
+    for key in "$@"; do
         say "sendkey $key"
         sleep 0.3
     done
 }
+# The keys that spell the account's password on the keyboard layout chosen
+# above, a German one: its hyphen is where a US keyboard has the slash. The
+# script on the installed system asks for them at the login screen.
+password_keys=(p a p e r slash shift-l a n t e r n spc 7 ret)
+type_password() { press "${password_keys[@]}"; }
+# The disk's passphrase, at the start. Nothing says when the question is on the
+# screen, so it is typed again and again until the disk is open, each time after
+# Ctrl-U, which empties the line. What is typed before the question is lost.
+passphrase_keys=(ctrl-u s e v e n spc q u i e t spc shift-h a r b o u r s spc 1 9 ret)
+asks=""
 
 # machine <name> <first line of its results> <minutes with KVM> <minutes emulated> <drives...>
 # Runs until the machine switches itself off, shows what the script inside
@@ -289,7 +298,7 @@ machine() {
 
     echo
     echo "── $first: up to $(( limit / 60 )) minutes ──"
-    local started=$SECONDS shown=0 have asked
+    local started=$SECONDS shown=0 have asked typed=$SECONDS
     while kill -0 "$qemu" 2> /dev/null; do
         if (( SECONDS - started > limit )); then
             echo
@@ -303,6 +312,10 @@ machine() {
             break
         fi
         have=$(results | wc -l)
+        if [[ -n $asks && $have == 0 ]] && (( SECONDS - typed > 10 * patience )); then
+            press "${passphrase_keys[@]}"
+            typed=$SECONDS
+        fi
         if (( have > shown )); then
             # "::login" is the script inside asking for the password to be typed.
             results | sed -n "$(( shown + 1 )),${have}p" | grep -vx '::login' || true
@@ -390,19 +403,26 @@ if [[ $booted == uefi ]]; then
     firmware=("${secure_firmware[@]}")
     mkdir "$work/tpm"
     for step in setup on fallback; do
-        # The TPM keeps its state from one start to the next. It goes when the
-        # machine does.
-        swtpm socket --tpm2 --terminate --flags startup-clear \
-            --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" &
-        swtpm=$!
-        for _ in {1..50}; do [[ -S $work/tpm.sock ]] && break; sleep 0.1; done
+        # From the second start on nobody but the person at the keyboard can open the
+        # disk. The credentials are offered all the same, and must not be taken.
+        [[ $step == setup || $encrypt == no ]] || asks=passphrase
+        tpm=()
+        if [[ $step != fallback ]]; then
+            # The TPM keeps its state from one start to the next. It goes when the
+            # machine does.
+            swtpm socket --tpm2 --terminate --flags startup-clear \
+                --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" &
+            swtpm=$!
+            for _ in {1..50}; do [[ -S $work/tpm.sock ]] && break; sleep 0.1; done
+            tpm=(-chardev "socket,id=tpm,path=$work/tpm.sock"
+                 -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0)
+        fi
         echo "step=$step" >> "$work/settings"
         hand "$in_secureboot"
         [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
         machine "secureboot-$step" "ShadowOS install test, Secure Boot: $step" 15 90 \
             "${usb[@]}" \
-            -chardev "socket,id=tpm,path=$work/tpm.sock" \
-            -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0 \
+            "${tpm[@]}" \
             -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
             -device "$(own_disk 0)" \
             || failed

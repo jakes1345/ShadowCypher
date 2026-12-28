@@ -12,7 +12,7 @@ depends=(
     'nftables' 'tor' 'macchanger'
     'shadowos-tor-transports'   # shadow-bridges: lyrebird (obfs4) and the built-in bridge list
     'gnupg' 'tar' 'xz'  # shadow-torbrowser checks the Tor Project's signature, then unpacks
-    'jq'                # shadow-leak-test, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn
+    'jq'                # shadow-leak-test, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn, shadowos-secureboot
     'bind'              # dig: shadow-leak-test asks who answers name lookups
     'sudo'              # shadow-mode, shadow-update and others run their privileged steps through it
 )
@@ -22,6 +22,7 @@ optdepends=(
     'libnotify: desktop notifications'
     'foot: a terminal for shadow-term (it tries ghostty, kitty, foot, alacritty)'
     'ollama: shadow-ai-overlay and shadowos-ai-setup'
+    'sbctl: shadowos-secureboot, which also uses efibootmgr, mkinitcpio and binutils'
     'openssh: shadow-help-me opens its SSH server as a Tor onion service'
     'wireguard-tools: shadow-vpn import, up and down'
     'openresolv: shadow-vpn up, for a tunnel that sets its own DNS server'
