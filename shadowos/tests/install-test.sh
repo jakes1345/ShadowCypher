@@ -242,9 +242,15 @@ hand() {
 }
 
 # ── Running one ──────────────────────────────────────────────────────────────
-# say <command>: to QEMU's monitor, which listens on a pair of pipes.
+# say <command>: to QEMU's monitor, which listens on a pair of pipes. machine()
+# keeps its own hold on the one for commands: opened for each command, it would wait
+# for ever for a reader as soon as the machine has switched itself off.
 mkfifo "$work/monitor.in" "$work/monitor.out"
-say() { printf '%s\n' "$1" > "$work/monitor.in"; }
+say() { printf '%s\n' "$1" >&9; }
+
+# plain: a serial port's text without the colours and cursor movements meant for a
+# terminal.
+plain() { tr -d '\r' | sed -e 's/\x1b\[[0-9;?=]*[A-Za-z]//g' -e 's/\x1b[()][A-Za-z0-9]//g'; }
 
 # press <key...>: one after the other, as QEMU calls them.
 press() {
@@ -275,6 +281,7 @@ machine() {
     local console="$logs/$name-console.log" result="$logs/$name-result.log"
     : > "$console"
     : > "$result"
+    exec 9<> "$work/monitor.in"
 
     # The network is QEMU's own and leads nowhere (restrict=on): the installer
     # says it needs none, and gets none.
@@ -294,7 +301,8 @@ machine() {
 
     # The firmware and the boot menu write to every serial port there is. What
     # counts on the second one starts with the first line of the script inside.
-    results() { tr -d '\r' < "$result" | sed -n "/^$first\$/,\$p"; }
+    # A colour that one of them ends with stands at the start of that line.
+    results() { plain < "$result" | sed -n "/^$first\$/,\$p"; }
 
     echo
     echo "── $first: up to $(( limit / 60 )) minutes ──"
@@ -327,6 +335,8 @@ machine() {
     done
     wait "$qemu" 2> /dev/null || true
     qemu=""
+    # Closed on both ends, the pipe is empty again for the next machine.
+    exec 9>&-
     results | sed -n "$(( shown + 1 )),\$p" | grep -vx '::login' || true
     echo
     echo "It ran for $(( (SECONDS - started) / 60 )) min $(( (SECONDS - started) % 60 )) s."
@@ -337,9 +347,7 @@ machine() {
     if [[ -z $verdict ]]; then
         echo "The checks inside the machine did not finish, so there is no verdict."
         echo "The last of what the machine wrote to its console:"
-        # Without the colours and cursor movements meant for a terminal.
-        tr -d '\r' < "$console" | sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\x1b[()][A-Za-z0-9]//g' \
-            | grep -v '^[[:space:]]*$' | tail -n 60 | cut -c1-200 | sed 's/^/    /'
+        plain < "$console" | grep -v '^[[:space:]]*$' | tail -n 60 | cut -c1-200 | sed 's/^/    /'
     fi
     return 1
 }
