@@ -95,6 +95,14 @@ grub_id() {
     return 1
 }
 
+# Whether sbctl finds a file signed with the keys here. Anything else it says,
+# also that it could not look, counts as no.
+signed() {
+    local said
+    said="$(sbctl verify "$1" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')" || true
+    [[ "$said" == *"✓ $1 is signed"* ]]
+}
+
 cmd_status() {
     need_tools
     sbctl status
@@ -105,13 +113,14 @@ cmd_status() {
 
 sign_unsigned() {
     # sbctl verify prints "✗ <path> is not signed" for each unsigned EFI binary.
-    local f any=0
+    local f said any=0
+    said="$(sbctl verify 2>&1)" || die "sbctl could not check the boot files: $said"
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
         any=1
         log "Signing $f"
         run sbctl sign -s "$f"
-    done < <(sbctl verify 2>/dev/null | sed -n 's/^✗ \(.*\) is not signed$/\1/p')
+    done < <(sed -n 's/^✗ \(.*\) is not signed$/\1/p' <<< "$said")
     [[ "$any" -eq 1 ]] || ok "Nothing unsigned."
 }
 
@@ -131,6 +140,15 @@ cmd_enable() {
     esp="$(esp_path)" || die "no mounted EFI system partition at /boot/efi, /efi or /boot"
     id="$(grub_id "$esp")" || die "no GRUB found under $esp/EFI/"
     log "EFI system partition: $esp, GRUB at EFI/$id"
+
+    # sbctl looks for the partition by its type. The installer gave it a wrong one
+    # until the end of 2026.
+    local source disk
+    source="$(findmnt -no SOURCE "$esp")"
+    if [[ "$(lsblk -dno PARTTYPENAME "$source")" != "EFI System" ]]; then
+        disk="/dev/$(lsblk -dno PKNAME "$source")"
+        die "$source is not marked as an EFI system partition, and sbctl does not find it. Nothing was changed. Mark it, restart, and run this again: sudo sfdisk --no-reread --part-type $disk $(lsblk -dno PARTN "$source") uefi"
+    fi
 
     if [[ "$(sb_field secure_boot)" == true ]]; then
         warn "Secure Boot is already on."
@@ -184,18 +202,19 @@ cmd_enable() {
 
     # 4. Sign GRUB, the fallback loader if there is one, and every kernel. -s saves
     #    each path in sbctl's database, so its pacman hook re-signs them on updates.
-    local f
+    local f unsigned=()
     for f in "$esp/EFI/$id/grubx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI" /boot/vmlinuz-*; do
         [[ -f "$f" ]] || continue
         log "Signing $f"
         run sbctl sign -s "$f"
+        [[ "$DRY" -eq 1 ]] || signed "$f" || unsigned+=("$f")
     done
 
     # 5. Anything else on the ESP that would fail to load.
     [[ "$DRY" -eq 1 ]] || sign_unsigned
 
     echo
-    if [[ "$DRY" -eq 0 ]] && grep -q '✗' <<< "$(sbctl verify 2> /dev/null)"; then
+    if (( ${#unsigned[@]} )); then
         sbctl verify || true
         die "some boot files are still unsigned (above). Don't turn Secure Boot on until they are signed: sudo shadowos-secureboot sign"
     fi

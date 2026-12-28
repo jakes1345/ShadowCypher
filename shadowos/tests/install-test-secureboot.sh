@@ -95,9 +95,16 @@ case $step in
             bad "shadowos-secureboot enable does its work" "it ended with $rc:" "$(plain <<< "$said" | tail -n 12)"
         fi
         expect "the firmware has keys now"                 "$(state | cut -d' ' -f1)" 0
-        expect "every boot file is signed: both copies of GRUB and both kernels" \
-            "$(for file in /boot/EFI/ShadowOS/grubx64.efi /boot/EFI/BOOT/BOOTX64.EFI /boot/vmlinuz-linux-hardened /boot/vmlinuz-linux; do
-                grep -q "^✓ $file is signed" <<< "$(sbctl verify "$file" 2>&1 | plain)" || echo "$file"; done | paste -sd' ')" ""
+        left=()
+        for file in /boot/EFI/ShadowOS/grubx64.efi /boot/EFI/BOOT/BOOTX64.EFI /boot/vmlinuz-linux-hardened /boot/vmlinuz-linux; do
+            said=$(sbctl verify "$file" 2>&1 | plain)
+            [[ $said == "✓ $file is signed" ]] || left+=("$file: $said")
+        done
+        if (( ${#left[@]} == 0 )); then
+            ok "every boot file is signed: both copies of GRUB and both kernels"
+        else
+            bad "every boot file is signed: both copies of GRUB and both kernels" "${left[@]}"
+        fi
         ;;
     on)
         expect "Secure Boot is on"                         "$(state)" "0 1"
