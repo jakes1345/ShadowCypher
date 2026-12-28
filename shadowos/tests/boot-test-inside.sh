@@ -975,8 +975,12 @@ went "shadow-mode check agrees that nothing leaves beside Tor"
 kill "$tcpdump_pid" 2> /dev/null
 wait "$tcpdump_pid" 2> /dev/null
 # leaves_for <file>: where what this machine sent went, and by what protocol.
+# The recording has both directions, and the far end sends things of its own
+# accord too (it asks for IPv6 routers). Which end a packet is from is told by
+# the address of the card, whatever IP address it carries.
 leaves_for() {
-    tcpdump -nr "$1" "src host $US or ip6" 2> /dev/null | awk '{ to = $5; sub(/:$/, "", to); print ($2 == "IP" && /Flags/ ? "tcp" : "other"), to }' \
+    tcpdump -nr "$1" "ether src $(cat /sys/class/net/bt-out/address)" 2> /dev/null \
+        | awk '{ to = $5; sub(/:$/, "", to); print ($2 == "IP" && /Flags/ ? "tcp" : "other"), to }' \
         | sort | uniq -c | sort -rn
 }
 beside=$(leaves_for "$air/tor.pcap" | grep -vE ' tcp 198\.51\.100\.1[1-6]\.(5000|7000)$')
@@ -1007,7 +1011,7 @@ if a_relay "$seen_as"; then ok "and carries a program's connection"; else bad "a
 kill "$tcpdump_pid" 2> /dev/null
 wait "$tcpdump_pid" 2> /dev/null
 expect "somebody on the line sees one address, which is not on the list" \
-    "$(leaves_for "$air/bridge.pcap" | grep -vE '\.(5000|7000)$' | awk '{ print $2, $3 }' | paste -sd,)" "tcp $BRIDGE.4430"
+    "$(leaves_for "$air/bridge.pcap" | awk '{ print $2, $3 }' | paste -sd,)" "tcp $BRIDGE.4430"
 run shadow-bridges off
 went "and it can be switched off"
 # Ghost mode, from here: Tor goes on, or starts again, and carries what is asked.
