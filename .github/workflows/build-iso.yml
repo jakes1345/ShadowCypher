@@ -171,7 +171,7 @@ jobs:
             --volume "${{ github.workspace }}:/src:ro" \
             archlinux:latest \
             bash -e -c '
-              pacman -Syu --noconfirm --needed diffutils gawk dnscrypt-proxy
+              pacman -Syu --noconfirm --needed diffutils gawk dnscrypt-proxy tor
               bash /src/shadowos/tests/image-settings-test.sh
             '
 

@@ -16,7 +16,8 @@
 #     was edited stays as it is, and this says so when there is something new.
 #   - A file you deleted stays deleted.
 #   - What ShadowOS no longer has goes, unless it was edited.
-#   - The DNS service chosen in shadowos-setup is kept in the new file.
+#   - The DNS service chosen in shadowos-setup is kept in the new file, and so
+#     are the bridges that Tor connects through.
 #
 # What ShadowOS put there is on record in /var/lib/shadowos/image-settings. A
 # machine from before there was a record goes by image.before: the versions that
@@ -43,21 +44,27 @@ record=$root/var/lib/shadowos/image-settings
 #   dnscrypt-proxy.toml  the resolvers, which shadowos-setup writes
 #   os-release           the image the machine was installed from, which the
 #                        build of the image writes
+#   torrc                the bridges, which shadow-bridges writes, and the line
+#                        that shadow-help-me adds
 chosen() {
     case $1 in
         etc/dnscrypt-proxy/dnscrypt-proxy.toml) echo '^(server_names|require_nofilter)[ \t]*=' ;;
         etc/os-release)                         echo '^IMAGE_(ID|VERSION)=' ;;
+        etc/tor/torrc)                          echo '^(## (>>>|<<<) shadow-bridges|(UseBridges|ClientTransportPlugin|Bridge) |## Added by shadow-help-me|%include /etc/tor/torrc[.]d/)' ;;
     esac
 }
 
 # part <file> <pattern> rest|chosen: the file without those lines, or only
-# them. A value that is a list goes on to the line that closes it.
+# them. A value that is a list goes on to the line that closes it. Empty lines
+# at the end do not count: what is added to a file often starts with one.
 part() {
     PATTERN=$2 awk -v want="$3" '
         !in_list { mine = ($0 ~ ENVIRON["PATTERN"]) }
         mine && !in_list && /=[ \t]*\[/ && !/\]/ { in_list = 1; if (want == "chosen") print; next }
         in_list { if (want == "chosen") print; if (/^[ \t]*\]/) in_list = 0; next }
-        mine == (want == "chosen") { print }
+        mine != (want == "chosen") { next }
+        /^[ \t]*$/ { empty = empty $0 "\n"; next }
+        { printf "%s", empty; empty = ""; print }
     ' "$1"
 }
 
@@ -88,9 +95,14 @@ merged() {
 
 # usable <path> <file>: does the program that reads it accept the merged file?
 usable() {
-    [[ $1 == etc/dnscrypt-proxy/dnscrypt-proxy.toml ]] || return 0
-    command -v dnscrypt-proxy > /dev/null || return 0
-    dnscrypt-proxy -config "$2" -check > /dev/null 2>&1
+    case $1 in
+        etc/dnscrypt-proxy/dnscrypt-proxy.toml)
+            command -v dnscrypt-proxy > /dev/null || return 0
+            dnscrypt-proxy -config "$2" -check > /dev/null 2>&1 ;;
+        etc/tor/torrc)
+            command -v tor > /dev/null || return 0
+            tor --verify-config -f "$2" > /dev/null 2>&1 ;;
+    esac
 }
 
 # ── Versions ─────────────────────────────────────────────────────────────────
@@ -171,6 +183,12 @@ while IFS= read -r -d '' path; do
         merged "$new/$path" "$root/$path" "$pattern" > "$next"
         if usable "$path" "$next"; then
             if put "$path" "$next"; then changed+=("changed  /$path (what was set in it is kept)"); else failed+=("/$path"); continue; fi
+        elif [[ $path == etc/tor/torrc ]]; then
+            # Without its bridges, Tor would connect for everybody on the
+            # network to see. The old file does work, so it stays, and stays on
+            # record for the next release to replace.
+            yours+=("/$path")
+            printf '%s %s\n' "$rest" "$path" >> "$next.record"
         elif put "$path" "$new/$path"; then
             changed+=("changed  /$path (what was set in it does not work any more: shadowos-setup)")
         else

@@ -284,6 +284,9 @@ while IFS= read -r -d '' file; do
     if [[ $path == /etc/os-release ]]; then
         # The machine's own also says which image it was installed from.
         cmp -s "$file" <(grep -vE '^IMAGE_(ID|VERSION)=' "$path") || differ+=" $path"
+    elif [[ $path == /etc/tor/torrc ]]; then
+        # And shadow-help-me, which was used just now, had Tor read torrc.d too.
+        cmp -s "$path" <(cat "$file"; printf '\n## Added by shadow-help-me.\n%%include /etc/tor/torrc.d/*.conf\n') || differ+=" $path"
     elif [[ -L $file ]]; then
         [[ $(readlink "$path") == "$(readlink "$file")" ]] || differ+=" $path"
     else

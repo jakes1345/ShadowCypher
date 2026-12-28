@@ -14,19 +14,19 @@
 #   - the same machine at the next releases;
 #   - one that was not installed from the image.
 #
-# The DNS settings are the real file, and dnscrypt-proxy itself says whether it
-# can work with what comes out.
+# The settings of the DNS service and of Tor are the real files, and dnscrypt-proxy
+# and Tor say themselves whether they can work with what comes out.
 #
 # Nothing outside a temporary directory is touched.
 #
-# Needs: awk, diffutils, dnscrypt-proxy.
+# Needs: awk, diffutils, dnscrypt-proxy, tor.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 program=$here/../../packaging/arch/shadowos-base/image-settings
 profile=$here/../profile/airootfs
 
-for tool in awk cmp dnscrypt-proxy; do
+for tool in awk cmp dnscrypt-proxy tor; do
     command -v "$tool" > /dev/null || { echo "Missing: $tool" >&2; exit 2; }
 done
 
@@ -192,6 +192,56 @@ echo "rest:$(printf 'NAME="ShadowOS"\nPRETTY_NAME="ShadowOS 8"\n' | sum) etc/os-
 update
 check "is the new one, and still says which image it was installed from" "$(has etc/os-release)" \
     "$(printf 'NAME="ShadowOS"\nPRETTY_NAME="ShadowOS 9"\nIMAGE_ID=shadowos\nIMAGE_VERSION=8.0-2026.01.01')"
+
+
+# shadow-bridges and shadow-help-me write into Tor's settings. That is not
+# somebody editing them, and a machine that loses its bridges in an update would
+# connect to Tor for everybody on the network to see.
+echo "What ShadowOS's own commands wrote into Tor's settings"
+torrc=etc/tor/torrc
+bridges='## >>> shadow-bridges own — written by "shadow-bridges"; change it with that command
+UseBridges 1
+ClientTransportPlugin obfs4 exec /usr/lib/shadowos/tor/lyrebird
+Bridge obfs4 192.0.2.7:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA iat-mode=0
+Bridge obfs4 [2001:db8::7]:443 89ABCDEF0123456789ABCDEF0123456789ABCDEF cert=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB iat-mode=1
+## <<< shadow-bridges'
+help='## Added by shadow-help-me.
+%include /etc/tor/torrc.d/*.conf'
+mkdir -p "$root/etc/tor" "$image/etc/tor"
+# As image.before has it for the machines that have no record yet.
+grep " $torrc\$" "${program%-settings}.before" >> "$root/var/lib/shadowos/image-settings"
+cp "$profile/$torrc" "$image/$torrc"
+{ cat "$profile/$torrc"; printf '\n%s\n' "$help"; printf '%s\n' "$bridges"; } > "$root/$torrc"
+before=$(state)
+update
+check "is no edit: with nothing new, nothing is said"    "$said" ""
+check "and nothing changed"                              "$(state)" "$before"
+{ cat "$profile/$torrc"; echo '# A line that is new in this release.'; } > "$image/$torrc"
+update
+check "stays when the settings around it get the new version" \
+    "$(diff <(cat "$image/$torrc"; printf '%s\n%s\n' "$help" "$bridges") "$root/$torrc" && echo same)" same
+says  "and that is said"                                 "/$torrc (what was set in it is kept)"
+if tor --verify-config -f "$root/$torrc" > "$work/tor.log" 2>&1; then
+    ok "Tor accepts it"
+else
+    bad "Tor accepts it" "$(tail -n 3 "$work/tor.log")"
+fi
+echo 'ThisIsNoSetting 1' >> "$image/$torrc"
+before=$(state)
+update
+check "a file Tor would not accept is not put there, and the bridges stay" "$(state)" "$before"
+says  "which is said"                                    "/$torrc   (what ShadowOS has"
+{ cat "$profile/$torrc"; echo '# The release that puts it right.'; } > "$image/$torrc"
+update
+check "and the next release still gets through" \
+    "$(diff <(cat "$image/$torrc"; printf '%s\n%s\n' "$help" "$bridges") "$root/$torrc" && echo same)" same
+cp "$profile/$torrc" "$image/$torrc"; cp "$profile/$torrc" "$root/$torrc"
+update
+{ cat "$profile/$torrc"; echo 'ExitNodes {is}'; } > "$root/$torrc"
+{ cat "$profile/$torrc"; echo '# Another new line.'; } > "$image/$torrc"
+before=$(state)
+update
+check "a setting somebody made there by hand is an edit"  "$(state)" "$before"
 
 # ── A machine that was not installed from the image ──────────────────────────
 echo "A machine that was not installed from the image"
