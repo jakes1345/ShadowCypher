@@ -407,8 +407,8 @@ usb=(-device qemu-xhci -device usb-kbd)
 
 # ── The update, for an older ISO ─────────────────────────────────────────────
 # ShadowOS's packages go in on a disk, signed with a key that exists for this run
-# only: pacman takes no package from [shadowos] without a signature it trusts, and
-# that stays as it is.
+# only: pacman takes no package from [shadowos] without a signature it trusts, nor a
+# list without one where it has had a signed list before. That stays as it is.
 if [[ -n $packages ]]; then
     mkdir -m 700 "$work/key"
     mkdir "$work/packages"
@@ -416,8 +416,8 @@ if [[ -n $packages ]]; then
     key=(gpg --homedir "$work/key" --batch --quiet --yes --pinentry-mode loopback --passphrase "")
     "${key[@]}" --quick-generate-key "ShadowOS install test, this run only" ed25519 sign 2d
     "${key[@]}" --armor --export > "$work/packages/test-key.asc"
-    for package in "$work"/packages/*.pkg.tar.zst; do
-        "${key[@]}" --detach-sign "$package"
+    for file in "$work"/packages/shadowos.db "$work"/packages/*.pkg.tar.zst; do
+        "${key[@]}" --detach-sign "$file"
     done
     chmod -R a+rX "$work/packages"
     mke2fs -q -t ext4 -d "$work/packages" "$work/packages.img" "$(( $(du -sm "$work/packages" | cut -f1) + 64 ))M"
