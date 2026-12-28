@@ -68,6 +68,16 @@ reaches() {
     local address=$1 user=${2:-root}
     if runuser -u "$user" -- ping -c 1 -W $(( 3 * patience )) "$address" > /dev/null 2>&1; then echo yes; else echo no; fi
 }
+# nothing_failed <what>: no service has failed; if one has, which, and what it said.
+nothing_failed() {
+    local broken unit
+    broken=$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }')
+    if [[ -z $broken ]]; then ok "$1"; return; fi
+    bad "$1" "failed: $(paste -sd' ' <<< "$broken")"
+    for unit in $broken; do
+        journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
+    done
+}
 # What AppArmor has refused so far to programs that belong to no login: the
 # system's own, and what this test runs. With auditd running the kernel hands
 # its audit messages to it, and without it they are in the kernel's own log.
@@ -103,15 +113,7 @@ else
     bad "it finishes starting" "still starting after $(cut -d. -f1 /proc/uptime) seconds, waiting for:" \
         "$(systemctl list-jobs --no-legend --no-pager 2>&1 | head -n 12)"
 fi
-broken=$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }')
-if [[ -z $broken ]]; then
-    ok "nothing it started has failed"
-else
-    bad "nothing it started has failed" "failed: $(paste -sd' ' <<< "$broken")"
-    for unit in $broken; do
-        journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
-    done
-fi
+nothing_failed "nothing it started has failed"
 expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
 
 # ── Its own packages ─────────────────────────────────────────────────────────
@@ -1017,7 +1019,7 @@ else
 fi
 expect "the machine has its own name back"                 "$(hostnamectl hostname 2> /dev/null)" shadowos
 expect "AppArmor is watching again what it was watching before" "$(grep -c '(complain)' /sys/kernel/security/apparmor/profiles 2> /dev/null)" "$complaining"
-expect "and nothing is left failed"                        "$(systemctl --failed --no-legend 2> /dev/null | wc -l)" 0
+nothing_failed "and nothing is left failed"
 rm -f /home/shadow/from-before.txt
 umount "$under" 2> /dev/null
 
