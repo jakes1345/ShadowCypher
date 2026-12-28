@@ -19,10 +19,11 @@ int main(int argc, char* argv[]) {
     ApiClient api;
     ApiClient::setInstance(&api);
 
+    // Without an account the local tools still work; the account pages offer
+    // to sign in.
     if (!api.isAuthenticated()) {
         LoginDialog dlg(&api);
-        if (dlg.exec() != QDialog::Accepted)
-            return 0;
+        dlg.exec();
     }
 
     MainWindow win;

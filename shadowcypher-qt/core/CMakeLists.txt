@@ -11,6 +11,7 @@ add_library(shadow_runtime STATIC
     BlocklistStore.cpp BlocklistStore.h
     CveEnrichment.cpp CveEnrichment.h
     CveStore.cpp CveStore.h
+    CounterIntel.cpp CounterIntel.h
     DhcpProbe.cpp DhcpProbe.h
     DnsFilter.cpp DnsFilter.h
     DnsMessage.cpp DnsMessage.h
@@ -47,4 +48,7 @@ if(BUILD_TESTING)
     add_executable(watch_tests tests/WatchTests.cpp)
     target_link_libraries(watch_tests PRIVATE shadow_runtime Qt6::Test)
     add_test(NAME watch_tests COMMAND watch_tests)
+    add_executable(counter_intel_tests tests/CounterIntelTests.cpp)
+    target_link_libraries(counter_intel_tests PRIVATE shadow_runtime Qt6::Test)
+    add_test(NAME counter_intel_tests COMMAND counter_intel_tests)
 endif()

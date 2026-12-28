@@ -47,6 +47,10 @@ public:
     static ApiClient* instance();
     static void setInstance(ApiClient* a);
 
+signals:
+    // After a sign-in (or a key saved in Settings).
+    void apiKeyChanged();
+
 private:
     static ApiClient* s_instance;
     QNetworkAccessManager* m_nam;
