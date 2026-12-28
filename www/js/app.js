@@ -523,11 +523,13 @@
                     }
                 }
 
-                // Send recovery kit to disposal email if provided — backend discards the address after sending
+                // Send recovery kit to disposal email if provided — backend discards the address after sending.
+                // The API only sends this account's own codes, so it needs the new account's key.
                 if (disposalEmail) {
                     callApi('/v1/auth/send-recovery-kit', {
                         method: 'POST',
-                        body: JSON.stringify({ disposal_email: disposalEmail, codes, handle: rawHandle }),
+                        headers: { Authorization: `Bearer ${apiKey}` },
+                        body: JSON.stringify({ disposal_email: disposalEmail, codes }),
                     }).catch(() => null);
                 }
 
@@ -558,7 +560,9 @@
                 if (!access_token || !refresh_token) throw new Error('Recovery failed — no session returned.');
                 await supabaseClient.auth.setSession({ access_token, refresh_token });
                 toggleAuth('reset');
-                showAuthBanner('Recovery successful. Set a new password below.', 'info');
+                showAuthBanner(data.encryption_key === 'recovery_phrase_required'
+                    ? 'Recovery successful. Set a new password below, and enter your encryption recovery phrase to keep your encryption key.'
+                    : 'Recovery successful. Set a new password below.', 'info');
             } catch (err) {
                 cliPrint(`Recovery failed: ${err.message}`, 'var(--critical)');
                 showAuthBanner(err.message, 'error');
