@@ -190,7 +190,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:OPENSSL_ROOT_DIR\bin;$env:PATH"
           ctest --test-dir build --output-on-failure
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) {
+            # ctest shows only a crash report; run each failed suite again so
+            # its own output names the test function that failed.
+            Get-ChildItem build -Recurse -Filter *_tests.exe | ForEach-Object {
+              Write-Host "===== $($_.Name)"
+              & $_.FullName -v1 2>&1 | Select-Object -Last 60
+            }
+            exit 1
+          }
       - name: Stage the files
         shell: pwsh
         run: |
