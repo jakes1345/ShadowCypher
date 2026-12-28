@@ -1069,14 +1069,28 @@ EOF
         bad "asking for IPv6 settings, it gives a new ID each time" "[$first_id] then [$second_id]"
     fi
 
+    # What the kernel and the programs that run Wi-Fi said of the two adapters
+    # since then, for a join that did not work.
+    wifi_log() {
+        journalctl -b --since "@$1" --no-pager -o short-precise 2> /dev/null | grep -wE "$sta|$ap" \
+            | grep -vE 'audit|policy: |dhcp[46]' | cut -d' ' -f3- | cut -c1-190 | tail -n 60
+    }
     # The README's way to let one network know the machine again.
     nmcli connection modify shadowtest connection.stable-id '${CONNECTION}' wifi.cloned-mac-address stable > /dev/null 2>&1
-    nmcli -w $(( 90 * patience )) connection up shadowtest > /dev/null 2>&1
+    began=$(date +%s)
+    run nmcli -w $(( 90 * patience )) connection up shadowtest
     kept=$(seen_by_ap)
+    first_join="joining with it ended with $rc: $said"
+    mapfile -t first_log < <(wifi_log "$began")
     nmcli device disconnect "$sta" > /dev/null 2>&1
-    nmcli -w $(( 90 * patience )) connection up shadowtest > /dev/null 2>&1
-    expect "a network can be given one made-up address to keep, as the README says" \
-        "$([[ -n $kept && $kept == "$(seen_by_ap)" ]] && ! grep -qxF "$kept" <<< "$(built_in)" && echo kept || echo "[$kept] then [$(seen_by_ap)]")" kept
+    run nmcli -w $(( 90 * patience )) connection up shadowtest
+    again=$(seen_by_ap)
+    if [[ -n $kept && $kept == "$again" ]] && ! grep -qxF "$kept" <<< "$(built_in)"; then
+        ok "a network can be given one made-up address to keep, as the README says"
+    else
+        bad "a network can be given one made-up address to keep, as the README says" "[$kept] then [$again]" \
+            "$first_join" "joining again ended with $rc: $said" "${first_log[@]}"
+    fi
     nmcli connection modify shadowtest connection.stable-id '' wifi.cloned-mac-address '' > /dev/null 2>&1
 
     # Ghost mode keeps no record of a network joined while it lasts.
