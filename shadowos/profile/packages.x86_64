@@ -225,3 +225,5 @@ shadowos-hyprland-config
 shadowos-fastfetch
 shadowos-sky
 shadowcypher
+# The OpenPGP library shadowcypher uses; Arch has no package of it.
+rnp

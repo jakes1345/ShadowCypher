@@ -1,0 +1,43 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+# RNP, the OpenPGP library Thunderbird uses. The desktop app (shadowcypher)
+# uses it for end-to-end encrypted chat, mail and Drive. Arch has no package
+# of it (Thunderbird builds its own copy in), so this repository carries one.
+pkgname=rnp
+# Raise it, and the checksum with it, for a new RNP release.
+pkgver=0.18.1
+pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
+pkgdesc="OpenPGP library and command-line tools (librnp, rnp, rnpkeys), as used by Thunderbird"
+arch=('x86_64')
+url="https://www.rnpgp.org/"
+license=('BSD-2-Clause' 'BSD-3-Clause' 'Apache-2.0' 'MIT' 'LicenseRef-OCB')
+depends=('botan' 'json-c' 'bzip2' 'zlib' 'gcc-libs' 'glibc')
+makedepends=('cmake' 'ninja')
+# The release tarball from RNP's GitHub releases. It carries sexpp (the
+# S-expression library RNP uses for G10 keys) in src/libsexpp, which the
+# build links into librnp statically and does not install.
+#
+# The checksum pins the file. Upstream signs its releases with a v6 OpenPGP
+# signature, which the GnuPG that makepkg uses cannot read, so the signature
+# is not checked here.
+source=("https://github.com/rnpgp/rnp/releases/download/v$pkgver/rnp-v$pkgver.tar.gz")
+sha256sums=('423c8e32e1e591462f759adf8441b1c44bca96d9f5daff13b82e81a79f18ecfd')
+
+build() {
+    cmake -S "rnp-v$pkgver" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DBUILD_SHARED_LIBS=ON \
+        -DCRYPTO_BACKEND=botan3 \
+        -DBUILD_TESTING=OFF \
+        -DENABLE_DOC=OFF \
+        -Wno-dev
+    cmake --build build
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 "rnp-v$pkgver/LICENSE.md" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
+    install -Dm644 "rnp-v$pkgver/LICENSE-OCB.md" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-OCB.md"
+    install -Dm644 "rnp-v$pkgver/src/libsexpp/LICENSE.md" "$pkgdir/usr/share/licenses/$pkgname/sexpp-LICENSE.md"
+}
