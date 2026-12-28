@@ -21,7 +21,6 @@
   ],
   "modules-center": ["clock"],
   "modules-right": [
-    "custom/shadowscore",
     "custom/shadowcypher",
     "custom/updates",
     "tray",
@@ -53,14 +52,6 @@
     "interval": 10,
     "signal": 8,
     "on-click": "shadow-term --title shadow-leak-test -e bash -lc 'shadow-leak-test; echo; read -n1 -rp \"Press any key…\"'"
-  },
-
-  "custom/shadowscore": {
-    "exec": "/usr/local/bin/shadow-score 2>/dev/null",
-    "interval": 15,
-    "return-type": "json",
-    "format": "{}",
-    "on-click": "shadow-term --title shadow-score -e bash -lc 'shadow-score --verbose 2>/dev/null || shadow-score; echo; read -n1 -rp \"Press any key…\"'"
   },
 
   "custom/shadowcypher": {

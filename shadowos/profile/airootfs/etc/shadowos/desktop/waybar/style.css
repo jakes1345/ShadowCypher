@@ -37,7 +37,6 @@ tooltip label {
 #custom-tor,
 #window,
 #clock,
-#custom-shadowscore,
 #custom-shadowcypher,
 #custom-updates,
 #tray,
@@ -55,7 +54,6 @@ tooltip label {
 
 #custom-logo:hover,
 #custom-shadowcypher:hover,
-#custom-shadowscore:hover,
 #custom-updates:hover,
 #network:hover,
 #pulseaudio:hover,
@@ -167,9 +165,6 @@ window#waybar.empty #window {
 }
 
 /* ── Right cluster ── */
-#custom-shadowscore.secure  { color: #00e0a4; }
-#custom-shadowscore.guarded { color: #f4a261; }
-#custom-shadowscore.exposed { color: #e63946; }
 
 #custom-shadowcypher {
   color: #00e0a4;

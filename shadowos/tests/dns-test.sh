@@ -14,8 +14,11 @@
 #   - it reads the file, and keeps every resolver the file names;
 #   - with no network at all, which is how a live system starts, it listens
 #     at once and is still there later;
+#   - every choice of resolvers shadowos-setup offers is one dnscrypt-proxy
+#     starts with: three of them once stopped it, and with it every lookup;
 #   - with a network, every resolver in the file answers on its own, and so
-#     does the file as a whole.
+#     does the file as a whole, as it ships and as each of those choices
+#     leaves it.
 #
 # The last part asks real resolvers a real question (example.com), so it needs
 # the internet. It fails when a resolver is gone or shows another key than the
@@ -40,6 +43,7 @@ CONFIG=$root/etc/dnscrypt-proxy/dnscrypt-proxy.toml
 RESOLV=$root/etc/resolv.conf
 RESOLVCONF=$root/etc/resolvconf.conf
 BROWSER=$root/etc/skel/.librewolf/shadow.default/user.js
+SETUP=$root/usr/local/bin/shadowos-setup
 
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo $0" >&2; exit 2; }
 for tool in dnscrypt-proxy resolvconf ip ss dig unshare; do
@@ -100,11 +104,14 @@ else
 fi
 check "and has no list of resolvers to download before it can start" "$(grep -cE '^\[sources' "$CONFIG")" 0
 
-# What is left after the file's own demands (DNSSEC, no logging, no filtering)
-# have been applied to them: a resolver that does not meet them is dropped
-# without a word.
-kept=$(box dnscrypt-proxy -config "$CONFIG" -list 2> /dev/null | sort | paste -sd' ')
-check "every resolver it names passes its own demands"        "$kept" "$(printf '%s\n' "${entries[@]}" | sort | paste -sd' ')"
+# The resolvers it uses, out of those it carries: the others are there for
+# shadowos-setup to choose. What is left after the file's own demands
+# (DNSSEC, no logging, no filtering) have been applied to them: a resolver
+# that does not meet them is dropped without a word.
+named_in() { sed -n '/^server_names *= *\[/,/\]/p' "$1" | grep -o "'[^']*'" | tr -d "'" | sort | paste -sd' '; }
+left_of() { box dnscrypt-proxy -config "$1" -list 2> /dev/null | sort | paste -sd' '; }
+check "every resolver it names passes its own demands"        "$(left_of "$CONFIG")" "$(named_in "$CONFIG")"
+check "and is one it carries"                                 "$(comm -23 <(named_in "$CONFIG" | tr ' ' '\n') <(printf '%s\n' "${entries[@]}" | sort) | paste -sd' ')" ""
 
 listen=$(sed -n "s/^listen_addresses *= *\['\([^']*\)'\].*/\1/p" "$CONFIG")
 check "it listens on this machine only"                       "$listen" "127.0.0.1:53"
@@ -117,6 +124,57 @@ check "in a file resolvconf takes for its own"                "$(head -n 1 "$RES
 # first (2), it goes around this resolver, and around Tor in privacy mode.
 check "and LibreWolf leaves its lookups to the machine (network.trr.mode 5)" \
     "$(sed -n 's/^user_pref("network\.trr\.mode", *\([0-9]*\));.*/\1/p' "$BROWSER" 2> /dev/null | paste -sd' ')" 5
+
+# ── The choices in shadowos-setup ────────────────────────────────────────────
+# shadowos-setup writes the resolvers somebody chooses into the file. It is run
+# here as it is, on a copy of the file; what it calls on a real system (sudo,
+# systemctl, shadow-mode) is played by stand-ins.
+echo
+echo "The choices in shadowos-setup:"
+stand_ins=$work/stand-ins
+mkdir -p "$stand_ins" "$work/home"
+printf '#!/bin/sh\nexec "$@"\n' > "$stand_ins/sudo"
+printf '#!/bin/sh\nexit 0\n' > "$stand_ins/shadow-mode"
+cat > "$stand_ins/systemctl" << 'EOF'
+#!/bin/sh
+# Starts nothing, and says that nothing started where the test asks for that.
+[ "$RESOLVER_STARTS" = no ] && case $1 in restart | is-active) exit 3 ;; esac
+exit 0
+EOF
+chmod +x "$stand_ins"/*
+# choose <answer>: what shadowos-setup makes of the file for it, in $chosen,
+# and what it says, in $said.
+export RESOLVER_STARTS=yes
+choose() {
+    chosen=$work/chosen-$1.toml
+    cp "$CONFIG" "$chosen"
+    printf 'MODE="normal"\nDNS="%s"\nAPPS=""\nAI="no"\n' "$1" > "$work/answers.conf"
+    said=$(HOME=$work/home XDG_CONFIG_HOME=$work/home/.config SHADOWOS_DNSCRYPT_CONF=$chosen PATH="$stand_ins:$PATH" \
+        bash "$SETUP" --apply "$work/answers.conf" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+}
+mapfile -t choices < <(sed -n '/^DNS_CHOICES=(/,/^)/p' "$SETUP" | sed -n 's/^ *"\([^|"]*\)|.*/\1/p')
+if (( ${#choices[@]} >= 1 )); then ok "it offers some (${choices[*]})"; else bad "it offers some" "none found in $SETUP"; fi
+for choice in "${choices[@]}"; do
+    choose "$choice"
+    left=$(left_of "$chosen")
+    if [[ -n $left && $left == "$(named_in "$chosen")" ]] && box dnscrypt-proxy -config "$chosen" -check > /dev/null 2>&1; then
+        ok "$choice: dnscrypt-proxy starts with it, and with every resolver it names ($(wc -w <<< "$left"))"
+    else
+        bad "$choice: dnscrypt-proxy starts with it, and with every resolver it names" \
+            "it names [$(named_in "$chosen")], of which are left [$left]" \
+            "$(box dnscrypt-proxy -config "$chosen" -check 2>&1 | grep -E 'FATAL|ERROR' | head -n 2 | cut -c1-200)"
+    fi
+    check "$choice: and shadowos-setup says it is set"        "$(grep -c "✓ DNS: $choice\$" <<< "$said")" 1
+done
+choose mullvad
+check "an answer saved when there were others is taken for the default" "$(named_in "$chosen")" "$(named_in "$CONFIG")"
+RESOLVER_STARTS=no choose "${choices[-1]}"
+if [[ $(sha256sum < "$chosen") == "$(sha256sum < "$CONFIG")" ]]; then
+    ok "when dnscrypt-proxy does not start with a choice, the file is put back"
+else
+    bad "when dnscrypt-proxy does not start with a choice, the file is put back" "not in the file as it ships: $(grep -vxFf "$CONFIG" "$chosen" | head -n 6 | paste -sd" ")"
+fi
+check "and shadowos-setup says so, not that it is set"        "$(grep -c 'DNS is back to what it was' <<< "$said") $(grep -c '✓ DNS:' <<< "$said")" "1 0"
 
 # ── 2. A VPN tunnel's resolver ───────────────────────────────────────────────
 # shadow-vpn hands the DNS setting of a tunnel to resolvconf, and takes it
@@ -247,6 +305,27 @@ EOF
         bad "the file as it ships answers" "no answer in half a minute. dnscrypt-proxy said:" "$(tail -n 4 "$work/whole.log" | cut -c1-200)"
     fi
     stop "$whole"
+
+    # And as each choice in shadowos-setup leaves it. isitblocked.org is
+    # Quad9's own name for trying out whether its blocking is on.
+    declare -A blocked=()
+    for choice in "${choices[@]}"; do
+        port=$((port + 1))
+        choose "$choice"
+        sed -i "s/^listen_addresses *=.*/listen_addresses = ['127.0.0.1:$port']/" "$chosen"
+        dnscrypt-proxy -config "$chosen" > "$work/chosen.log" 2>&1 &
+        one=$!
+        pids+=("$one")
+        if answer=$(asks "$port"); then
+            ok "with $choice chosen, it answers ($answer)"
+        else
+            bad "with $choice chosen, it answers" "no answer in half a minute. dnscrypt-proxy said:" "$(tail -n 4 "$work/chosen.log" | cut -c1-200)"
+        fi
+        blocked[$choice]=$(dig +tries=2 +time=5 -p "$port" @127.0.0.1 isitblocked.org A 2> /dev/null | sed -n 's/.*status: \([A-Z]*\),.*/\1/p' | head -n 1)
+        stop "$one"
+    done
+    check "and only the one that blocks says that Quad9's test name for a blocked site does not exist" \
+        "$(for choice in "${choices[@]}"; do printf '%s ' "$choice:${blocked[$choice]:-nothing}"; done)" "quad9:NOERROR quad9-malware:NXDOMAIN "
 fi
 
 echo
