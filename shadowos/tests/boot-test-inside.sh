@@ -639,7 +639,7 @@ echo
 echo "Remote help:"
 accepted=$(sshd -G 2>&1)
 expect "the SSH server, if it were on, would take keys only, for any account but root" \
-    "$(grep -cxE '(password|kbdinteractive)authentication no|permitrootlogin no' <<< "$accepted") [$(grep -iE '^allowusers|deprecated|unsupported|bad config' <<< "$accepted" | paste -sd' ')]" "3 []"
+    "$(grep -cixE '(password|kbdinteractive)authentication no|permitrootlogin no' <<< "$accepted") [$(grep -iE '^allowusers|deprecated|unsupported|bad config' <<< "$accepted" | paste -sd' ')]" "3 []"
 from_outside() { ss -H -ltn 2> /dev/null | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | paste -sd' '; }
 own_password=$(getent shadow shadow | cut -d: -f2)
 run env SUDO_USER=shadow shadow-help-me 60
