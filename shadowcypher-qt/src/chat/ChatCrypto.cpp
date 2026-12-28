@@ -69,13 +69,6 @@ bool isEncrypted(const QString& content) {
     return o.value("v").toInt() == 1 && !o.value("ct").toString().isEmpty();
 }
 
-bool isIdentityEncrypted(const QString& content) {
-    const QJsonDocument doc = QJsonDocument::fromJson(content.toUtf8());
-    if (!doc.isObject()) return false;
-    const QJsonObject o = doc.object();
-    return o.value("v").toInt() == 2 && !o.value("pgp").toString().isEmpty();
-}
-
 std::optional<QString> decrypt(const QByteArray& key, const QString& content) {
     if (key.size() != kKeyLen || !isEncrypted(content)) return std::nullopt;
     const QJsonObject o = QJsonDocument::fromJson(content.toUtf8()).object();

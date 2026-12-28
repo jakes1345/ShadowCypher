@@ -25,6 +25,39 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent WebSockets)
 find_package(OpenSSL REQUIRED)
+
+# End-to-end encryption (the same as the web app's): RNP for OpenPGP, the
+# library Thunderbird uses, and libargon2 for the split password. Linux
+# distributions ship pkg-config files; elsewhere (vcpkg on Windows) CMake configs.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(RNP IMPORTED_TARGET librnp>=0.17)
+    pkg_check_modules(ARGON2 IMPORTED_TARGET libargon2)
+endif()
+if(TARGET PkgConfig::RNP)
+    set(SC_RNP_TARGET PkgConfig::RNP)
+else()
+    find_package(rnp CONFIG REQUIRED)
+    set(SC_RNP_TARGET rnp::librnp)
+endif()
+if(TARGET PkgConfig::ARGON2)
+    set(SC_ARGON2_TARGET PkgConfig::ARGON2)
+else()
+    find_package(unofficial-argon2 CONFIG REQUIRED)
+    set(SC_ARGON2_TARGET unofficial::argon2::libargon2)
+endif()
+
+# Key derivation, OpenPGP and the chat-room key checks, kept free of widgets so
+# the interop tests can use them.
+add_library(shadow_e2ee STATIC
+    src/crypto/IdentityKdf.cpp
+    src/crypto/IdentityKdf.h
+    src/crypto/Pgp.cpp
+    src/crypto/Pgp.h
+    src/crypto/ChatE2ee.cpp
+    src/crypto/ChatE2ee.h
+)
+target_link_libraries(shadow_e2ee PUBLIC Qt6::Core OpenSSL::Crypto ${SC_RNP_TARGET} ${SC_ARGON2_TARGET})
 add_subdirectory(daemon)
 
 qt_add_executable(shadowcypher
@@ -60,6 +93,10 @@ qt_add_executable(shadowcypher
     src/pages/ShadowScriptPage.h
     src/chat/ChatCrypto.cpp
     src/chat/ChatCrypto.h
+    src/crypto/IdentitySession.cpp
+    src/crypto/IdentitySession.h
+    src/widgets/UnlockKeyDialog.cpp
+    src/widgets/UnlockKeyDialog.h
     src/pages/ChatPage.cpp
     src/pages/ChatPage.h
     src/pages/MailPage.cpp
@@ -94,6 +131,7 @@ target_link_libraries(shadowcypher PRIVATE
     Qt6::WebSockets
     OpenSSL::Crypto
     shadow_runtime
+    shadow_e2ee
 )
 add_dependencies(shadowcypher shadowcypher-daemon)
 
@@ -102,6 +140,30 @@ if(BUILD_TESTING)
     add_executable(chat_crypto_tests tests/ChatCryptoTests.cpp src/chat/ChatCrypto.cpp src/chat/ChatCrypto.h)
     target_link_libraries(chat_crypto_tests PRIVATE Qt6::Core Qt6::Test OpenSSL::Crypto)
     add_test(NAME chat_crypto_tests COMMAND chat_crypto_tests)
+
+    add_executable(e2ee_tests tests/E2eeTests.cpp)
+    target_link_libraries(e2ee_tests PRIVATE shadow_e2ee Qt6::Test)
+    target_compile_definitions(e2ee_tests PRIVATE SC_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    add_test(NAME e2ee_tests COMMAND e2ee_tests)
+
+    # Desktop → web: the web app's own code (in headless Chromium) must open
+    # and verify what the desktop app encrypts. Runs where Node and Playwright are.
+    find_program(NODE_EXECUTABLE node)
+    if(NODE_EXECUTABLE)
+        execute_process(COMMAND ${NODE_EXECUTABLE} -e "require('playwright')"
+                        RESULT_VARIABLE SC_PLAYWRIGHT_MISSING OUTPUT_QUIET ERROR_QUIET)
+        if(SC_PLAYWRIGHT_MISSING EQUAL 0)
+            add_test(NAME web_interop
+                COMMAND ${CMAKE_COMMAND}
+                    -DWRITER=$<TARGET_FILE:e2ee_tests>
+                    -DNODE=${NODE_EXECUTABLE}
+                    -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/web-interop.mjs
+                    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/desktop-e2ee.json
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/run-web-interop.cmake)
+        else()
+            message(STATUS "Playwright not found: skipping the web_interop test")
+        endif()
+    endif()
 endif()
 
 if(NOT MSVC)

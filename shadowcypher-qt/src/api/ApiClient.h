@@ -27,8 +27,9 @@ public:
     using BytesCallback = std::function<void(bool ok, QByteArray data, int status)>;
     void getBytes(const QString& path, QObject* ctx, BytesCallback cb);
     // Raw-body upload; the server reads the name from Content-Disposition.
+    // plainType: for a sealed file (mime application/pgp-encrypted), its real type.
     void upload(const QString& path, const QByteArray& data, const QString& fileName,
-                const QString& mime, QObject* ctx, ApiCallback cb);
+                const QString& mime, QObject* ctx, ApiCallback cb, const QString& plainType = {});
 
     // Calls GET /v1/me with `key` (not the stored one). ok=true means the key is valid.
     // status 0 means the server couldn't be reached.
