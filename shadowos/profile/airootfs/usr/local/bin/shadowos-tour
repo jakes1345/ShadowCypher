@@ -97,7 +97,7 @@ printf "  watches this network locally. Uploading scans to your account is ${B}o
 printf "  (Settings: Sync network scans). Without it, ShadowOS is fully offline-capable.\n\n"
 printf "  ${S}shadowcypher-daemon (user)${R}  $(systemctl --user is-active shadowcypher-daemon 2>/dev/null || echo inactive)\n\n"
 printf "  ${G}\$${R} journalctl --user -u shadowcypher-daemon -f   ${S}follow daemon logs${R}\n\n"
-if [[ ! -f "$HOME/.config/shadowcypher/config.ini" ]]; then
+if ! grep -qs "^api_key=." "$HOME/.config/shadowcypher/config.ini"; then
     printf "  ${A}not signed in${R} ${S}- open ShadowCypher and choose Sign in with browser.${R}\n"
 fi
 printf "\n"; line
