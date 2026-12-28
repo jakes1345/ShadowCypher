@@ -149,6 +149,14 @@ case $step in
     setup)
         expect "the firmware has no keys yet, and Secure Boot is off" "$(state)" "1 0"
 
+        # From the next start on, what the kernel and the log say goes to the first serial
+        # port as well. When a start does not get to its end, install-test.sh shows that:
+        # a kernel that has crashed says why there, and nowhere else. The question for the
+        # passphrase stays on the screen.
+        sed -i -E '/^\s*linux\s/ s/$/ console=ttyS0 console=tty0 plymouth.ignore-serial-consoles/' /boot/grub/grub.cfg
+        mkdir -p /etc/systemd/journald.conf.d
+        printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\n' > /etc/systemd/journald.conf.d/install-test.conf
+
         # Somebody else's keys, as from an earlier attempt: what they signed must
         # not start here afterwards.
         mkdir -p /var/lib/sbctl/keys

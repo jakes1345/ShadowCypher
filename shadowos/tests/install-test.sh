@@ -347,7 +347,7 @@ machine() {
     if [[ -z $verdict ]]; then
         echo "The checks inside the machine did not finish, so there is no verdict."
         echo "The last of what the machine wrote to its console:"
-        plain < "$console" | grep -v '^[[:space:]]*$' | tail -n 60 | cut -c1-200 | sed 's/^/    /'
+        plain < "$console" | grep -v '^[[:space:]]*$' | tail -n 120 | cut -c1-200 | sed 's/^/    /'
     fi
     return 1
 }
