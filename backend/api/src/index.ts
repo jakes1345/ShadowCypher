@@ -91,7 +91,8 @@ import { getKdfParams, lookupIdentity, getMyIdentity, saveMyIdentity } from "./i
 import { neonFindUserByKey, neonRotateKey, neonRevokeKey, neonRegisterUser } from "./neon";
 import { eraseUser, ErasureError } from "./erasure";
 import { purgeExpiredScans } from "./retention";
-import { getEffectivePlan, trialDaysRemaining, type ProfileForPlan } from "./plans";
+import { trialDaysRemaining, type ProfileForPlan } from "./plans";
+import { planForUser } from "./plan_access";
 import { sendWelcomeEmail, sendKeyRotatedEmail } from "./emails";
 import { recoverAccount, sendRecoveryKit } from "./recovery";
 import { adminOverview, adminUsers } from "./admin";
@@ -315,7 +316,8 @@ async function handleMe(req: Request, env: Env, cors: HeadersInit): Promise<Resp
     limit: 1,
   });
   const profile = profiles[0];
-  const effectivePlan = getEffectivePlan(profile);
+  // Counts team membership, so a member of an Operator team sees Operator.
+  const effectivePlan = await planForUser(env, user.id, profile ?? null);
   const trialDays = trialDaysRemaining(profile);
   const inTrial = trialDays > 0 && (profile?.plan ?? "community") === "community";
 

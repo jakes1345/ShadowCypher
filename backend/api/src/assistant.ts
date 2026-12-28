@@ -28,7 +28,8 @@
 
 import type { Env } from "./index";
 import { dbSelect, dbUpdate } from "./supabase";
-import { getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { planRequired, type ProfileForPlan } from "./plans";
+import { planForUser } from "./plan_access";
 import { webSearch } from "./shadow_apis";
 
 interface AuthedUser { id: string; email: string; }
@@ -194,7 +195,7 @@ async function incrementUsage(env: Env, userId: string, by = 1): Promise<void> {
 export async function getUsage(req: Request, env: Env, user: AuthedUser, cors: HeadersInit): Promise<Response> {
   const profile = await getProfile(env, user.id);
   if (!profile) return json({ error: "profile_not_found" }, { status: 404 }, cors);
-  const plan = getEffectivePlan(profile);
+  const plan = await planForUser(env, user.id, profile);
   const { count } = await rolloverIfNeeded(env, profile);
   const cap = QUOTA_BY_PLAN[plan] ?? 0;
   let byokWorkspaceSet = false;
@@ -392,7 +393,7 @@ export async function handleQuery(req: Request, env: Env, user: AuthedUser, cors
 
   const profile = await getProfile(env, user.id);
   if (!profile) return json({ error: "profile_not_found" }, { status: 404 }, cors);
-  const plan = getEffectivePlan(profile);
+  const plan = await planForUser(env, user.id, profile);
 
   // Plan gate
   if (communityBlocked(plan, profile.ai_provider, !!profile.ai_byok_key_encrypted, !!profile.ai_ollama_url)) {
