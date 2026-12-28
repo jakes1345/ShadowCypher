@@ -352,23 +352,36 @@ machine medium "ShadowOS install test, on the installation medium" 30 240 \
     || failed
 
 # ── 2. The installed system ──────────────────────────────────────────────────
+# From here on the machine has a USB keyboard, as most computers do. QEMU types
+# the password on that one, so it has to work for anybody to log in.
+usb=(-device qemu-xhci -device usb-kbd)
 hand "$on_disk"
 [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
 machine installed "ShadowOS install test, on the installed system" 15 90 \
+    "${usb[@]}" \
     -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
     -device "$(own_disk 0)" \
     || failed
 
 # ── 3. to 5. Started again in the mode it was switched off in ────────────────
+# All three run, whatever the first one finds: each leaves the machine in the
+# mode the next one starts in, also when some of its checks fail.
+amiss=()
 for mode in privacy ghost normal; do
     echo "mode=$mode" >> "$work/settings"
     hand "$in_modes"
     [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
     machine "$mode" "ShadowOS install test, started again in $mode mode" 15 90 \
+        "${usb[@]}" \
         -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
         -device "$(own_disk 0)" \
-        || failed
+        || amiss+=("$mode")
 done
+if (( ${#amiss[@]} )); then
+    echo
+    echo "Not all is well after a restart in: ${amiss[*]}."
+    failed
+fi
 
 echo
 # ── 6. to 8. With Secure Boot ────────────────────────────────────────────────
@@ -387,6 +400,7 @@ if [[ $booted == uefi ]]; then
         hand "$in_secureboot"
         [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
         machine "secureboot-$step" "ShadowOS install test, Secure Boot: $step" 15 90 \
+            "${usb[@]}" \
             -chardev "socket,id=tpm,path=$work/tpm.sock" \
             -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0 \
             -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \

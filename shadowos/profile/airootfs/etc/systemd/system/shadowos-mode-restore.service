@@ -9,6 +9,9 @@ ConditionPathExists=/var/lib/shadowos/current-mode
 After=nftables.service
 Wants=network-pre.target
 Before=network-pre.target
+# These two do not wait for network-pre.target themselves. Neither gets anything
+# out while the network is down, but both are there to use it.
+Before=wpa_supplicant.service dnscrypt-proxy.service
 
 [Service]
 Type=oneshot

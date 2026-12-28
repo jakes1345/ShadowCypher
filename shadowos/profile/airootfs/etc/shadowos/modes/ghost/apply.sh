@@ -71,7 +71,14 @@ fi
 # The policy file is the owner's (or the ISO's). It is kept and put back by
 # revert.sh; ghost mode works on a list of the devices in use at this moment.
 # One that privacy mode blocked is plugged in but not in use, and is not on it.
-if command -v usbguard >/dev/null 2>&1 && [[ -d /dev/bus/usb ]]; then
+#
+# At a boot in ghost mode the list is there already, made when the mode was
+# switched on, and it stays. This runs early, and a keyboard behind a slow hub
+# may not have turned up yet: a list made now would be without it, USBGuard
+# would block it, and nobody could log in.
+if [[ -n $boot && -e $MODE_STATE/usbguard-rules.before-ghost ]]; then
+    echo "  ✓ USBGuard: the devices allowed are those of when the mode was switched on"
+elif command -v usbguard >/dev/null 2>&1 && [[ -d /dev/bus/usb ]]; then
     rules=/etc/usbguard/rules.conf
     new=$(mktemp "$rules.XXXXXX")
     if usb_policy_now > "$new" 2>/dev/null && [[ -s $new ]]; then
