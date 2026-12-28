@@ -81,6 +81,7 @@ import { runCveMatchingCron } from "./cve_matcher";
 import { getAgentVersion } from "./agent_version";
 import { getWeather, getCurrency, getCve, getIpReputation, checkBreach, dnsLookup, webSearch, wikiSummary, ddgInstant } from "./shadow_apis";
 import { getOtaManifest, updateOtaManifest } from "./ota";
+import { getRoomKeys } from "./chat_e2ee";
 import { listRooms, getMessages, sendMessage, updatePresence, getOnlineUsers, openDm, listDms, createRoom, deleteRoom, updateRoom, canUseRoom } from "./chat";
 import { listFiles, uploadFile, downloadFile, deleteFile } from "./files";
 import { listEvents, createEvent, updateEvent, deleteEvent } from "./calendar";
@@ -566,6 +567,7 @@ export default {
         "GET /v1/chat/online":                getOnlineUsers,
         "GET /v1/chat/dm":                    listDms,
         "POST /v1/chat/dm/open":              openDm,
+        "GET /v1/chat/keys":                  getRoomKeys,
         // File storage
         "GET /v1/files":                      listFiles,
         "POST /v1/files/upload":              uploadFile,

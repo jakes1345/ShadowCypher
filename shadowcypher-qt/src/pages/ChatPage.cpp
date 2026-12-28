@@ -434,7 +434,10 @@ void ChatPage::showMessage(const QJsonObject& m) {
     const bool isSelf     = !m_myUserId.isEmpty() && m.value("user_id").toString() == m_myUserId;
 
     QString text, label = nick;
-    if (chatcrypto::isEncrypted(content)) {
+    if (chatcrypto::isIdentityEncrypted(content)) {
+        text = "[end-to-end encrypted — open this conversation on shadowcypher.site to read it]";
+        label += " · end-to-end encrypted";
+    } else if (chatcrypto::isEncrypted(content)) {
         if (m_roomKey.isEmpty())
             text = "[encrypted — enter the room password to read]";
         else
@@ -460,7 +463,14 @@ void ChatPage::onTextMessageReceived(const QString& raw) {
     } else if (type == "message") {
         showMessage(obj);
     } else if (type == "error") {
-        appendBubble("SYSTEM", "Server: " + obj.value("message").toString(), false);
+        const QString code = obj.value("message").toString();
+        QString text = "Server: " + code;
+        if (code == "end_to_end_required")
+            text = "Not sent: this conversation is end-to-end encrypted, and only the web app holds the key "
+                   "to encrypt for it. Send from shadowcypher.site.";
+        else if (code == "message_too_long")
+            text = "Not sent: messages can be 2000 characters at most.";
+        appendBubble("SYSTEM", text, false);
     }
 }
 

@@ -27,6 +27,8 @@ function backend(extra: Record<string, Row[]> = {}) {
       ],
       chat_messages: [{ id: "m1", room_id: "r-dm", user_id: ALICE, nick: "alice", content: "the secret", created_at: "2026-12-01T00:00:00Z" }],
       chat_presence: [],
+      user_keys: [],
+      profiles: [],
       team_members: [
         { team_id: TEAM, user_id: ALICE, status: "active" },
         { team_id: TEAM, user_id: MALLORY, status: "left" },
