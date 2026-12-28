@@ -26,7 +26,7 @@ nm-connection-editor
 wireguard-tools
 openvpn
 openresolv
-iwd
+wpa_supplicant
 dnscrypt-proxy
 
 # Security / privacy

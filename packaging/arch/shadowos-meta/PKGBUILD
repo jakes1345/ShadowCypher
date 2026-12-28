@@ -29,7 +29,6 @@ depends=(
     'grub'
     'efibootmgr'
     'networkmanager'
-    'iwd'
     'tor'
     'apparmor'
     'macchanger'
