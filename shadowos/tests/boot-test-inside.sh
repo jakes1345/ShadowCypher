@@ -1167,6 +1167,20 @@ EOF
     # The access point's DHCP server runs on this machine, behind its firewall.
     nft insert rule inet shadowos input iifname "$ap" udp dport 67 accept 2> /dev/null
 
+    # NetworkManager starts joining by the router's button (WPS) by itself at
+    # every join, while it looks up the password, and a scan that goes out then
+    # carries an ID. It is kept from it (/etc/dbus-1/system.d/shadowos-no-wps.conf).
+    # A wrong password is where it would go on for longest; what goes out
+    # meanwhile is looked at with everything else, below.
+    wifi_object=$(busctl call fi.w1.wpa_supplicant1 /fi/w1/wpa_supplicant1 fi.w1.wpa_supplicant1 GetInterface s "$sta" 2> /dev/null | cut -d'"' -f2)
+    run busctl call fi.w1.wpa_supplicant1 "$wifi_object" fi.w1.wpa_supplicant1.Interface.WPS Start 'a{sv}' 2 Role s enrollee Type s pbc
+    expect "nothing can start joining by the router's button (WPS)" \
+        "${wifi_object:+adapter} $rc $(grep -ciE 'access denied|not allowed' <<< "$said")" "adapter 1 1"
+    nmcli device wifi rescan ifname "$sta" > /dev/null 2>&1
+    run nmcli -w $(( 60 * patience )) device wifi connect shadowtest password not-the-password ifname "$sta"
+    expect "a wrong password does not get in"                 "$(( rc != 0 )) [$(address_of "$sta")]" "1 []"
+    nmcli connection delete shadowtest > /dev/null 2>&1
+
     # Who asks for IPv6 settings gives an ID. NetworkManager's own choice is one
     # made from the machine's ID, the same on every network for good.
     # listen_v6 <name>, then asked_with <name>: the ID given since.
