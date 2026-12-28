@@ -10,6 +10,12 @@
  * they have an active Stripe subscription.
  */
 
+/**
+ * People an Operator owner can give Operator to through teams, across all of
+ * their teams, not counting the owner. Pending invites hold a seat too.
+ */
+export const MAX_TEAM_MEMBERS = 5;
+
 export type PlanName = "community" | "guardian_pro" | "operator";
 
 export interface PlanLimits {
@@ -74,6 +80,16 @@ export function getEffectivePlan(profile: ProfileForPlan | null | undefined): Pl
 
   // Anything else falls back to community
   return "community";
+}
+
+/**
+ * A team member's plan. Teams are an Operator feature, so only an owner who
+ * is on Operator right now passes a plan on: Operator. An owner who has
+ * dropped to a lower plan passes nothing on, and a member never drops below
+ * their own plan.
+ */
+export function withTeamPlans(own: PlanName, ownerPlans: PlanName[]): PlanName {
+  return ownerPlans.includes("operator") ? "operator" : own;
 }
 
 export function trialDaysRemaining(profile: ProfileForPlan | null | undefined): number {

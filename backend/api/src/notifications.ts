@@ -21,7 +21,8 @@
 
 import type { Env } from "./index";
 import { dbSelect, dbUpsert } from "./supabase";
-import { getEffectivePlan, getLimits } from "./plans";
+import { getLimits } from "./plans";
+import { planForUser } from "./plan_access";
 
 interface AuthedUser { id: string; email: string; }
 
@@ -134,15 +135,7 @@ export async function dispatchIncidentNotification(
   userEmail?: string
 ): Promise<{ email_sent: boolean; push_sent: boolean; reason?: string }> {
   // Plan gate — alerts are a Pro feature
-  const profileRows = await dbSelect<{ plan: string; trial_ends_at: string | null; subscription_status: string | null; current_period_end: string | null }>(
-    env, "profiles",
-    {
-      select: "plan,trial_ends_at,subscription_status,current_period_end",
-      filters: { user_id: `eq.${incident.user_id}` },
-      limit: 1,
-    }
-  );
-  const plan = getEffectivePlan(profileRows[0]);
+  const plan = await planForUser(env, incident.user_id);
   if (!getLimits(plan).alertsEnabled) {
     return { email_sent: false, push_sent: false, reason: "alerts_require_pro" };
   }
@@ -423,6 +416,8 @@ export async function dispatchCvePushNotification(
   cve: { cve_id: string; severity: string; device_name: string; description: string }
 ): Promise<void> {
   if (!env.PUSH_VAPID_PRIVATE_KEY) return;
+  // Real-time alerts are a paid feature; the CVE feed itself stays free.
+  if (!getLimits(await planForUser(env, userId)).alertsEnabled) return;
   const prefRows = await dbSelect<NotificationPrefs>(env, "notification_prefs", {
     select: "push_enabled,push_subscription,cve_push_enabled",
     filters: { user_id: `eq.${userId}` },

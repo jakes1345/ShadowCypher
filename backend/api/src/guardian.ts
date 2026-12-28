@@ -9,11 +9,11 @@
 import type { Env } from "./index";
 import { dbInsert, dbSelect, dbUpdate, dbUpsert } from "./supabase";
 import {
-  getEffectivePlan,
   getLimits,
   planRequired,
   type ProfileForPlan,
 } from "./plans";
+import { agentsWithinPlan, checkAgent, planForUser } from "./plan_access";
 import { dispatchIncidentNotification } from "./notifications";
 import { dispatchIncidentWebhook } from "./webhooks";
 import { sendAgentOnboardEmail } from "./emails";
@@ -30,6 +30,25 @@ async function getProfile(env: Env, userId: string): Promise<ProfileForPlan | nu
     limit: 1,
   });
   return rows[0] ?? null;
+}
+
+/**
+ * A response refusing data sent with this agent_id, or null to accept it:
+ * 404 for an agent that is not the user's, 402 for one past the plan's limit.
+ */
+async function refuseAgent(env: Env, userId: string, agentId: unknown, cors: HeadersInit): Promise<Response | null> {
+  if (agentId === undefined || agentId === null || agentId === "") return null;
+  const plan = await planForUser(env, userId);
+  const check = await checkAgent(env, userId, agentId, plan);
+  if (check === "ok") return null;
+  if (check === "unknown_agent") return json({ error: "unknown_agent" }, { status: 404 }, cors);
+  const max = getLimits(plan).maxAgents;
+  return planRequired(
+    ["guardian_pro", "operator"],
+    plan,
+    `This agent is paused: plan ${plan} covers ${max} agent(s), and this one was registered after them. Upgrade, or remove an agent in Guardian.`,
+    cors
+  );
 }
 
 interface RegisterBody {
@@ -78,8 +97,7 @@ export async function registerAgent(req: Request, env: Env, user: AuthedUser, co
   if (!body.hostname) return json({ error: "hostname_required" }, { status: 400 }, cors);
 
   // Plan gate: enforce maxAgents (existing same hostname is upsert, not new — exempt)
-  const profile = await getProfile(env, user.id);
-  const plan = getEffectivePlan(profile);
+  const plan = await planForUser(env, user.id, await getProfile(env, user.id));
   const limits = getLimits(plan);
 
   const existingByHost = await dbSelect<{ id: string }>(env, "agents", {
@@ -133,20 +151,27 @@ export async function listAgents(req: Request, env: Env, user: AuthedUser, cors:
     order: "last_seen_at.desc",
     limit: 50,
   });
+  const plan = await planForUser(env, user.id);
+  const { allowed } = await agentsWithinPlan(env, user.id, plan);
   const now = Date.now();
   const enriched = (agents as Record<string, unknown>[]).map((a) => ({
     ...a,
+    paused_by_plan: !allowed.has(a.id as string),
     online: a.last_seen_at
       ? now - new Date(a.last_seen_at as string).getTime() < 90_000
       : false,
   }));
-  return json({ agents: enriched }, {}, cors);
+  return json({ agents: enriched, plan, max_agents: getLimits(plan).maxAgents }, {}, cors);
 }
 
 export async function heartbeatAgent(req: Request, env: Env, user: AuthedUser, cors: HeadersInit) {
-  const url = new URL(req.url);
-  const agentId = url.searchParams.get("agent_id");
+  // The Python agent sends ?agent_id=; the desktop app sends it in a JSON body.
+  const body = (await req.json().catch(() => ({}))) as { agent_id?: unknown };
+  const agentId = new URL(req.url).searchParams.get("agent_id")
+    ?? (typeof body.agent_id === "string" ? body.agent_id : null);
   if (!agentId) return json({ error: "agent_id_required" }, { status: 400 }, cors);
+  const refused = await refuseAgent(env, user.id, agentId, cors);
+  if (refused) return refused;
 
   await dbUpdate(env, "agents", { id: `eq.${agentId}`, user_id: `eq.${user.id}` }, {
     last_seen_at: new Date().toISOString(),
@@ -163,6 +188,8 @@ export async function uploadScan(req: Request, env: Env, user: AuthedUser, cors:
   try { body = JSON.parse(new TextDecoder().decode(raw)) as ScanBody; }
   catch { return json({ error: "invalid_json" }, { status: 400 }, cors); }
   if (!body.scan_type) return json({ error: "scan_type_required" }, { status: 400 }, cors);
+  const refused = await refuseAgent(env, user.id, body.agent_id, cors);
+  if (refused) return refused;
 
   const scan = await dbInsert<{ id: string; started_at: string }>(env, "scans", {
     user_id: user.id,
@@ -264,8 +291,7 @@ export async function deviceDetail(req: Request, env: Env, user: AuthedUser, cor
   if (!devices.length) return json({ error: "not_found" }, { status: 404 }, cors);
   const device = devices[0] as { first_seen_at?: string; [k: string]: unknown };
 
-  const profile = await getProfile(env, user.id);
-  const plan = getEffectivePlan(profile);
+  const plan = await planForUser(env, user.id, await getProfile(env, user.id));
   const limits = getLimits(plan);
   const cutoff = new Date(Date.now() - limits.scanHistoryDays * 86400000).toISOString();
   const scanSince = device.first_seen_at && device.first_seen_at > cutoff ? device.first_seen_at : cutoff;
@@ -296,8 +322,7 @@ export async function deviceDetail(req: Request, env: Env, user: AuthedUser, cor
 
 export async function recentScans(req: Request, env: Env, user: AuthedUser, cors: HeadersInit) {
   // Plan gate: free tier sees only last 7 days; Pro = 90 days; Operator = unlimited
-  const profile = await getProfile(env, user.id);
-  const plan = getEffectivePlan(profile);
+  const plan = await planForUser(env, user.id, await getProfile(env, user.id));
   const limits = getLimits(plan);
   const cutoff = new Date(Date.now() - limits.scanHistoryDays * 86400000).toISOString();
 
@@ -325,6 +350,8 @@ export async function createIncident(req: Request, env: Env, user: AuthedUser, c
     return json({ error: "title_too_long" }, { status: 400 }, cors);
   if (typeof body.detail === "string" && body.detail.length > 5000)
     return json({ error: "detail_too_long" }, { status: 400 }, cors);
+  const refused = await refuseAgent(env, user.id, body.agent_id, cors);
+  if (refused) return refused;
   const inc = await dbInsert<{ id: string; created_at: string }>(env, "incidents", {
     user_id: user.id,
     agent_id: body.agent_id ?? null,

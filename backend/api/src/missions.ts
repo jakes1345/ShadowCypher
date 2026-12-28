@@ -13,7 +13,8 @@
 
 import type { Env } from "./index";
 import { dbInsert, dbSelect, dbUpdate } from "./supabase";
-import { getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { planRequired, type ProfileForPlan } from "./plans";
+import { planForUser } from "./plan_access";
 
 interface AuthedUser { id: string; email: string; }
 
@@ -61,7 +62,7 @@ export async function createMission(
 ): Promise<Response> {
   const profile = await getProfile(env, user.id);
   if (!profile) return json({ error: "profile_not_found" }, { status: 404 }, cors);
-  const plan = getEffectivePlan(profile);
+  const plan = await planForUser(env, user.id, profile);
   if (plan !== "operator") {
     return planRequired(["operator"], plan, "Remote mission execution requires Operator plan.", cors);
   }

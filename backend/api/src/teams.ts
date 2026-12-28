@@ -9,14 +9,15 @@
  *   POST   /v1/teams/accept       { team_id } — accept an invite addressed to my email
  *   DELETE /v1/teams/leave        { team_id } — leave a team I'm a member of
  *
- * Team plan inheritance: members of an Operator-owner team get effective_plan
- * upgraded to 'operator'. We do this by checking the user's owned/joined teams
- * inside getEffectivePlan callers — see `effectivePlanForUser()` below.
+ * Team plan inheritance: active members of a team get the owner's plan if it
+ * is higher than their own. Every feature gate reads the plan through
+ * planForUser() in plan_access.ts, which applies this.
  */
 
 import type { Env } from "./index";
 import { dbInsert, dbSelect, dbUpdate, dbUpsert } from "./supabase";
-import { getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { MAX_TEAM_MEMBERS, getEffectivePlan, planRequired, type ProfileForPlan } from "./plans";
+import { membersOf, teamsOwnedBy } from "./plan_access";
 
 interface AuthedUser { id: string; email: string; }
 
@@ -35,6 +36,18 @@ async function getProfile(env: Env, userId: string): Promise<ProfileRow | null> 
     limit: 1,
   });
   return rows[0] ?? null;
+}
+
+function teamFull(cors: HeadersInit): Response {
+  return json(
+    {
+      error: "team_member_limit",
+      limit: MAX_TEAM_MEMBERS,
+      reason: `Operator covers ${MAX_TEAM_MEMBERS} people besides you, across all your teams. Remove someone or cancel an invite first.`,
+    },
+    { status: 409 },
+    cors
+  );
 }
 
 // ─── Endpoints ──────────────────────────────────────────────────────────────
@@ -130,6 +143,18 @@ export async function inviteMember(req: Request, env: Env, user: AuthedUser, cor
     limit: 1,
   });
 
+  // Seats: everyone active or invited across all of this owner's teams. Re-inviting
+  // someone who already holds one is fine.
+  const seats = await membersOf(env, await teamsOwnedBy(env, user.id), ["active", "pending"]);
+  const holders = new Set<string>();
+  for (const r of seats) {
+    if (r.user_id === user.id) continue;
+    holders.add(r.user_id ?? `email:${r.invited_email ?? ""}`);
+  }
+  const alreadySeated = seats.some((r) => r.user_id !== user.id && r.invited_email === email)
+    || (!!existing[0] && holders.has(existing[0].user_id));
+  if (!alreadySeated && holders.size >= MAX_TEAM_MEMBERS) return teamFull(cors);
+
   if (existing[0]) {
     await dbUpsert(
       env,
@@ -207,6 +232,18 @@ export async function acceptInvite(req: Request, env: Env, user: AuthedUser, cor
   );
   if (!match) return json({ error: "no_pending_invite" }, { status: 404 }, cors);
 
+  // Invites already hold a seat, but teams made before the limit can be over it.
+  const owner = await dbSelect<{ owner_id: string }>(env, "teams", {
+    select: "owner_id",
+    filters: { id: `eq.${body.team_id}` },
+    limit: 1,
+  });
+  if (owner[0]) {
+    const active = await membersOf(env, await teamsOwnedBy(env, owner[0].owner_id), ["active"]);
+    const others = new Set(active.map((r) => r.user_id).filter((u): u is string => !!u && u !== owner[0].owner_id));
+    if (!others.has(user.id) && others.size >= MAX_TEAM_MEMBERS) return teamFull(cors);
+  }
+
   await dbUpdate(
     env,
     "team_members",
@@ -244,50 +281,4 @@ export async function leaveTeam(req: Request, env: Env, user: AuthedUser, cors: 
     { status: "left", joined_at: null }
   );
   return json({ left: true }, {}, cors);
-}
-
-// ─── Helper: effective plan with team inheritance ───────────────────────────
-
-/**
- * Returns user's effective plan, considering team membership.
- * If the user belongs to an Operator-owner team, they inherit operator.
- * Used by callers that want to gate features (in addition to plain getEffectivePlan).
- */
-export async function effectivePlanForUserWithTeams(
-  env: Env,
-  userId: string,
-  baseProfile: ProfileForPlan | null
-): Promise<"community" | "guardian_pro" | "operator"> {
-  const base = getEffectivePlan(baseProfile);
-  if (base === "operator") return base;
-
-  // Find active team memberships
-  const memberships = await dbSelect<{ team_id: string }>(env, "team_members", {
-    select: "team_id",
-    filters: { user_id: `eq.${userId}`, status: `eq.active` },
-    limit: 50,
-  });
-  if (!memberships.length) return base;
-
-  const teamIds = memberships.map((m) => m.team_id);
-  const filter = `in.(${teamIds.map((id) => `"${id}"`).join(",")})`;
-  const teams = await dbSelect<{ owner_id: string }>(env, "teams", {
-    select: "owner_id",
-    filters: { id: filter },
-    limit: 50,
-  });
-  const ownerIds = [...new Set(teams.map((t) => t.owner_id))];
-  if (!ownerIds.length) return base;
-
-  // Pull owners' profiles
-  const ownerFilter = `in.(${ownerIds.map((id) => `"${id}"`).join(",")})`;
-  const owners = await dbSelect<ProfileForPlan>(env, "profiles", {
-    select: "plan,trial_ends_at,subscription_status,current_period_end",
-    filters: { user_id: ownerFilter },
-    limit: 50,
-  });
-  const ownerPlans = owners.map((o) => getEffectivePlan(o));
-  if (ownerPlans.includes("operator")) return "operator";
-  if (ownerPlans.includes("guardian_pro") && base === "community") return "guardian_pro";
-  return base;
 }

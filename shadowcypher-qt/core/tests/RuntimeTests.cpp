@@ -842,6 +842,52 @@ private slots:
         QCOMPARE(posted["/v1/missions/mission-1/result"]["exit_code"].toInt(-1), 0);
         QCOMPARE(posted["/v1/missions/mission-1/result"]["output"].toString(), "native mission");
     }
+    void nativeAgentRegistersAgainWhenItsAgentIsUnknown() {
+        // The saved agent belongs to another account (the API key changed):
+        // the API answers 404, and the agent registers this machine again.
+        QTemporaryDir dir;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList calls;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto* socket = server.nextPendingConnection();
+            auto buffer = std::make_shared<QByteArray>();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, buffer] {
+                *buffer += socket->readAll();
+                const auto split = buffer->indexOf("\r\n\r\n");
+                if (split < 0) return;
+                const auto headers = buffer->left(split);
+                int length = 0;
+                for (const auto& line : headers.split('\n'))
+                    if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                if (buffer->size() < split+4+length) return;
+                const auto path = QString::fromUtf8(headers.split(' ').value(1));
+                const auto body = QJsonDocument::fromJson(buffer->mid(split+4, length)).object();
+                calls.append(path + " " + body.value("agent_id").toString());
+                QByteArray status = "200 OK";
+                QJsonObject response;
+                if (path == "/v1/agents/register") response.insert("agent_id", "new-agent");
+                else if (body.value("agent_id").toString() == "old-agent") { status = "404 Not Found"; response.insert("error", "unknown_agent"); }
+                const auto bytes = QJsonDocument(response).toJson(QJsonDocument::Compact);
+                socket->write("HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(bytes.size()) + "\r\nConnection: close\r\n\r\n" + bytes);
+                socket->disconnectFromHost();
+            });
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        const auto state = dir.filePath("state.json");
+        QFile seed(state);
+        QVERIFY(seed.open(QIODevice::WriteOnly));
+        seed.write(R"({"agent_id":"old-agent"})");
+        seed.close();
+        NativeTools tools({{"api_base", "http://127.0.0.1:" + QString::number(server.serverPort())}, {"api_key", "test-only"}},
+            [](const Cancel&) { return QJsonArray{}; });
+        QCOMPARE(tools.agentCycle(state, false, {})["agent_id"].toString(), "new-agent");
+        QCOMPARE(calls, QStringList({"/v1/agents/heartbeat old-agent", "/v1/agents/register ",
+                                     "/v1/agents/heartbeat new-agent", "/v1/scans new-agent"}));
+        QFile saved(state);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(saved.readAll()).object().value("agent_id").toString(), "new-agent");
+    }
 };
 
 int main(int argc, char** argv) {
