@@ -883,7 +883,8 @@ ip -n bt-tor link set lo up
 ip -n bt-tor link set bt-in up
 for i in 11 12 13 14 15 16 17; do ip -n bt-tor addr add "198.51.100.$i/24" dev bt-in; done
 ip -n bt-tor addr add "$PAGE/32" dev lo
-ip route add "$PAGE/32" via 198.51.100.11
+# The way out, for everything: the machine's own network hands out none.
+ip route add default via 198.51.100.11 dev bt-out
 
 # Who keeps the list, which every Tor in here is told.
 for i in 11 12 13; do
@@ -915,9 +916,9 @@ done
 printf '%s %s\n' "$PAGE_NAME" "$PAGE" > "$tornet/names"
 printf 'listen_addresses = ["198.51.100.11:53"]\noffline_mode = true\ncloaking_rules = "%s"\n' "$tornet/names" > "$tornet/names.toml"
 there dnscrypt-proxy -config "$tornet/names.toml" > "$tornet/names.log" 2>&1 &
-printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\n\\r\\nasked from %%s\\n" "$SOCAT_PEERADDR"\n' > "$tornet/page"
+printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\n\\r\\nasked from %%s\\n" "$NCAT_REMOTE_ADDR"\n' > "$tornet/page"
 chmod 755 "$tornet" "$tornet/page"
-there socat "TCP-LISTEN:80,bind=$PAGE,fork,reuseaddr" "EXEC:$tornet/page" > "$tornet/page.log" 2>&1 &
+there ncat --listen --keep-open --exec "$tornet/page" "$PAGE" 80 > "$tornet/page.log" 2>&1 &
 # asked_from <host> [user]: where the page there says it was asked from.
 asked_from() {
     runuser -u "${2:-shadow}" -- timeout $(( 30 * patience )) bash -c '
@@ -932,7 +933,7 @@ if within 150 agreed; then
 else
     bad "there is a Tor network of six relays to use" "$(tail -n 5 "$tornet/11/log")"
 fi
-expect "asked without Tor, the page sees this machine's address" "$(asked_from $PAGE)" "$US"
+expect "asked without Tor, the page sees this machine's address" "$(asked_from $PAGE)$(cat "$tornet/page.log")" "$US"
 printf 'SocksPort 127.0.0.1:9050\nHiddenServiceDir %s\nHiddenServicePort 80 %s:80\n' "$tornet/somebody/onion" "$PAGE" | another_tor somebody
 
 cp -a /etc/tor/torrc "$work/torrc-as-it-was"
@@ -1009,8 +1010,14 @@ expect "somebody on the line sees one address, which is not on the list" \
     "$(leaves_for "$air/bridge.pcap" | grep -vE '\.(5000|7000)$' | awk '{ print $2, $3 }' | paste -sd,)" "tcp $BRIDGE.4430"
 run shadow-bridges off
 went "and it can be switched off"
+# Ghost mode, from here: Tor goes on, or starts again, and carries what is asked.
+run shadow-mode ghost
+went "ghost mode switches on"
+within 120 connected || true
+seen_as=$(asked_from $PAGE_NAME)
+if a_relay "$seen_as"; then ok "and what is asked in it comes from a relay too"; else bad "and what is asked in it comes from a relay too" "it says [$seen_as]" "$(tor_said)"; fi
 run shadow-mode normal
-went "privacy mode switches off"
+went "ghost mode switches off"
 expect "the page sees this machine's address again"        "$(asked_from $PAGE)" "$US"
 
 # Remote help, from the other end: somebody with the address and the password
@@ -1022,7 +1029,7 @@ address=$(grep -oE '\b[a-z2-7]{56}\.onion\b' <<< "$told" | head -n 1)
 printf '%s\n' "$one_time" > "$work/said-over-the-phone"
 from_far() {
     [[ $(SSH_ASKPASS="$work/askpass" SSH_ASKPASS_REQUIRE=force ip netns exec bt-tor timeout $(( 60 * patience )) \
-        ssh -o ProxyCommand="socat - SOCKS4A:127.0.0.1:%h:%p,socksport=9050" -o StrictHostKeyChecking=no \
+        ssh -o ProxyCommand="ncat --proxy-type socks5 --proxy-dns remote --proxy 127.0.0.1:9050 %h %p" -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o NumberOfPasswordPrompts=1 \
         -o PreferredAuthentications=password "shadow@$address" id -un < /dev/null 2> "$work/from-far") == shadow ]]
 }
