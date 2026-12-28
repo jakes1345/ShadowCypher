@@ -12,6 +12,7 @@ url="https://www.rnpgp.org/"
 license=('BSD-2-Clause' 'BSD-3-Clause' 'Apache-2.0' 'MIT' 'LicenseRef-OCB')
 depends=('botan' 'json-c' 'bzip2' 'zlib' 'gcc-libs' 'glibc')
 makedepends=('cmake' 'ninja')
+options=('!debug')
 # The release tarball from RNP's GitHub releases. It carries sexpp (the
 # S-expression library RNP uses for G10 keys) in src/libsexpp, which the
 # build links into librnp statically and does not install.
@@ -19,8 +20,16 @@ makedepends=('cmake' 'ninja')
 # The checksum pins the file. Upstream signs its releases with a v6 OpenPGP
 # signature, which the GnuPG that makepkg uses cannot read, so the signature
 # is not checked here.
-source=("https://github.com/rnpgp/rnp/releases/download/v$pkgver/rnp-v$pkgver.tar.gz")
-sha256sums=('423c8e32e1e591462f759adf8441b1c44bca96d9f5daff13b82e81a79f18ecfd')
+source=("https://github.com/rnpgp/rnp/releases/download/v$pkgver/rnp-v$pkgver.tar.gz"
+        "botan-3.14-cstring.patch")
+sha256sums=('423c8e32e1e591462f759adf8441b1c44bca96d9f5daff13b82e81a79f18ecfd'
+            'bf099f3b6dd5d0aed4ab53e96ef18366ef9699c12e7613384752ec0ea378d3b8')
+
+prepare() {
+    # Arch's Botan (3.14) needs a fix that is in RNP's main branch but not
+    # in a release yet. Drop it when pkgver moves past it.
+    patch -d "rnp-v$pkgver" -Np1 -i "$srcdir/botan-3.14-cstring.patch"
+}
 
 build() {
     cmake -S "rnp-v$pkgver" -B build -G Ninja \
