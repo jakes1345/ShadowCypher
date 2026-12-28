@@ -73,9 +73,14 @@ if [[ ! -r $repo/shadowos.db ]]; then
 fi
 cp -p /etc/pacman.conf "$here/pacman.conf"
 sed -i "/^\[shadowos\]/a Server = file://$repo" /etc/pacman.conf
-signer=$(gpg --homedir "$here/key" --batch --show-keys --with-colons "$repo/test-key.asc" 2> /dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
-pacman-key --add "$repo/test-key.asc" > "$here/key.log" 2>&1 && pacman-key --lsign-key "$signer" >> "$here/key.log" 2>&1 \
-    || bad "pacman can be told to trust the test's key" "$(tail -n 4 "$here/key.log")"
+# gpg does not make the directory it is given, and reads no key without one.
+mkdir -m 700 "$here/key"
+signer=$(gpg --homedir "$here/key" --batch --show-keys --with-colons "$repo/test-key.asc" 2> "$here/key.log" | awk -F: '$1 == "fpr" { print $10; exit }')
+if [[ -z $signer ]] || ! pacman-key --add "$repo/test-key.asc" >> "$here/key.log" 2>&1 ||
+   ! pacman-key --lsign-key "$signer" >> "$here/key.log" 2>&1; then
+    bad "pacman can be told to trust the test's key" "$(tail -n 6 "$here/key.log")"
+    finish
+fi
 
 # ── The update ───────────────────────────────────────────────────────────────
 # script gives shadow-update the terminal that sudo and pacman ask on, and
