@@ -1,0 +1,289 @@
+# Desktop app downloads: a Windows installer, a Linux AppImage and a
+# Debian/Ubuntu package.
+#
+# - Pull requests that touch the desktop app build all three and keep them as
+#   workflow artifacts, so a broken package shows up before a release.
+# - Pushing a tag desktop-vX.Y.Z (matching project(VERSION) in
+#   shadowcypher-qt/CMakeLists.txt) builds them and publishes a GitHub release
+#   with SHA256SUMS.
+# - Arch Linux and ShadowOS get the desktop app from the pacman repository
+#   instead (publish-arch.yml).
+name: Desktop release
+
+on:
+  push:
+    tags: ['desktop-v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - 'shadowcypher-qt/**'
+      - 'shadowscript/missions/**'
+      - 'packaging/windows/**'
+      - '.github/workflows/release-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: '6.7.3'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Read the version, and check the tag matches it
+        run: |
+          version=$(sed -nE 's/^project\(ShadowCypher VERSION ([0-9.]+).*/\1/p' shadowcypher-qt/CMakeLists.txt)
+          [ -n "$version" ] || { echo "::error::no project(ShadowCypher VERSION ...) in shadowcypher-qt/CMakeLists.txt"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "desktop-v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the app version ${version} (expected desktop-v${version})"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  deb:
+    needs: version
+    # The package depends on the distribution's own Qt, so build on the oldest
+    # supported release that ships Qt 6.4: Ubuntu 24.04 (Debian 12 has the same).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-websockets-dev libssl-dev dpkg-dev
+      - name: Build and test
+        run: |
+          cmake -S shadowcypher-qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON -DSHADOWCYPHER_GUARD=OFF
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          (cd build && cpack -G DEB)
+          deb=$(ls build/shadowcypher_*_amd64.deb)
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+      - name: Install it and start it
+        run: |
+          sudo apt-get install -y ./build/shadowcypher_*_amd64.deb xvfb
+          export XDG_RUNTIME_DIR=$(mktemp -d) && chmod 700 "$XDG_RUNTIME_DIR"
+          mkdir -p ~/.config/shadowcypher
+          printf '[auth]\napi_key=sc_live_%s\n' "$(printf '0%.0s' $(seq 48))" > ~/.config/shadowcypher/config.ini
+          (timeout 40 xvfb-run -a shadowcypher || true) &
+          for i in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/shadowcypher-daemon.sock" ] && break; sleep 1; done
+          [ -S "$XDG_RUNTIME_DIR/shadowcypher-daemon.sock" ] || { echo "::error::the installed app did not start its daemon"; exit 1; }
+          echo "The installed app started and its daemon is listening."
+          pkill -f shadowcypher || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: build/shadowcypher_*_amd64.deb
+          if-no-files-found: error
+
+  appimage:
+    needs: version
+    # Built on the oldest supported Ubuntu so the AppImage runs on systems with
+    # glibc 2.35 or newer, with its own Qt bundled.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libssl-dev libgl1-mesa-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libfuse2 file xvfb
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtwebsockets qtwaylandcompositor
+          cache: true
+      - name: Build and test
+        run: |
+          cmake -S shadowcypher-qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON -DSHADOWCYPHER_GUARD=OFF
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Make the AppImage
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build
+          # The kill-switch helper runs as root through polkit from a fixed
+          # path; an AppImage can't install it, so Ghost mode's kill-switch
+          # needs the .deb or the Arch package.
+          rm -rf AppDir/usr/libexec AppDir/usr/share/polkit-1
+          base=https://github.com/linuxdeploy
+          curl -fsSL -o linuxdeploy "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          curl -fsSL -o linuxdeploy-plugin-qt "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          chmod +x linuxdeploy linuxdeploy-plugin-qt
+          plugins=""
+          for p in libqwayland-generic.so libqwayland-egl.so; do
+            [ -f "$QT_ROOT_DIR/plugins/platforms/$p" ] && plugins="${plugins:+$plugins;}$p"
+          done
+          export EXTRA_PLATFORM_PLUGINS="$plugins" QMAKE="$QT_ROOT_DIR/bin/qmake"
+          export LDAI_OUTPUT="ShadowCypher-${VERSION}-x86_64.AppImage"
+          ./linuxdeploy --appdir AppDir \
+            --executable AppDir/usr/bin/shadowcypher \
+            --executable AppDir/usr/bin/shadowcypher-daemon \
+            --executable AppDir/usr/bin/shadowcypher-runtime \
+            --desktop-file AppDir/usr/share/applications/shadowcypher.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/shadowcypher.png \
+            --plugin qt --output appimage
+          ls -la "$LDAI_OUTPUT"
+      - name: Start it
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          app="$PWD/ShadowCypher-${VERSION}-x86_64.AppImage"
+          export XDG_RUNTIME_DIR=$(mktemp -d) && chmod 700 "$XDG_RUNTIME_DIR"
+          mkdir -p ~/.config/shadowcypher
+          printf '[auth]\napi_key=sc_live_%s\n' "$(printf '0%.0s' $(seq 48))" > ~/.config/shadowcypher/config.ini
+          (timeout 40 xvfb-run -a "$app" || true) &
+          for i in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/shadowcypher-daemon.sock" ] && break; sleep 1; done
+          [ -S "$XDG_RUNTIME_DIR/shadowcypher-daemon.sock" ] || { echo "::error::the AppImage did not start its daemon"; exit 1; }
+          echo "The AppImage started and its bundled daemon is listening."
+          pkill -f shadowcypher || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: ShadowCypher-*-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+          modules: qtwebsockets
+          cache: true
+      - name: Install OpenSSL
+        shell: pwsh
+        run: |
+          choco install openssl --no-progress -y
+          $root = (Get-ChildItem 'C:\Program Files\OpenSSL*' -Directory | Select-Object -First 1).FullName
+          if (-not $root) { throw "OpenSSL was not installed" }
+          "OPENSSL_ROOT_DIR=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build and test
+        shell: pwsh
+        run: |
+          cmake -S shadowcypher-qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON `
+            -DSHADOWCYPHER_GUARD=OFF -DOPENSSL_ROOT_DIR="$env:OPENSSL_ROOT_DIR"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:OPENSSL_ROOT_DIR\bin;$env:PATH"
+          ctest --test-dir build --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Stage the files
+        shell: pwsh
+        run: |
+          cmake --install build --prefix stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exes = Get-ChildItem stage\bin\*.exe | ForEach-Object { $_.FullName }
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw @exes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libssl-3-x64.dll", "$env:OPENSSL_ROOT_DIR\bin\libcrypto-3-x64.dll" stage\bin\
+          Copy-Item LICENSE stage\LICENSE.txt
+          Get-ChildItem -Recurse stage | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
+      - name: Start it
+        shell: pwsh
+        run: |
+          # The daemon on its own must start and listen on its local port.
+          $p = Start-Process -FilePath stage\bin\shadowcypher-daemon.exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 1
+            if (Get-NetTCPConnection -LocalPort 54321 -State Listen -ErrorAction SilentlyContinue) { $ok = $true; break }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "shadowcypher-daemon.exe did not start listening" }
+          Write-Host "The daemon started and listened on 127.0.0.1:54321."
+          $token = Join-Path $env:LOCALAPPDATA 'ShadowCypher\daemon.token'
+          if (-not (Test-Path $token)) { throw "the daemon did not write $token, where the app reads it" }
+          Write-Host "Its token is where the app looks for it."
+      - name: Make the installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          & $iscc "/DAppVersion=$env:VERSION" "/DStageDir=$PWD\stage" "/DOutputDir=$PWD\dist" packaging\windows\shadowcypher.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+      - name: Install it silently and check the files
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $setup = Get-ChildItem dist\ShadowCypher-*-setup.exe | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'sc-install'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+          foreach ($f in 'bin\shadowcypher.exe','bin\shadowcypher-daemon.exe','bin\Qt6Core.dll','bin\libssl-3-x64.dll','share\shadowcypher\missions') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
+          }
+          Write-Host "Installed into $dir with the app, its daemon, Qt, OpenSSL and the missions."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/ShadowCypher-*-setup.exe
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, deb, appimage, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          ShadowCypher desktop ${VERSION}.
+
+          | System | Download |
+          |---|---|
+          | Windows 10/11 (64-bit) | \`ShadowCypher-${VERSION}-windows-x64-setup.exe\` |
+          | Debian 12, Ubuntu 24.04 and newer | \`shadowcypher_${VERSION}_amd64.deb\`: \`sudo apt install ./shadowcypher_${VERSION}_amd64.deb\` |
+          | Other Linux (glibc 2.35+) | \`ShadowCypher-${VERSION}-x86_64.AppImage\`: \`chmod +x\` it and run it |
+          | Arch Linux, ShadowOS | the \`[shadowos]\` pacman repository: \`sudo pacman -Syu shadowcypher\` |
+
+          Check a download against \`SHA256SUMS\` with \`sha256sum -c SHA256SUMS --ignore-missing\`.
+
+          The AppImage can't install Ghost mode's kill-switch helper (it runs as root through polkit); use the .deb or the Arch package for that.
+          The Windows build has no Ghost mode kill-switch and some network checks report "unknown" on Windows.
+          EOF
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "ShadowCypher desktop ${VERSION}" \
+            --notes-file notes.md

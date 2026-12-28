@@ -20,6 +20,8 @@ QString ShadowScriptPage::missionDir() {
             QDir::currentPath() + "/shadowscript/missions",
             QDir::homePath() + "/.local/share/shadowcypher/missions",
             QString(QCoreApplication::applicationDirPath()) + "/../shadowscript/missions",
+            // Where CMake installs them, relative to the app: the AppImage and Windows.
+            QString(QCoreApplication::applicationDirPath()) + "/../share/shadowcypher/missions",
         }) {
         if (QDir(d).exists()) return d;
     }
