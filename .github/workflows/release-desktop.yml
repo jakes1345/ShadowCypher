@@ -193,9 +193,14 @@ jobs:
           if ($LASTEXITCODE) {
             # ctest shows only a crash report; run each failed suite again so
             # its own output names the test function that failed.
+            # A crash loses buffered output, so run each test function on
+            # its own and report the ones that fail.
             Get-ChildItem build -Recurse -Filter *_tests.exe | ForEach-Object {
-              Write-Host "===== $($_.Name)"
-              & $_.FullName -v1 2>&1 | Select-Object -Last 60
+              $exe = $_.FullName
+              foreach ($fn in (& $exe -functions | ForEach-Object { $_.Trim().TrimEnd("()") } | Where-Object { $_ })) {
+                $out = & $exe $fn 2>&1 | Out-String
+                if ($LASTEXITCODE -ne 0) { Write-Host "===== FAILED: $($_.Name) $fn"; Write-Host $out }
+              }
             }
             exit 1
           }
