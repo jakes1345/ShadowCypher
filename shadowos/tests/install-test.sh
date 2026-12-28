@@ -265,11 +265,17 @@ press() {
 # script on the installed system asks for them at the login screen.
 password_keys=(p a p e r slash shift-l a n t e r n spc 7 ret)
 type_password() { press "${password_keys[@]}"; }
-# The disk's passphrase, at the start. Nothing says when the question is on the
+# The disk's passphrase, at the start. It is typed from the moment Linux says on the
+# first serial port that it has the keyboard, and never before: after the firmware has
+# stopped the USB controller, QEMU's still writes one more key into the memory the
+# firmware had for it. By then that memory can be the kernel's, which finds a page that
+# should be empty and is not, and stops. Nothing says when the question is on the
 # screen, so it is typed again and again until the disk is open, each time after
 # Ctrl-U, which empties the line. What is typed before the question is lost.
 passphrase_keys=(ctrl-u s e v e n spc q u i e t spc shift-h a r b o u r s spc 1 9 ret)
 asks=""
+
+has_keyboard() { [[ $(plain < "$1" | grep -acE '^\[ *[0-9.]+\] input: .*USB Keyboard') != 0 ]]; }
 
 # machine <name> <first line of its results> <minutes with KVM> <minutes emulated> <drives...>
 # Runs until the machine switches itself off, shows what the script inside
@@ -320,7 +326,8 @@ machine() {
             break
         fi
         have=$(results | wc -l)
-        if [[ -n $asks && $have == 0 ]] && (( SECONDS - typed > 10 * patience )); then
+        if [[ -n $asks && $have == 0 ]] && (( SECONDS - typed > 10 * patience )) \
+            && has_keyboard "$console"; then
             press "${passphrase_keys[@]}"
             typed=$SECONDS
         fi

@@ -149,11 +149,12 @@ case $step in
     setup)
         expect "the firmware has no keys yet, and Secure Boot is off" "$(state)" "1 0"
 
-        # From the next start on, what the kernel and the log say goes to the first serial
-        # port as well. When a start does not get to its end, install-test.sh shows that:
-        # a kernel that has crashed says why there, and nowhere else. The question for the
-        # passphrase stays on the screen.
-        sed -i -E '/^\s*linux\s/ s/$/ console=ttyS0 console=tty0 plymouth.ignore-serial-consoles/' /boot/grub/grub.cfg
+        # From the next start on, all that the kernel and the log say goes to the first
+        # serial port as well. When a start does not get to its end, install-test.sh shows
+        # it: a kernel that has crashed says why there, and nowhere else. It also tells
+        # install-test.sh when Linux has the keyboard. The question for the passphrase
+        # stays on the screen.
+        sed -i -E '/^\s*linux\s/ s/$/ loglevel=7 console=ttyS0 console=tty0 plymouth.ignore-serial-consoles/' /boot/grub/grub.cfg
         mkdir -p /etc/systemd/journald.conf.d
         printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\n' > /etc/systemd/journald.conf.d/install-test.conf
 
@@ -234,6 +235,9 @@ UNIT
         expect "nothing it started has failed" \
             "$(systemctl list-units --failed --plain --no-legend --no-pager 2> /dev/null | awk '{ print $1 }' | paste -sd' ')" ""
         expect "it runs with the settings it was installed with" "$(grep -cw 'shadowos.install_test=1' /proc/cmdline) $(grep -cw 'init_on_free=1' /proc/cmdline)" "1 1"
+        # They would be active if they had run, and failed if they had failed.
+        expect "nothing is recorded in the TPM about the start and who logs in" \
+            "$(systemctl list-units --all --plain --no-legend --no-pager 'systemd-pcr*.service' 'systemd-tpm2-setup*.service' 2> /dev/null | awk '$3 != "inactive" { print $1 }' | paste -sd' ')" ""
         without_effect
 
         said=$(shadowos-secureboot status 2>&1 | plain)
