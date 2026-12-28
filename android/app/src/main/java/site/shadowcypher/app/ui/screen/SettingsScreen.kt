@@ -217,10 +217,10 @@ fun SettingsScreen(viewModel: GuardianViewModel) {
                 fontSize = 13.sp
             )
             Spacer(Modifier.height(10.dp))
-            CodeBlock("curl -sSL https://shadowcypher.site/install.sh | bash")
+            CodeBlock("curl -sSL https://shadowcypher.site/agent/install.sh | bash")
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "The agent will auto-register and appear in your dashboard.",
+                text = "The installer shows how to add your API key. Once it is set, the agent appears in your dashboard.",
                 color = ColorTextSecondary,
                 fontSize = 12.sp
             )
