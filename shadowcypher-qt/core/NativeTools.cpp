@@ -31,7 +31,12 @@ QString commandOutput(const QString& program, const QStringList& args, const Can
 void saveState(const QString& path, const QJsonObject& state) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) throw Error("Cannot save agent state");
+#ifndef Q_OS_WIN
+    // Owner-only before the file is in place. On Windows these Unix bits don't
+    // apply (the per-user folder's ACL keeps it private) and setting them on
+    // the temporary file made the commit fail.
     file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+#endif
     const auto data = QJsonDocument(state).toJson();
     if (file.write(data) != data.size() || !file.commit()) throw Error("Cannot commit agent state");
 }
