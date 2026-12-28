@@ -180,8 +180,9 @@ expect "nothing is set to download software by itself" \
     "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v pip pip3 2> /dev/null | wc -l)" "0 0"
 # What stays on the machine: old temporary files, the index of the manual, and
 # a look at the password files.
+timers=$(systemctl list-units --type=timer --state=active --plain --no-legend 2> /dev/null | awk '{ print $1 }')
 expect "no timer runs that would contact anybody" \
-    "$(systemctl list-timers --all --no-legend 2> /dev/null | grep -oE '[^ ]+\.timer' | grep -vxE 'systemd-tmpfiles-clean\.timer|man-db\.timer|shadow\.timer' | sort -u | paste -sd' ')" ""
+    "$(grep -cx 'systemd-tmpfiles-clean\.timer' <<< "$timers") [$(grep -vxE 'systemd-tmpfiles-clean\.timer|man-db\.timer|shadow\.timer|' <<< "$timers" | sort -u | paste -sd' ')]" "1 []"
 
 # ── Its hardening ────────────────────────────────────────────────────────────
 echo
