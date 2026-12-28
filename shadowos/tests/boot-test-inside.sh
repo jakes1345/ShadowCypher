@@ -1096,38 +1096,47 @@ EOF
     # wpa_supplicant loses a join when the adapter goes down, for its next
     # address, just before the scan that only lists the networks begins
     # (/etc/wpa_supplicant/shadowos-rejoin.sh). It is held still here until both
-    # wait for it, which makes that order certain, and told to go by no scan
-    # but the join's own. NetworkManager is waiting for the join by then, so no
-    # scan of its own gets in between.
+    # wait for it, and told to go by no scan but the join's own. NetworkManager
+    # is waiting for the join by then, so no scan of its own gets in between.
+    # Where one still ran, the join is not lost and the service has nothing to
+    # do: that shows nothing, and is tried again.
     supplicant() { # verb, member, and what goes with it
-        busctl --expect-reply="${reply:-yes}" "$1" fi.w1.wpa_supplicant1 "$supplicant_object" fi.w1.wpa_supplicant1.Interface "${@:2}"
+        busctl --expect-reply="${reply:-yes}" "$1" fi.w1.wpa_supplicant1 "$supplicant_object" \
+            fi.w1.wpa_supplicant1.Interface "${@:2}"
     }
-    no_scan()       { [[ $(supplicant get-property Scanning) == "b false" ]]; }
+    no_scan()        { [[ $(supplicant get-property Scanning) == "b false" ]]; }
+    saw_it_down()    { [[ $(supplicant get-property State) == *interface_disabled* ]]; }
     waits_for_join() { [[ $(nmcli -g GENERAL.STATE device show "$sta") == 50\ * ]]; }
-    saw_it_down()   { [[ $(supplicant get-property State) == *interface_disabled* ]]; }
+    lose_a_join() {
+        nmcli device disconnect "$sta" > /dev/null 2>&1
+        sleep "$patience"
+        within 30 no_scan || true
+        began=$(date +%s)
+        kill -STOP "$supplicant_pid"
+        nmcli -w $(( 90 * patience )) connection up shadowtest > "$work/lost-join" 2>&1 &
+        join_pid=$!
+        within 20 waits_for_join || true
+        reply=no supplicant call Scan 'a{sv}' 2 Type s active AllowRoam b false
+        ip link set "$sta" down
+        kill -CONT "$supplicant_pid"
+        within 10 saw_it_down || true
+        ip link set "$sta" up
+        wait "$join_pid"; rc=$?
+        told=$(journalctl -b -u shadowos-wifi-rejoin.service --since "@$began" --no-pager -o cat 2> /dev/null)
+    }
     supplicant_object=$(busctl call fi.w1.wpa_supplicant1 /fi/w1/wpa_supplicant1 fi.w1.wpa_supplicant1 \
         GetInterface s "$sta" 2> /dev/null | cut -d'"' -f2)
     supplicant_pid=$(systemctl show -P MainPID wpa_supplicant.service)
-    nmcli device disconnect "$sta" > /dev/null 2>&1
     supplicant set-property ScanResValidForConnect s 0
-    within 30 no_scan || true
-    began=$(date +%s)
-    kill -STOP "$supplicant_pid"
-    nmcli -w $(( 90 * patience )) connection up shadowtest > "$work/lost-join" 2>&1 &
-    join_pid=$!
-    within 20 waits_for_join || true
-    reply=no supplicant call Scan 'a{sv}' 2 Type s active AllowRoam b false
-    ip link set "$sta" down
-    kill -CONT "$supplicant_pid"
-    within 10 saw_it_down || true
-    ip link set "$sta" up
-    wait "$join_pid"; rc=$?
-    told=$(journalctl -b -u shadowos-wifi-rejoin.service --since "@$began" --no-pager -o cat 2> /dev/null)
+    for _ in 1 2 3 4 5; do
+        lose_a_join
+        (( rc == 0 )) && [[ $told != *"$sta: the join was left waiting"* ]] || break
+    done
     if (( rc == 0 )) && [[ $told == *"$sta: the join was left waiting"* ]]; then
         ok "a join that wpa_supplicant loses track of is finished"
     else
         mapfile -t first_log < <(wifi_log "$began")
-        bad "a join that wpa_supplicant loses track of is finished" "it ended with $rc: $(tail -n 1 "$work/lost-join")" \
+        bad "a join that wpa_supplicant loses track of is finished" "it ended with $rc: $(head -n 1 "$work/lost-join")" \
             "shadowos-wifi-rejoin.service is $(systemctl is-active shadowos-wifi-rejoin.service) and said: [$told]" "${first_log[@]}"
     fi
     supplicant set-property ScanResValidForConnect s 5
