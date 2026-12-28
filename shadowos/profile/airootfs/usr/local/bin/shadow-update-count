@@ -40,7 +40,8 @@ case $days in
 esac
 (( then > 0 )) || ago="an unknown time ago"
 
-waiting=$(pacman -Qu --dbpath "${SHADOW_UPDATE_DBPATH:-/var/lib/pacman}" 2> /dev/null | grep -v '\[ignored\]$')
+# In English: "[ignored]" is one of the words pacman translates.
+waiting=$(LC_ALL=C pacman -Qu --dbpath "${SHADOW_UPDATE_DBPATH:-/var/lib/pacman}" 2> /dev/null | grep -v '\[ignored\]$')
 count=$(grep -c . <<< "$waiting")
 ours=$(grep -cE '^(shadowos-|shadowcypher)' <<< "$waiting")
 

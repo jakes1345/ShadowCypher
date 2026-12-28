@@ -9,7 +9,7 @@
 # mkarchiso the profile itself but a copy stage-profile.sh makes of it, without
 # the files a package installs.
 #
-# This makes a small profile and a repository of three packages built from it
+# This makes a small profile and a repository of four packages built from it
 # the way the real ones are (scripts moved to /usr/bin, units to
 # /usr/lib/systemd, polkit rules to /usr/share), and runs stage-profile.sh on
 # them:
@@ -28,6 +28,8 @@
 #   - profiledef.sh sets no mode for a packaged file, pacman.conf has the
 #     repository first, a compiled program is put in, and the profile itself
 #     is not changed;
+#   - every file that stays is one that image-files (shadowos-base) says how a
+#     new version of reaches installed machines;
 #   - it stops, names the file, and leaves no half-made copy when the profile
 #     and a package disagree about a file, when something would refer to a
 #     script the image does not have, or when the two desktop copies differ;
@@ -86,7 +88,7 @@ make_profile() {
     echo kept > "$a/usr/share/keep/file"
     echo 'the image keeps its own' > "$a/etc/extra.conf"
 
-    printf '# what the image installs\nbase\nmini-tools   # the scripts\n\nmini-desktop\n' > "$p/packages.x86_64"
+    printf '# what the image installs\nbase\nmini-tools   # the scripts\n\nmini-desktop\nshadowos-base\n' > "$p/packages.x86_64"
     cat > "$p/pacman.conf" <<'EOF'
 [options]
 Architecture = auto
@@ -113,6 +115,27 @@ file_permissions=(
 EOF
 }
 
+# make_recipes: what stage-profile.sh reads of packaging/arch, for this profile.
+make_recipes() {
+    mkdir -p "$work/recipes/shadowos-base"
+    cp "$here/../../packaging/arch/airootfs.sh" "$work/recipes/"
+    cat > "$work/recipes/shadowos-base/image-files" <<'EOF'
+# A file that reaches installed machines, a link that does, and what does not.
+carry etc/keep.conf
+carry etc/extra.conf
+carry etc/systemd/system/multi-user.target.wants/other.service
+image etc/polkit-1/rules.d/48-live.rules
+image etc/shadowos/desktop/hyprland.lua
+image etc/systemd/system/live-only.service
+image etc/systemd/user/default.target.wants/shadow-two.service
+image usr/local/bin/shadow-one-live
+image usr/local/bin/shadowos-install
+image usr/local/bin/shadowos-installer
+image usr/share/keep/file
+EOF
+}
+export SHADOWOS_RECIPES=$work/recipes
+
 # pack <name> <directory>: a package of what the directory holds.
 pack() {
     printf 'pkgname = %s\npkgbase = %s\npkgver = 1.0-1\npkgdesc = stage test\nurl = https://shadowcypher.site\nbuilddate = 1\npackager = test\nsize = 1\narch = any\n' \
@@ -125,6 +148,7 @@ packaged_paths() { sed -E 's|/usr/local/bin/(shadow[a-z0-9-]+)|/usr/bin/\1|g' "$
 
 make_repository() {
     local a=$1/airootfs t=$work/pkg/mini-tools d=$work/pkg/mini-desktop x=$work/pkg/mini-extra
+    local b=$work/pkg/shadowos-base/usr/share/shadowos/image/etc
     rm -rf "$work/repo" "$work/pkg"
     mkdir -p "$work/repo" "$t"/usr/bin "$t"/usr/lib/systemd/system/multi-user.target.wants \
         "$t"/usr/lib/systemd/user "$t"/usr/share/polkit-1/rules.d "$t"/usr/share/pics \
@@ -142,6 +166,12 @@ make_repository() {
     packaged_paths "$a/etc/skel/.config/hypr/hyprland.lua" > "$d/etc/skel/.config/hypr/hyprland.lua"
     # In the repository, but not in packages.x86_64.
     echo 'what the package would bring' > "$x/etc/extra.conf"
+    # What it carries for machines that are installed already.
+    mkdir -p "$b/systemd/system/multi-user.target.wants"
+    packaged_paths "$a/etc/keep.conf" > "$b/keep.conf"
+    cp "$a/etc/extra.conf" "$b/extra.conf"
+    cp -P "$a/etc/systemd/system/multi-user.target.wants/other.service" "$b/systemd/system/multi-user.target.wants/"
+    pack shadowos-base "$work/pkg/shadowos-base"
     pack mini-tools "$t"
     pack mini-desktop "$d"
     pack mini-extra "$x"
@@ -158,6 +188,7 @@ state() {
 }
 
 make_profile "$work/profile"
+make_recipes
 make_repository "$work/profile"
 [[ -e $work/repo/mini.db ]] || { echo "Could not make the test's repository:" >&2; cat "$work/repo-add.log" >&2; exit 2; }
 printf 'built' > "$work/installer-window"
@@ -265,6 +296,21 @@ cp -a "$work/profile" "$work/drift"
 echo '-- edited here only' >> "$work/drift/airootfs/etc/shadowos/desktop/hyprland.lua"
 refuses "is not staged" "/etc/shadowos/desktop/hyprland.lua and /etc/skel/.config/hypr/hyprland.lua differ" \
     "$work/drift" "$work/staged-drift" "$extra"
+
+echo "A file that an update would not bring to installed machines"
+cp -a "$work/profile" "$work/forgotten"
+echo 'new in this release' > "$work/forgotten/airootfs/etc/new.conf"
+refuses "is not staged, and the file is named" "would not bring these to installed machines: etc/new.conf" \
+    "$work/forgotten" "$work/staged-forgotten" "$extra"
+not_there "and no half-made copy is left" "$work/staged-forgotten"
+cp -a "$work/profile" "$work/newer"
+echo 'changed after shadowos-base was built' >> "$work/newer/airootfs/etc/extra.conf"
+refuses "nor one whose version for installed machines is another" \
+    "/etc/extra.conf in the image is not the one shadowos-base carries" "$work/newer" "$work/staged-newer" "$extra"
+cp -a "$work/profile" "$work/fewer"
+rm "$work/fewer/airootfs/etc/extra.conf"
+refuses "nor when they would get a file the image does not have" \
+    "shadowos-base carry /etc/extra.conf, which the image does not have" "$work/fewer" "$work/staged-fewer" "$extra"
 
 echo "A place that already holds something"
 mkdir -p "$work/taken"

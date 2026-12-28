@@ -23,7 +23,9 @@
 #     where the packages move it (/usr/local/bin, /etc/systemd,
 #     /etc/polkit-1/rules.d). It has to be the file the package holds. If the
 #     two differ, nothing says which one the image should get, and this stops.
-#   - What stays names the scripts where the packages put them.
+#   - What stays names the scripts where the packages put them, and is named in
+#     packaging/arch/shadowos-base/image-files, which says how a new version of
+#     it reaches machines that are already installed.
 #   - profiledef.sh no longer sets the mode of a file a package installs.
 #   - pacman.conf has the repository, so mkarchiso can install from it.
 set -euo pipefail
@@ -206,6 +208,27 @@ dangling=$(
         done
 )
 [[ -z $dangling ]] || die "the image would refer to scripts it does not have:" $dangling
+
+# ── What stays has to reach machines that are already installed as well ──────
+# No package owns these files, so an update would never bring a new version of
+# one, nor a new one. shadowos-base carries them for that. A file that nobody
+# decided about stops the build here: it would change the image, and leave
+# every machine installed from an earlier one as it was.
+decided="$recipes/shadowos-base/image-files"
+[[ -r $decided ]] || die "no shadowos-base/image-files in $recipes"
+undecided=$(
+    find "$root" \( -type f -o -type l \) -printf '%P\n' | sort |
+        comm -23 - <(sed -nE 's/^(carry|image)[[:blank:]]+//p' "$decided" | sort)
+)
+[[ -z $undecided ]] || die "an update would not bring these to installed machines:" $undecided \
+    "Name them in packaging/arch/shadowos-base/image-files, which says how."
+while read -r verdict path; do
+    [[ $verdict == carry ]] || continue
+    [[ -e $root/$path || -L $root/$path ]] \
+        || die "image-files has shadowos-base carry /$path, which the image does not have"
+    same "$root/$path" "$work/pkg/shadowos-base/usr/share/shadowos/image/$path" \
+        || die "/$path in the image is not the one shadowos-base carries for installed machines"
+done < "$decided"
 
 # ── profiledef.sh: modes of files that are no longer copied ──────────────────
 # mkarchiso sets them right after copying airootfs, before any package is

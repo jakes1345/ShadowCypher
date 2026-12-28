@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Brings the settings of a machine that was installed from the ShadowOS image
+# up to date. pacman runs it when it installs or upgrades shadowos-base.
+#
+#   image-settings [<root>]
+#
+# The image has settings in /etc that no package can own: some are files of
+# other packages (the firewall's rules, the DNS resolver's configuration), and
+# some would be wrong on a machine that was not installed from the image (SSH
+# logins with keys only). They used to be what they were on the day the machine
+# was installed, for good. shadowos-base has the current ones in
+# /usr/share/shadowos/image, and this puts them where they belong.
+#
+# What you changed is yours:
+#   - A file is replaced only if it is still what ShadowOS put there. One that
+#     was edited stays as it is, and this says so when there is something new.
+#   - A file you deleted stays deleted.
+#   - What ShadowOS no longer has goes, unless it was edited.
+#   - The DNS service chosen in shadowos-setup is kept in the new file.
+#
+# What ShadowOS put there is on record in /var/lib/shadowos/image-settings. A
+# machine from before there was a record goes by image.before: the versions that
+# the images until then had.
+#
+# On any other machine it does nothing. A machine is one from the image if it
+# has the desktop's configuration in /etc/shadowos/desktop, which is also how
+# shadowos-session-start tells.
+set -uo pipefail
+export LC_ALL=C
+umask 022
+
+root=${1:-}
+root=${root%/}
+new=$root/usr/share/shadowos/image
+before=$root/usr/share/shadowos/image.before
+record=$root/var/lib/shadowos/image-settings
+
+[[ -e $root/etc/shadowos/desktop/hyprland.lua || -L $root/etc/shadowos/desktop/hyprland.lua ]] || exit 0
+[[ -d $new ]] || { echo "ShadowOS: $new is missing; the settings stay as they are." >&2; exit 1; }
+
+# ── What somebody chose, in a file that is otherwise ShadowOS's ──────────────
+# chosen <path>: the awk pattern of the lines that say it, if the file has any.
+#   dnscrypt-proxy.toml  the resolvers, which shadowos-setup writes
+#   os-release           the image the machine was installed from, which the
+#                        build of the image writes
+chosen() {
+    case $1 in
+        etc/dnscrypt-proxy/dnscrypt-proxy.toml) echo '^(server_names|require_nofilter)[ \t]*=' ;;
+        etc/os-release)                         echo '^IMAGE_(ID|VERSION)=' ;;
+    esac
+}
+
+# part <file> <pattern> rest|chosen: the file without those lines, or only
+# them. A value that is a list goes on to the line that closes it.
+part() {
+    PATTERN=$2 awk -v want="$3" '
+        !in_list { mine = ($0 ~ ENVIRON["PATTERN"]) }
+        mine && !in_list && /=[ \t]*\[/ && !/\]/ { in_list = 1; if (want == "chosen") print; next }
+        in_list { if (want == "chosen") print; if (/^[ \t]*\]/) in_list = 0; next }
+        mine == (want == "chosen") { print }
+    ' "$1"
+}
+
+# merged <new file> <old file> <pattern>: the new file with the old one's choice.
+# Each setting goes where the new file has it, and to the end if it has none.
+merged() {
+    local choice
+    choice=$(part "$2" "$3" chosen)
+    CHOICE=$choice PATTERN=$3 awk '
+        function key(line) { sub(/[ \t]*=.*/, "", line); return line }
+        BEGIN {
+            n = split(ENVIRON["CHOICE"], line, "\n")
+            for (i = 1; i <= n; i++) {
+                if (line[i] ~ ENVIRON["PATTERN"]) { k = key(line[i]); order[++keys] = k; value[k] = line[i] }
+                else if (k != "") value[k] = value[k] "\n" line[i]
+            }
+        }
+        in_list { if (/^[ \t]*\]/) in_list = 0; next }
+        $0 ~ ENVIRON["PATTERN"] && (key($0) in value) {
+            k = key($0); print value[k]; done[k] = 1
+            if (/=[ \t]*\[/ && !/\]/) in_list = 1
+            next
+        }
+        { print }
+        END { for (i = 1; i <= keys; i++) if (!done[order[i]]) print value[order[i]] }
+    ' "$1"
+}
+
+# usable <path> <file>: does the program that reads it accept the merged file?
+usable() {
+    [[ $1 == etc/dnscrypt-proxy/dnscrypt-proxy.toml ]] || return 0
+    command -v dnscrypt-proxy > /dev/null || return 0
+    dnscrypt-proxy -config "$2" -check > /dev/null 2>&1
+}
+
+# ── Versions ─────────────────────────────────────────────────────────────────
+sum() { local s; s=$(sha256sum) && echo "${s%% *}"; }
+# version <file>: what is there, in one word. "missing" if nothing is.
+version() {
+    if [[ -L $1 ]]; then echo "link:$(readlink "$1")"
+    elif [[ -f $1 ]]; then echo "file:$(sum < "$1")"
+    elif [[ -e $1 ]]; then echo other
+    else echo missing
+    fi
+}
+# rest_version <file> <pattern>: the same, whatever was chosen in it.
+rest_version() { [[ -f $1 && ! -L $1 ]] && echo "rest:$(part "$1" "$2" rest | sum)"; }
+
+declare -A known=()     # "<path> <version>": ShadowOS put this there
+declare -A seen=()      # "<path>": ShadowOS put something there
+first=0
+if [[ -e $record ]]; then
+    while read -r version path; do
+        [[ -n $path ]] || continue
+        known["$path $version"]=1 seen["$path"]=1
+    done < "$record"
+else
+    # "always" stands for a file that every image had: a machine without it is
+    # one where somebody deleted it. Of the others, nobody knows.
+    first=1
+    if [[ -r $before ]]; then
+        while read -r version path; do
+            [[ -n $path && $version != \#* ]] || continue
+            known["$path $version"]=1
+            [[ $version == always ]] && seen["$path"]=1
+        done < "$before"
+    fi
+fi
+
+changed=() yours=() failed=()
+next=$(mktemp) || exit 1
+trap 'rm -f "$next"' EXIT
+
+# put <path> <file or link to put there>: in one step, so that nothing ever
+# reads half a file. A file that is there keeps its owner and mode.
+put() {
+    local to=$root/$1 from=$2 tmp
+    mkdir -p "${to%/*}" && tmp=$(mktemp "$to.XXXXXX") || return 1
+    if [[ -L $from ]]; then
+        ln -sfn "$(readlink "$from")" "$tmp" || { rm -f "$tmp"; return 1; }
+    else
+        cp "$from" "$tmp" || { rm -f "$tmp"; return 1; }
+        if [[ -f $to && ! -L $to ]]; then
+            chmod --reference="$to" "$tmp" && chown --reference="$to" "$tmp"
+        else
+            chmod --reference="$new/$1" "$tmp"
+        fi || { rm -f "$tmp"; return 1; }
+    fi
+    mv -T "$tmp" "$to" || { rm -f "$tmp"; return 1; }
+}
+
+# ── What ShadowOS has now ────────────────────────────────────────────────────
+while IFS= read -r -d '' path; do
+    pattern=$(chosen "$path")
+    is=$(version "$root/$path")
+    should=$(version "$new/$path")
+    should_rest=""
+    [[ -n $pattern ]] && should_rest=$(rest_version "$new/$path" "$pattern")
+
+    if [[ $is == "$should" ]]; then
+        :
+    elif [[ $is == missing ]]; then
+        if [[ -z ${seen[$path]:-} ]]; then
+            if put "$path" "$new/$path"; then changed+=("new      /$path"); else failed+=("/$path"); continue; fi
+        fi
+    elif [[ -n ${known["$path $is"]:-} ]]; then
+        if put "$path" "$new/$path"; then changed+=("changed  /$path"); else failed+=("/$path"); continue; fi
+    elif [[ -n $pattern ]] && rest=$(rest_version "$root/$path" "$pattern") && [[ $rest == "$should_rest" ]]; then
+        :   # only the choice in it is different
+    elif [[ -n $pattern && -n ${rest:-} && -n ${known["$path $rest"]:-} ]]; then
+        merged "$new/$path" "$root/$path" "$pattern" > "$next"
+        if usable "$path" "$next"; then
+            if put "$path" "$next"; then changed+=("changed  /$path (what was set in it is kept)"); else failed+=("/$path"); continue; fi
+        elif put "$path" "$new/$path"; then
+            changed+=("changed  /$path (what was set in it does not work any more: shadowos-setup)")
+        else
+            failed+=("/$path"); continue
+        fi
+    elif (( first )) || [[ -z ${known["$path $should"]:-} ]]; then
+        # Edited, and ShadowOS has something new for it.
+        yours+=("/$path")
+    fi
+
+    printf '%s %s\n' "$should" "$path" >> "$next.record"
+    [[ -n $should_rest ]] && printf '%s %s\n' "$should_rest" "$path" >> "$next.record"
+    unset rest
+done < <(cd "$new" && find . \( -type f -o -type l \) -printf '%P\0' | sort -z)
+trap 'rm -f "$next" "$next.record"' EXIT
+
+# ── What it no longer has ────────────────────────────────────────────────────
+declare -A gone=()
+for entry in "${!known[@]}"; do
+    path=${entry%% *}
+    [[ -e $new/$path || -L $new/$path ]] || gone[$path]=1
+done
+for path in "${!gone[@]}"; do
+    is=$(version "$root/$path")
+    [[ $is == missing ]] && continue
+    if [[ -n ${known["$path $is"]:-} ]]; then
+        if rm -f "$root/$path"; then
+            changed+=("removed  /$path")
+            (cd "$root/" && rmdir -p --ignore-fail-on-non-empty "$(dirname "$path")" 2> /dev/null)
+        else
+            failed+=("/$path")
+        fi
+    else
+        yours+=("/$path")
+    fi
+done
+
+# ── The record, and what there is to say ─────────────────────────────────────
+if [[ -s $next.record ]]; then
+    mkdir -p "${record%/*}" && install -m 644 "$next.record" "$record.new" && mv "$record.new" "$record" ||
+        failed+=("$record")
+fi
+
+if (( ${#changed[@]} )); then
+    echo "ShadowOS's settings on this machine were brought up to date:"
+    printf '    %s\n' "${changed[@]}" | sort
+    echo "They are used from the next start on: restart when it suits you."
+fi
+if (( ${#yours[@]} )); then
+    echo "Changed on this machine, and left as they are:"
+    for path in "${yours[@]}"; do
+        if [[ -e $new$path || -L $new$path ]]; then
+            printf '    %s   (what ShadowOS has: %s)\n' "$path" "/usr/share/shadowos/image$path"
+        else
+            printf '    %s   (ShadowOS no longer has this file)\n' "$path"
+        fi
+    done | sort
+fi
+if (( ${#failed[@]} )); then
+    echo "Could not be brought up to date: ${failed[*]}" >&2
+    exit 1
+fi
+exit 0

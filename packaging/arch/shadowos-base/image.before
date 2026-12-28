@@ -1,0 +1,100 @@
+# What the images from before there was a record had in /etc: 15 to 28 December
+# 2026. image-settings goes by this on a machine installed from one of them,
+# and on no other. Nothing is added to it: from then on every machine keeps a
+# record of its own.
+#
+#   file:<SHA-256>  a file with this content
+#   rest:<SHA-256>  the same without the lines somebody chooses something in
+#   link:<target>   a link
+#   always          every one of those images had it, so where it is missing,
+#                   somebody deleted it
+always etc/NetworkManager/conf.d/dns.conf
+file:520cf65981f95f059b4552249d013ab9c9a6b23392b08c5abae03043a173816a etc/NetworkManager/conf.d/dns.conf
+file:2d346415c26ab509eb29c60f0bea4159de5fd08e9f2b7104c7645231d449568f etc/NetworkManager/conf.d/dns.conf
+always etc/NetworkManager/conf.d/privacy.conf
+file:8531beda2572ac08f4e13f5d570646fc4ceff5c9b7d14153739b40a675e44b80 etc/NetworkManager/conf.d/privacy.conf
+file:488cdd24e82bd2d4ee601f6b29e126f939da3faa2203183fc56dcff1d5cdb131 etc/NetworkManager/conf.d/privacy.conf
+file:62cd07de9efb8b089fefab1abe33cb32ef5ae46f5ba29dd5fc18c3110067c034 etc/NetworkManager/conf.d/privacy.conf
+file:d76ac5166b17dafccf7eafa7449088911c900547bebdf9d699f430b6711c194a etc/NetworkManager/conf.d/privacy.conf
+file:4a025cbd7d77fbd6a705410fdb65164614aca7e1b18c4e03c8c09263dd18a0dd etc/dbus-1/system.d/shadowos-no-wps.conf
+always etc/dnscrypt-proxy/dnscrypt-proxy.toml
+file:c5df8638d1ca0ef5a5e3d939083d9ac5e27304bb89784e8096e873b9fa10bc30 etc/dnscrypt-proxy/dnscrypt-proxy.toml
+rest:fd4efa28e619d4dab0273a6e22ebf3d5b4b8201beaf0573bf7506f07960b3a4c etc/dnscrypt-proxy/dnscrypt-proxy.toml
+file:6001c7d320aac82880dc4c9d64de2747237de87597d0d58a7c4f2ac81f02c464 etc/dnscrypt-proxy/dnscrypt-proxy.toml
+rest:51080a56dc7c3e9106df667a7e32993eca334d442edb76fcb55ab73f5ab376f0 etc/dnscrypt-proxy/dnscrypt-proxy.toml
+always etc/nftables.conf
+file:87e537c40cb58a8d669aab5c4fe6a5f2b0134da98a2fe7379ec7a86ff7dbc1f2 etc/nftables.conf
+file:496cea40b87e959c60ef85a148b9e664e40928fe714462c3aaa73a2a517b7370 etc/nftables.conf
+file:15fbf5f02617772fff1fe16ddccc5045f1ac6f6a3b703109748d5ce6608b95fa etc/nftables.conf
+always etc/resolvconf.conf
+file:3dde73a23ed364d42d63a7ba6a58b8b178b9781988a4eb1aec596ffa93c4aee5 etc/resolvconf.conf
+always etc/ssh/sshd_config.d/90-shadowos.conf
+file:4968fb88a8b365cf262897491c6cfe92b388494bf37db75b07e7affb2b2cd6f2 etc/ssh/sshd_config.d/90-shadowos.conf
+file:7c504f14d3a3ab3e9a618ad6cf34ddd5cc981cd227f267345e4fe0102c06bdb5 etc/ssh/sshd_config.d/90-shadowos.conf
+always etc/systemd/system/NetworkManager-wait-online.service
+link:/dev/null etc/systemd/system/NetworkManager-wait-online.service
+file:a0c4a3dfe37b94c14644698324f8510d419993e1970329544a70710cf144277a etc/systemd/system/NetworkManager.service.d/shadowos-wifi.conf
+always etc/systemd/system/multi-user.target.wants/dnscrypt-proxy.service
+link:/usr/lib/systemd/system/dnscrypt-proxy.service etc/systemd/system/multi-user.target.wants/dnscrypt-proxy.service
+file:7a9404f87b4091e265a4c93d6a7e171797fa28817353181966248b207acd334d etc/systemd/system/shadowos-wifi-rejoin.service
+file:97228c8debdb937d05a31a195e5b6f7a43898909a7aaf5f6addcc153a09639b5 etc/systemd/system/wpa_supplicant.service.d/shadowos.conf
+always etc/tor/torrc
+file:44d5eb1818e90340bc9a373b9b9e00ec77265d5836d5305fac4ea4ff54742e59 etc/tor/torrc
+file:ea10fe01454eacbaae888e4bb48c17f8f7946a74baad00d6b8b876e1db4bc15b etc/wpa_supplicant/shadowos-no-pairing.sh
+file:e6f600d3f478957e93889b31d9a7d500587dcec882f63a36af2f1a4df17c4c6d etc/wpa_supplicant/shadowos-rejoin.sh
+file:1d672011bff59e93adea3639f44c723750b0c975ac8d3d4748b0a0b8a619e9a9 etc/wpa_supplicant/shadowos.conf
+always etc/audit/auditd.conf
+file:fda446749c2d64106fdfac521f3030955638ec4475559c26cad58ca498f8c2d5 etc/audit/auditd.conf
+always etc/audit/rules.d/shadowos.rules
+file:92ccb8b8b6a0afec10c8a6206f8204f88754f4c24ffe156c2c8ee73d84184177 etc/audit/rules.d/shadowos.rules
+always etc/bluetooth/main.conf
+file:88d4edf7d67e664169f40efed5ac56bfee31b45d012dcd880a475b4a231b61b1 etc/bluetooth/main.conf
+always etc/environment
+file:8a6bd8a29519a5f62b7c3ba6dfd1471e2c123db873eedb369b566fcfba9fdeb7 etc/environment
+always etc/lsb-release
+file:dd2de8e103951a0d6613292074a02dd284e42565fe038b64402e730d42bc4a44 etc/lsb-release
+always etc/os-release
+rest:991cfab01b891de2826922573f4602836712e45b65f3699c31a031b2ed032448 etc/os-release
+rest:e3651cd6891bac46784b8d90b7cd32aaa51591fe9a4cc034dbaca5be6d7fdb2f etc/os-release
+always etc/profile.d/shadowos-nvidia.sh
+file:5514b2644e7968b203ae6b8483a202633e2bd596e88b9c40539a93d7e9ee2812 etc/profile.d/shadowos-nvidia.sh
+always etc/sddm.conf.d/shadowos.conf
+file:451f989f4e174c280fcc0f109aab9d541312ce42c68b08c64c380de7b182dcbf etc/sddm.conf.d/shadowos.conf
+always etc/security/faillock.conf
+file:5ac917d0f9851c5f6eff713f99ba32fe00f2dbf82255ebffeea8a307f2652f47 etc/security/faillock.conf
+always etc/security/limits.d/99-shadowos.conf
+file:488f303557599658588c0580e1c4e492ec76f91c7fe84ad8bd43d800ee006f09 etc/security/limits.d/99-shadowos.conf
+always etc/systemd/system-preset/80-shadowos.preset
+file:945adc222a9c09f3376a45282cc28efa38f649b8f65aec9f4f6466db4da05ede etc/systemd/system-preset/80-shadowos.preset
+link:/dev/null etc/systemd/system/archlinux-keyring-wkd-sync.timer
+always etc/systemd/system/multi-user.target.wants/apparmor.service
+link:/usr/lib/systemd/system/apparmor.service etc/systemd/system/multi-user.target.wants/apparmor.service
+always etc/systemd/system/ollama.service.d/override.conf
+file:504aacc418350e21625b5933190a5f5488050916b6dfc64470e10748a298f405 etc/systemd/system/ollama.service.d/override.conf
+always etc/systemd/system/ollama.service.d/sovereign.conf
+file:17d259260125f8e06ccbec816b91347c46a5f31a24ab26a68f4c76fddf8967e1 etc/systemd/system/ollama.service.d/sovereign.conf
+always etc/systemd/system/systemd-firstboot.service
+link:/dev/null etc/systemd/system/systemd-firstboot.service
+always etc/systemd/system/systemd-udev-settle.service
+link:/dev/null etc/systemd/system/systemd-udev-settle.service
+always etc/systemd/system/usbguard.service.d/condition.conf
+file:cc0f02e6e017bda5e1f5c5e313957323404a4608c3bf0c59664bfb91a4d83028 etc/systemd/system/usbguard.service.d/condition.conf
+always etc/systemd/user/graphical-session.target.wants/shadowcypher-daemon.service
+link:/usr/lib/systemd/user/shadowcypher-daemon.service etc/systemd/user/graphical-session.target.wants/shadowcypher-daemon.service
+always etc/systemd/zram-generator.conf
+file:595674fbe238605efbc0a457b5b3d54560e351539cb301c3b20eb77ac30602d1 etc/systemd/zram-generator.conf
+always etc/usbguard/usbguard-daemon.conf
+file:f540e67f33152a08d48b981b6470e3f68fb4f89a75fdebd167cf17abe0057da1 etc/usbguard/usbguard-daemon.conf
+always etc/skel/.librewolf/profiles.ini
+file:459188a3bd2fbdbdc5636589e329d6aa2ad73152df4ef784d126f0a41d6f9433 etc/skel/.librewolf/profiles.ini
+always etc/skel/.librewolf/shadow.default/user.js
+file:0c204ec0a816e156b2c132b6657f0a51366a6d4bdbc637415d16aba3f533c01f etc/skel/.librewolf/shadow.default/user.js
+always etc/skel/.ssh/authorized_keys
+file:1a7bd1840a60a769abc76f5b6361b6baf5e8a5268d48742b3ecb8eb12fe1a730 etc/skel/.ssh/authorized_keys
+file:0c994825f42123cece911af80002d0a99927c7d967441ce6658978a58af4598f etc/NetworkManager/conf.d/wifi.conf
+file:0a71d29bf45cc16d0017306d40d99aaa10b80c3f21b91bdb663df860d24dd141 etc/iwd/main.conf
+file:366d2bbbe1007211c1c034a21e9f093e07a23f7b7cef96d2bccde3bf616bdac3 etc/apparmor.d/usr.bin.librewolf
+file:54b032574b13ba08d9d847c60fe2b2eeeaf59cd2f8d661b62decb6c6b1e8608b etc/apparmor.d/usr.bin.signal-desktop
+file:60a558f65575531f3cfaf3f12a3252db9f9224b693b5a9085cf1e4e40d4691f3 etc/modprobe.d/99-shadowos-hardening.conf
+file:20ba15d9616fc336baa2afea497f13cd8b248a34b5782d314fba832dd7da3360 etc/ssh/sshd_config.d/99-shadowos-hardening.conf
+link:/usr/lib/systemd/system/iwd.service etc/systemd/system/multi-user.target.wants/iwd.service

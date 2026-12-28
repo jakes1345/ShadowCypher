@@ -122,6 +122,9 @@ fi
 # only that is installed.
 kernel() { pacman -Q linux-hardened 2>/dev/null || pacman -Q linux 2>/dev/null || true; }
 KERNEL_OLD=$(kernel)
+# What shadowos-base has on record of the settings it put in place.
+settings() { cat /var/lib/shadowos/image-settings 2>/dev/null || true; }
+SETTINGS_OLD=$(settings)
 
 # ── What is waiting? ────────────────────────────────────────────────────────
 log "Fetching the package lists…"
@@ -131,7 +134,9 @@ if ! SAID=$(sudo pacman -Sy 2>&1); then
     exit 1
 fi
 
-UPDATES_RAW=$(pacman -Qu 2>/dev/null | grep -v '\[ignored\]$')
+# In English, whatever the system's language: "[ignored]" is one of the words pacman
+# translates.
+UPDATES_RAW=$(LC_ALL=C pacman -Qu 2>/dev/null | grep -v '\[ignored\]$')
 SHADOW_PKGS=$(grep -E '^(shadowos-|shadowcypher)' <<< "$UPDATES_RAW" || true)
 UPDATE_COUNT=$(lines "$UPDATES_RAW")
 OTHER_COUNT=$((UPDATE_COUNT - $(lines "$SHADOW_PKGS")))
@@ -191,6 +196,10 @@ if [[ -n "$KERNEL_OLD" && "$KERNEL_OLD" != "$KERNEL_NEW" ]]; then
     echo
     warn "There is a new kernel: $KERNEL_OLD → ${KERNEL_NEW#* }"
     warn "It runs after a restart: ${BOLD}sudo reboot${NC}"
+fi
+if [[ "$SETTINGS_OLD" != "$(settings)" ]]; then
+    echo
+    warn "ShadowOS's own settings changed. They take effect after a restart: ${BOLD}sudo reboot${NC}"
 fi
 echo
 if [[ $UPGRADE_EXIT -eq 0 ]]; then

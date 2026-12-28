@@ -38,7 +38,7 @@ sudo pacman -Sy
 | `shadowos-keyring` | The repo signing key |
 | `shadowos-mirrorlist` | Server list for the repo |
 | `shadowos-meta` | Depends on the packages below and on the programs from Arch's repositories they are set up around (the hardened kernel, Hyprland, Tor, LibreWolf and so on). Everything it names is also on the ISO |
-| `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`) and `shadowos-harden` |
+| `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`), `shadowos-harden`, and the image's own settings, for systems that were installed from it |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
 | `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges`, `shadow-vpn` and the rest, with their systemd units and polkit actions, and the record of VPN providers `shadow-vpn` reads |
 | `shadowos-tor-transports` | lyrebird, the program Tor needs for obfs4 bridges, and the Tor Project's list of built-in bridges, both from their signed Tor Expert Bundle. Used by `shadow-bridges`. |
@@ -61,6 +61,7 @@ No package enables a service. The units are there to turn on:
 Almost nothing takes effect by being installed: the configuration is for accounts created afterwards, the desktop is a session you pick, and the units are off, with the exceptions listed here.
 
 - **The system calls itself ShadowOS.** `shadowos-base` points `/etc/os-release` at `/usr/share/shadowos/os-release`. It only does that when the link is still the one Arch made; a file or link of your own stays. To go back, run `sudo ln -sfn ../usr/lib/os-release /etc/os-release`. Later upgrades leave your choice alone, and removing the package restores Arch's link. The hostname is never touched.
+- **On a system that was installed from the ShadowOS image, the image's settings are kept up to date.** The image has settings in `/etc` that no package can own, such as the firewall's rules and the DNS resolver's file. `shadowos-base` has the current ones in `/usr/share/shadowos/image`, and at every upgrade `/usr/lib/shadowos/image-settings` puts them in place and names what it changed. What you changed is yours: a file you edited stays, and is named when ShadowOS has something new for it; a file you deleted stays deleted; the DNS service chosen in `shadowos-setup` is kept. On every other system this does nothing.
 - **The sysctl settings** in `/etc/sysctl.d/99-shadowos.conf` apply from the next boot. The file is yours to edit; pacman keeps your version on upgrades.
 - **Two units run at every boot, two run after `nftables.service` and one after `tor.service`.** They do nothing until you use the feature they belong to.
   - `shadowos-mode-restore.service` loads the Tor-only firewall again before the network comes up, if the machine was switched off in `privacy` or `ghost` mode. Without it a reboot would leave the machine saying "privacy" with nothing behind it.
@@ -104,7 +105,7 @@ sudo shadowos-harden undo
 
 ## What is left out
 
-Some of what the ISO does would break a system that was not installed from it:
+Some of what the ISO does would break a system that was not installed from it. There these are not put in place:
 
 - **The installer.** `shadowos-install`, `shadowos-install-to-disk`, the polkit action and the "Install ShadowOS" menu entry belong to the live medium.
 - **`/etc/security/faillock.conf`** belongs to `pam`, and pacman refuses a package that brings a file another package owns. **The ISO's SSH drop-in** takes keys only, which would lock out an admin who logs in with a password. `shadowos-harden` is how a system that was not installed from the ISO gets both; it checks for a key first.
