@@ -929,6 +929,24 @@ within 10 there_is_bluetooth || true
 rfkill unblock bluetooth
 modprobe uvcvideo 2> /dev/null
 expect "there is a Bluetooth radio, switched on, and a webcam's driver" "$(bluetooth) $(webcam)" "on driver"
+# And an adapter that is used now, and is not plugged in when the mode starts.
+# systemd-rfkill notes for each adapter whether it was on, a few seconds later,
+# and puts it back to that when it is plugged in again. It tells adapters apart
+# by where they are plugged in, which a simulated one has to be given.
+mkdir -p /run/udev/rules.d
+echo 'SUBSYSTEM=="rfkill", ATTR{name}=="hci1", ENV{ID_PATH}="boot-test"' > /run/udev/rules.d/90-boot-test.rules
+udevadm control --reload
+two_radios() { [[ $(bluetooth) == *" "* ]]; }
+one_radio() { [[ $(bluetooth) != *" "* ]]; }
+plug_in() { exec 8<> /dev/vhci; printf '\xff\x00' >&8; within 10 two_radios || true; }
+unplug() { exec 8>&-; within 10 one_radio || true; }
+noted() { cat /var/lib/systemd/rfkill/boot-test:bluetooth 2> /dev/null; }
+noted_on() { [[ $(noted) == 0 ]] && ! systemctl is-active --quiet systemd-rfkill.service; }
+plug_in
+rfkill unblock bluetooth
+within 30 noted_on || true
+unplug
+expect "one that was used and unplugged is down as on"     "$(noted)" 0
 before=$work/ghost-before
 touch "$before"
 sleep 1
@@ -938,13 +956,15 @@ went "it switches on"
 expect "and says that freed memory is wiped"               "$(grep -c 'Memory is wiped as it is released' <<< "$said") $(grep -c 'NOT wiped' <<< "$said")" "1 0"
 expect "it says that Bluetooth and the webcam are off, and they are" \
     "$(grep -cE '✓ (Bluetooth|Webcam) off' <<< "$said") $(bluetooth) $(webcam)" "2 off none"
-exec 8<> /dev/vhci
-printf '\xff\x00' >&8
-two_radios() { [[ $(bluetooth) == *" "* ]]; }
-within 10 two_radios || true
-expect "a Bluetooth radio plugged in now stays off, and the webcam's driver is refused" \
-    "$(bluetooth) $(modprobe uvcvideo 2> /dev/null && echo loaded || echo refused) $(webcam)" "off off refused none"
-exec 8>&-
+# The kernel blocks a radio as it is plugged in, and systemd-rfkill would switch
+# it on again a moment later: looked at right away, it is off either way.
+plug_in
+sleep 3
+expect "a Bluetooth adapter that was in use before stays off when it is plugged in now" "$(bluetooth)" "off off"
+unplug
+expect "and is down as off for a start in this mode"       "$(noted)" 1
+expect "the webcam's driver is refused" \
+    "$(modprobe uvcvideo 2> /dev/null && echo loaded || echo refused) $(webcam)" "refused none"
 expect "shadow-mode check agrees that nothing can leave"   "$(shadow-mode check; echo $?)" 0
 expect "the home directory is in memory, its owner's alone, with no devices and no programs that run as root" \
     "$(findmnt -n -o FSTYPE /home/shadow 2>&1) $(stat -c '%U %a' /home/shadow) $(findmnt -n -o OPTIONS /home/shadow | tr ',' '\n' | grep -cxE 'nosuid|nodev')" "tmpfs shadow 700 2"
@@ -1001,7 +1021,10 @@ run shadow-mode normal
 went "it switches off"
 expect "Bluetooth is on again, as it was, and a webcam would work" \
     "$(bluetooth) $(modprobe uvcvideo 2> /dev/null && webcam)" "on driver"
+expect "and what is on file for it is what was, with systemd-rfkill back to keep it" \
+    "$(noted) $(systemctl is-active systemd-rfkill.socket)" "0 active"
 exec 7>&-
+rm -f /run/udev/rules.d/90-boot-test.rules
 expect "the home directory is the real one again, with what was in it" \
     "$(findmnt -n -t tmpfs /home/shadow | wc -l) $(cat /home/shadow/from-before.txt 2>&1)" "0 kept"
 expect "what the session kept there is gone, and so is its temporary file" \

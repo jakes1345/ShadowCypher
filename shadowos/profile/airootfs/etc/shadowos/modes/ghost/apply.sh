@@ -162,6 +162,20 @@ bluetooth_radios() {
 if [[ -z $boot && ! -e $MODE_STATE/bluetooth.before-ghost ]]; then
     { bluetooth_radios | grep -cx on || true; } > "$MODE_STATE/bluetooth.before-ghost"
 fi
+# systemd-rfkill puts a radio back to how it was last time the moment it is
+# plugged in: an adapter that had been in use would come on again. It is kept
+# out of it while the mode lasts, and the kernel blocks new radios by itself.
+# A boot in ghost mode runs it before this script, so what it has on file for
+# Bluetooth says off meanwhile. revert.sh puts back what it said.
+systemctl mask --runtime --now systemd-rfkill.socket systemd-rfkill.service 2>/dev/null || true
+if [[ -z $boot && ! -e $MODE_STATE/bluetooth-saved.before-ghost ]]; then
+    : > "$MODE_STATE/bluetooth-saved.before-ghost"
+    for saved in /var/lib/systemd/rfkill/*bluetooth; do
+        [[ -f $saved ]] || continue
+        echo "$(< "$saved") ${saved##*/}" >> "$MODE_STATE/bluetooth-saved.before-ghost"
+        echo 1 > "$saved"
+    done
+fi
 # For every Bluetooth radio, and for one plugged in later.
 rfkill block bluetooth 2>/dev/null || true
 systemctl stop bluetooth 2>/dev/null || true

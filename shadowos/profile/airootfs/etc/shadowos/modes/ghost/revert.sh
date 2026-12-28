@@ -109,11 +109,20 @@ if [[ -e $MODE_STATE/usbguard-rules.before-ghost ]]; then
 fi
 
 # ── Radios and camera ────────────────────────────────────────────────────────
+# What systemd-rfkill had on file for each adapter, and then the service itself.
+if [[ -r $MODE_STATE/bluetooth-saved.before-ghost ]]; then
+    while read -r state name; do
+        [[ -z $name ]] || echo "$state" > "/var/lib/systemd/rfkill/$name"
+    done < "$MODE_STATE/bluetooth-saved.before-ghost"
+fi
+systemctl unmask --runtime systemd-rfkill.socket systemd-rfkill.service 2>/dev/null || true
+systemctl start systemd-rfkill.socket 2>/dev/null || true
 # Bluetooth comes back only if it was on before.
 if [[ $(cat "$MODE_STATE/bluetooth.before-ghost" 2>/dev/null || echo 1) != 0 ]]; then
     rfkill unblock bluetooth 2>/dev/null || true
 fi
-rm -f "$MODE_STATE/bluetooth.before-ghost" /run/modprobe.d/shadowos-ghost.conf
+rm -f "$MODE_STATE/bluetooth.before-ghost" "$MODE_STATE/bluetooth-saved.before-ghost" \
+    /run/modprobe.d/shadowos-ghost.conf
 systemctl is-enabled --quiet bluetooth 2>/dev/null && systemctl start bluetooth 2>/dev/null || true
 # udev loads the driver again if there is a webcam: video is USB's class 0e.
 udevadm trigger --action=add --subsystem-match=usb --attr-match=bInterfaceClass=0e 2>/dev/null || true
