@@ -150,9 +150,21 @@ while read -r name version; do
 done < <(bsdtar -xOf "$repo/shadowos.db" '*/desc' | awk '/^%NAME%$/ { getline n } /^%VERSION%$/ { getline v; print n, v }')
 expect "ShadowOS's own packages are the ones built here"   "${older# }" ""
 expect "no script of a package failed"                     "$(since | grep -iE 'command failed to execute|error: ' | cut -c1-200)" ""
-# A setting that both the package and the image have, and that pacman could not
-# put in place, is left beside the old one for somebody to look at.
-expect "no setting is left for somebody to merge"          "$(find /etc -xdev \( -name '*.pacnew' -o -name '*.pacsave' \) 2> /dev/null | sort | paste -sd' ')" ""
+# Where a file is not as its package had it, pacman puts the package's new version
+# beside it, for somebody to merge. In a file that ShadowOS has its own of, that
+# would undo ShadowOS's settings. Others are for whoever looks after the machine:
+# they depend on what Arch has changed by the day this runs, so they are only named.
+ours="" others=""
+while IFS= read -r file; do
+    path=${file%.pac*}
+    if [[ -e /usr/share/shadowos/image$path || -L /usr/share/shadowos/image$path || $(pacman -Qqo "$path" 2> /dev/null) == shadow* ]]; then
+        ours+=" $file"
+    else
+        others+=" $file"
+    fi
+done < <(find /etc -xdev \( -name '*.pacnew' -o -name '*.pacsave' \) 2> /dev/null | sort)
+expect "none of ShadowOS's settings is left for somebody to merge" "${ours# }" ""
+[[ -z $others ]] || echo "        left by other packages:$others"
 
 for kernel in linux-hardened linux; do
     release=$(pacman -Qlq "$kernel" 2> /dev/null | sed -n "s|^/usr/lib/modules/\([^/]*\)/vmlinuz\$|\1|p")

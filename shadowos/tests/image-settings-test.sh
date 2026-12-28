@@ -243,6 +243,23 @@ before=$(state)
 update
 check "a setting somebody made there by hand is an edit"  "$(state)" "$before"
 
+# Some of the files are ones of Arch's packages. When Arch changes its version,
+# pacman puts that next to ShadowOS's as .pacnew, for somebody to merge. There is
+# nothing to merge where ShadowOS has a file of its own.
+echo "Arch's new version of a file that ShadowOS has its own of"
+cp "$profile/$torrc" "$image/$torrc"
+{ cat "$profile/$torrc"; printf '%s\n' "$bridges"; } > "$root/$torrc"
+update
+for path in etc/conf.d/untouched.conf etc/conf.d/edited.conf etc/conf.d/own.conf "$torrc"; do echo "Arch's" > "$root/$path.pacnew"; done
+before=$(state | grep -v pacnew)
+update
+check "is not left for somebody to merge"                "$(has etc/conf.d/untouched.conf.pacnew)" "(nothing)"
+says  "which is said"                                    "    /etc/conf.d/untouched.conf"
+check "nor where only bridges were added"                "$(has "$torrc.pacnew")" "(nothing)"
+check "next to an edited file it stays"                  "$(has etc/conf.d/edited.conf.pacnew)" "Arch's"
+check "and next to a file ShadowOS never had"            "$(has etc/conf.d/own.conf.pacnew)" "Arch's"
+check "the files in use stay as they are"                "$(state | grep -v pacnew)" "$before"
+
 # ── A machine that was not installed from the image ──────────────────────────
 echo "A machine that was not installed from the image"
 root=$work/other

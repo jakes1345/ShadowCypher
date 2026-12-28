@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Brings the settings of a machine that was installed from the ShadowOS image
-# up to date. pacman runs it when it installs or upgrades shadowos-base.
+# up to date. pacman runs it when it installs or upgrades shadowos-base, and
+# after it has upgraded another package that has one of these files.
 #
 #   image-settings [<root>]
 #
@@ -18,6 +19,10 @@
 #   - What ShadowOS no longer has goes, unless it was edited.
 #   - The DNS service chosen in shadowos-setup is kept in the new file, and so
 #     are the bridges that Tor connects through.
+#
+# Where a package of Arch's has a new version of a file, pacman puts it next to
+# the one in use, as .pacnew, for somebody to merge. If the one in use is
+# ShadowOS's there is nothing to merge, and the .pacnew goes.
 #
 # What ShadowOS put there is on record in /var/lib/shadowos/image-settings. A
 # machine from before there was a record goes by image.before: the versions that
@@ -139,7 +144,7 @@ else
     fi
 fi
 
-changed=() yours=() failed=()
+changed=() yours=() failed=() unused=()
 next=$(mktemp) || exit 1
 trap 'rm -f "$next"' EXIT
 
@@ -202,6 +207,12 @@ while IFS= read -r -d '' path; do
     printf '%s %s\n' "$should" "$path" >> "$next.record"
     [[ -n $should_rest ]] && printf '%s %s\n' "$should_rest" "$path" >> "$next.record"
     unset rest
+
+    if [[ -f $root/$path.pacnew ]] && {
+        [[ $(version "$root/$path") == "$should" ]] ||
+        [[ -n $should_rest && $(rest_version "$root/$path" "$pattern") == "$should_rest" ]]; }; then
+        if rm -f "$root/$path.pacnew"; then unused+=("/$path"); else failed+=("/$path.pacnew"); fi
+    fi
 done < <(cd "$new" && find . \( -type f -o -type l \) -printf '%P\0' | sort -z)
 trap 'rm -f "$next" "$next.record"' EXIT
 
@@ -236,6 +247,10 @@ if (( ${#changed[@]} )); then
     echo "ShadowOS's settings on this machine were brought up to date:"
     printf '    %s\n' "${changed[@]}" | sort
     echo "They are used from the next start on: restart when it suits you."
+fi
+if (( ${#unused[@]} )); then
+    echo "Arch has a new version of these. ShadowOS has its own, so there is nothing to merge:"
+    printf '    %s\n' "${unused[@]}" | sort
 fi
 if (( ${#yours[@]} )); then
     echo "Changed on this machine, and left as they are:"

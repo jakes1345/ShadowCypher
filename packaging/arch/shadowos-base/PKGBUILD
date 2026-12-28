@@ -109,6 +109,15 @@ package() {
     chmod 600 "$image/etc/usbguard/usbguard-daemon.conf"
     install -Dm644 "$startdir/image.before" "$pkgdir/usr/share/shadowos/image.before"
     install -Dm755 "$startdir/image-settings" "$pkgdir/usr/lib/shadowos/image-settings"
+    # Some are files of Arch's packages. When pacman has upgraded one of those,
+    # image-settings runs again, for the .pacnew that may have come with it.
+    install -d "$pkgdir/usr/share/libalpm/hooks"
+    {
+        printf '[Trigger]\nOperation = Upgrade\nType = Path\n'
+        awk '$1 == "carry" { print "Target = " $2 }' "$startdir/image-files"
+        printf '\n[Action]\nDescription = Checking the settings of ShadowOS...\n'
+        printf 'When = PostTransaction\nExec = /usr/lib/shadowos/image-settings\n'
+    } > "$pkgdir/usr/share/libalpm/hooks/shadowos-image-settings.hook"
 
     # Mode scripts. The whole tree: apply.sh sources ../_network_open.sh and
     # shadow-mode runs the previous mode's revert.sh. Executable, as on the ISO.
