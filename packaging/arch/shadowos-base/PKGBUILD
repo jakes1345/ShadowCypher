@@ -2,13 +2,14 @@
 pkgname=shadowos-base
 pkgver=1.1
 pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
-pkgdesc="ShadowOS core — sysctl hardening, module blacklist, polkit rules, mode scripts, os-release, opt-in login hardening"
+pkgdesc="ShadowOS core — sysctl hardening, module blacklist, polkit rules, mode scripts, os-release, opt-in login hardening, the settings of the image"
 arch=('any')
 url="https://shadowcypher.site"
 license=('MIT')
 depends=(
     'bash' 'polkit' 'systemd'
     'sudo'          # shadowos-harden asks for root through it
+    'gawk'          # image-settings keeps what was chosen in a file with it
     # What the mode scripts call without checking for it first.
     'nftables' 'iproute2' 'tor' 'macchanger'
     'firejail'      # privacy mode points the browser commands at it
@@ -93,6 +94,30 @@ package() {
     # a machine installed from the ISO and would break one that was not:
     #  - /etc/security/limits.d/99-shadowos.conf caps every user at 1024
     #    processes, which a browser and an IDE together can exceed.
+
+    # The settings of the image that no package can own, for machines that were
+    # installed from it: image-settings puts them where they belong, and
+    # leaves alone what somebody changed. It does nothing on any other machine.
+    # image-files says which they are.
+    local verdict path image="$pkgdir/usr/share/shadowos/image"
+    while read -r verdict path; do
+        [[ $verdict == carry ]] || continue
+        mkdir -p "$image/${path%/*}"
+        cp -P --no-preserve=mode,ownership "$AIROOTFS/$path" "$image/$path"
+    done < "$startdir/image-files"
+    # USBGuard does not start while anyone but root can read this.
+    chmod 600 "$image/etc/usbguard/usbguard-daemon.conf"
+    install -Dm644 "$startdir/image.before" "$pkgdir/usr/share/shadowos/image.before"
+    install -Dm755 "$startdir/image-settings" "$pkgdir/usr/lib/shadowos/image-settings"
+    # Some are files of Arch's packages. When pacman has upgraded one of those,
+    # image-settings runs again, for the .pacnew that may have come with it.
+    install -d "$pkgdir/usr/share/libalpm/hooks"
+    {
+        printf '[Trigger]\nOperation = Upgrade\nType = Path\n'
+        awk '$1 == "carry" { print "Target = " $2 }' "$startdir/image-files"
+        printf '\n[Action]\nDescription = Checking the settings of ShadowOS...\n'
+        printf 'When = PostTransaction\nExec = /usr/lib/shadowos/image-settings\n'
+    } > "$pkgdir/usr/share/libalpm/hooks/shadowos-image-settings.hook"
 
     # Mode scripts. The whole tree: apply.sh sources ../_network_open.sh and
     # shadow-mode runs the previous mode's revert.sh. Executable, as on the ISO.

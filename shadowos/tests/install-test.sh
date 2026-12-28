@@ -36,12 +36,22 @@
 #
 #   INSTALL_TEST_FIRMWARE=uefi|bios   default: UEFI where OVMF is installed
 #   INSTALL_TEST_ENCRYPT=yes|no       default: yes
+#   INSTALL_TEST_UPDATE=<directory>   the ISO is an older one, and the directory holds
+#                                     the [shadowos] repository as it is to be published
+#                                     now (packaging/arch/build-repo.sh). Before the
+#                                     second machine, one more starts from the disk and
+#                                     updates it, and all that follows is checked on the
+#                                     updated system: it has to be what a fresh
+#                                     installation is. See install-test-update.sh. This
+#                                     machine is let out to Arch's mirrors.
+#   INSTALL_TEST_MEDIUM=<script>      what is checked on the installation medium, for an
+#                                     older ISO the install-test-medium.sh it came with
 #
 # The blank disk is an NVMe drive in the UEFI machine and a SATA disk in the
 # BIOS one, so each way of naming partitions gets a run.
 #
 # Needs qemu-system-x86_64, with UEFI also swtpm, and 12 GB free where temporary
-# files go (TMPDIR).
+# files go (TMPDIR). An update also needs gpg and mke2fs, and 6 GB more.
 # With KVM a run takes some fifteen minutes. Without it the machines are
 # emulated, and it takes three hours or more.
 set -euo pipefail
@@ -49,10 +59,12 @@ set -euo pipefail
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: ${0##*/} <iso> [directory for the logs]" >&2; exit 2; }
 iso=$1
 here=$(cd "$(dirname "$0")" && pwd)
-on_medium="$here/install-test-medium.sh"
+on_medium=${INSTALL_TEST_MEDIUM:-$here/install-test-medium.sh}
 on_disk="$here/install-test-installed.sh"
 in_modes="$here/install-test-modes.sh"
 in_secureboot="$here/install-test-secureboot.sh"
+in_update="$here/install-test-update.sh"
+packages=${INSTALL_TEST_UPDATE:-}
 
 [[ -r $iso ]] || { echo "$iso: no such ISO" >&2; exit 2; }
 [[ -r $on_medium ]] || { echo "$on_medium is missing" >&2; exit 2; }
@@ -60,6 +72,15 @@ in_secureboot="$here/install-test-secureboot.sh"
 [[ -r $in_modes ]] || { echo "$in_modes is missing" >&2; exit 2; }
 [[ -r $in_secureboot ]] || { echo "$in_secureboot is missing" >&2; exit 2; }
 command -v qemu-system-x86_64 > /dev/null || { echo "qemu-system-x86_64 is not installed" >&2; exit 2; }
+need=12
+if [[ -n $packages ]]; then
+    need=18
+    [[ -r $in_update ]] || { echo "$in_update is missing" >&2; exit 2; }
+    [[ -r $packages/shadowos.db ]] || { echo "$packages holds no [shadowos] repository" >&2; exit 2; }
+    for tool in gpg mke2fs; do
+        command -v "$tool" > /dev/null || { echo "$tool is not installed" >&2; exit 2; }
+    done
+fi
 
 encrypt=${INSTALL_TEST_ENCRYPT:-yes}
 [[ $encrypt == yes || $encrypt == no ]] || { echo "INSTALL_TEST_ENCRYPT is yes or no, not [$encrypt]" >&2; exit 2; }
@@ -76,8 +97,8 @@ cleanup() {
 trap cleanup EXIT
 
 free=$(df --output=avail -k "$work" | tail -n 1)
-if (( free < 12 * 1024 * 1024 )); then
-    echo "$work has $(( free / 1024 / 1024 )) GB free, and the installed disk needs 12. Point TMPDIR somewhere with more room." >&2
+if (( free < need * 1024 * 1024 )); then
+    echo "$work has $(( free / 1024 / 1024 )) GB free, and this needs $need. Point TMPDIR somewhere with more room." >&2
     exit 2
 fi
 
@@ -277,6 +298,9 @@ asks=""
 
 has_keyboard() { [[ $(plain < "$1" | grep -acE '^\[ *[0-9.]+\] input: .*USB Keyboard') != 0 ]]; }
 
+# What the machines' network leads to: nothing (restrict=on). The installer says it
+# needs none, and gets none. Only an update is let out.
+network=restrict=on
 # machine <name> <first line of its results> <minutes with KVM> <minutes emulated> <drives...>
 # Runs until the machine switches itself off, shows what the script inside
 # writes as it arrives, and succeeds if that ends in "All N checks passed."
@@ -289,15 +313,13 @@ machine() {
     : > "$result"
     exec 9<> "$work/monitor.in"
 
-    # The network is QEMU's own and leads nowhere (restrict=on): the installer
-    # says it needs none, and gets none.
     qemu-system-x86_64 \
         "${board[@]}" \
         "${speed[@]}" -smp "$cpus" -m 4096 \
         "${firmware[@]}" \
         "$@" \
         -vga none -device virtio-vga -display none \
-        -nic user,model=virtio-net-pci,restrict=on \
+        -nic user,model=virtio-net-pci,"$network" \
         -device virtio-rng-pci \
         "${credentials[@]}" \
         -serial "file:$console" \
@@ -333,8 +355,8 @@ machine() {
         fi
         if (( have > shown )); then
             # "::login" is the script inside asking for the password to be typed.
-            results | sed -n "$(( shown + 1 )),${have}p" | grep -vx '::login' || true
-            asked=$(results | sed -n "$(( shown + 1 )),${have}p" | grep -cx '::login' || true)
+            results | sed -n "$(( shown + 1 )),${have}p" | grep -avx '::login' || true
+            asked=$(results | sed -n "$(( shown + 1 )),${have}p" | grep -acx '::login' || true)
             shown=$have
             for (( ; asked > 0; asked-- )); do type_password; done
         fi
@@ -344,17 +366,17 @@ machine() {
     qemu=""
     # Closed on both ends, the pipe is empty again for the next machine.
     exec 9>&-
-    results | sed -n "$(( shown + 1 )),\$p" | grep -vx '::login' || true
+    results | sed -n "$(( shown + 1 )),\$p" | grep -avx '::login' || true
     echo
     echo "It ran for $(( (SECONDS - started) / 60 )) min $(( (SECONDS - started) % 60 )) s."
 
     local verdict
-    verdict=$(results | grep -E '^(All [0-9]+ checks passed\.|[0-9]+ of [0-9]+ checks failed\.)$' | tail -n 1 || true)
+    verdict=$(results | grep -aE '^(All [0-9]+ checks passed\.|[0-9]+ of [0-9]+ checks failed\.)$' | tail -n 1 || true)
     [[ $verdict == All* ]] && return 0
     if [[ -z $verdict ]]; then
         echo "The checks inside the machine did not finish, so there is no verdict."
         echo "The last of what the machine wrote to its console:"
-        plain < "$console" | grep -v '^[[:space:]]*$' | tail -n 120 | cut -c1-200 | sed 's/^/    /'
+        plain < "$console" | grep -av '^[[:space:]]*$' | tail -n 120 | cut -c1-200 | sed 's/^/    /'
     fi
     return 1
 }
@@ -379,10 +401,41 @@ machine medium "ShadowOS install test, on the installation medium" 30 240 \
     -drive "if=virtio,format=raw,file=$work/small.img" \
     || failed
 
-# ── 2. The installed system ──────────────────────────────────────────────────
 # From here on the machine has a USB keyboard, as most computers do. QEMU types
 # the password on that one, so it has to work for anybody to log in.
 usb=(-device qemu-xhci -device usb-kbd)
+
+# ── The update, for an older ISO ─────────────────────────────────────────────
+# ShadowOS's packages go in on a disk, signed with a key that exists for this run
+# only: pacman takes no package from [shadowos] without a signature it trusts, nor a
+# list without one where it has had a signed list before. That stays as it is.
+if [[ -n $packages ]]; then
+    mkdir -m 700 "$work/key"
+    mkdir "$work/packages"
+    cp -L "$packages"/shadowos.db "$packages"/*.pkg.tar.zst "$work/packages/"
+    key=(gpg --homedir "$work/key" --batch --quiet --yes --pinentry-mode loopback --passphrase "")
+    "${key[@]}" --quick-generate-key "ShadowOS install test, this run only" ed25519 sign 2d
+    "${key[@]}" --armor --export > "$work/packages/test-key.asc"
+    for file in "$work"/packages/shadowos.db "$work"/packages/*.pkg.tar.zst; do
+        "${key[@]}" --detach-sign "$file"
+    done
+    chmod -R a+rX "$work/packages"
+    mke2fs -q -t ext4 -d "$work/packages" "$work/packages.img" "$(( $(du -sm "$work/packages" | cut -f1) + 64 ))M"
+    hand "$in_update"
+    [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+    network=restrict=off
+    machine update "ShadowOS install test, updating" 45 300 \
+        "${usb[@]}" \
+        -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+        -device "$(own_disk 0)" \
+        -drive "if=none,id=packages,format=raw,readonly=on,file=$work/packages.img" \
+        -device virtio-blk-pci,drive=packages,serial=shadowos-repo \
+        || failed
+    network=restrict=on
+    updated=", updated"
+fi
+
+# ── 2. The installed system ──────────────────────────────────────────────────
 hand "$on_disk"
 [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
 machine installed "ShadowOS install test, on the installed system" 15 90 \
@@ -446,4 +499,4 @@ if [[ $booted == uefi ]]; then
 fi
 
 echo
-echo "ShadowOS installed, started from its disk, came back in each mode${secured:-}: $booted firmware, $connection disk, encryption $encrypt."
+echo "ShadowOS installed${updated:-}, started from its disk, came back in each mode${secured:-}: $booted firmware, $connection disk, encryption $encrypt."

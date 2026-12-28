@@ -1,0 +1,87 @@
+# The files the image has that belong to no package, and what becomes of each
+# on a machine that was installed from it.
+#
+#   carry   shadowos-base has it in /usr/share/shadowos/image, and image-settings
+#           brings it to machines that were installed from an image without it,
+#           or with an older one.
+#   image   it stays what it was when the machine was installed, for the reason
+#           given.
+#
+# stage-profile.sh reads this when an image is built and stops at a file that is
+# not here: that file would never reach a machine that is already installed.
+
+# ── The network ──
+carry etc/NetworkManager/conf.d/dns.conf
+carry etc/NetworkManager/conf.d/privacy.conf
+carry etc/dbus-1/system.d/shadowos-no-wps.conf
+carry etc/dnscrypt-proxy/dnscrypt-proxy.toml
+carry etc/nftables.conf
+carry etc/resolvconf.conf
+carry etc/ssh/sshd_config.d/90-shadowos.conf
+carry etc/systemd/system/NetworkManager-wait-online.service
+carry etc/systemd/system/NetworkManager.service.d/shadowos-wifi.conf
+carry etc/systemd/system/multi-user.target.wants/dnscrypt-proxy.service
+carry etc/systemd/system/shadowos-wifi-rejoin.service
+carry etc/systemd/system/wpa_supplicant.service.d/shadowos.conf
+carry etc/tor/torrc
+carry etc/wpa_supplicant/shadowos-no-pairing.sh
+carry etc/wpa_supplicant/shadowos-rejoin.sh
+carry etc/wpa_supplicant/shadowos.conf
+
+# ── The system ──
+carry etc/audit/auditd.conf
+carry etc/audit/rules.d/shadowos.rules
+carry etc/bluetooth/main.conf
+carry etc/environment
+carry etc/lsb-release
+carry etc/os-release
+carry etc/profile.d/shadowos-nvidia.sh
+carry etc/sddm.conf.d/shadowos.conf
+carry etc/security/faillock.conf
+carry etc/security/limits.d/99-shadowos.conf
+carry etc/systemd/system-preset/80-shadowos.preset
+carry etc/systemd/system/archlinux-keyring-wkd-sync.timer
+carry etc/systemd/system/multi-user.target.wants/apparmor.service
+carry etc/systemd/system/ollama.service.d/override.conf
+carry etc/systemd/system/ollama.service.d/sovereign.conf
+carry etc/systemd/system/systemd-firstboot.service
+carry etc/systemd/system/systemd-udev-settle.service
+carry etc/systemd/system/usbguard.service.d/condition.conf
+carry etc/systemd/user/graphical-session.target.wants/shadowcypher-daemon.service
+carry etc/systemd/zram-generator.conf
+carry etc/usbguard/usbguard-daemon.conf
+
+# ── For accounts made from now on ──
+carry etc/skel/.librewolf/profiles.ini
+carry etc/skel/.librewolf/shadow.default/user.js
+carry etc/skel/.ssh/authorized_keys
+
+# ── The installer writes these for the machine ──
+image etc/default/grub
+image etc/hostname
+image etc/localtime
+image etc/mkinitcpio.conf
+image etc/vconsole.conf
+
+# ── The machine writes these while it runs ──
+image etc/resolv.conf
+image etc/usbguard/rules.conf
+image var/cache/dnscrypt-proxy/.gitkeep
+
+# ── Links to files that packages have ──
+image etc/shadowos/desktop/hyprland.lua
+image etc/shadowos/desktop/waybar/config.jsonc
+image etc/shadowos/desktop/waybar/style.css
+
+# ── Only the live medium has these ──
+image etc/polkit-1/rules.d/48-shadowos-live.rules
+image etc/sddm.conf.d/live-autologin.conf
+image etc/systemd/system/multi-user.target.wants/shadowos-live-password.service
+image etc/systemd/system/shadowos-live-password.service
+image root/customize_airootfs.sh
+image usr/local/bin/shadowos-install
+image usr/local/bin/shadowos-install-to-disk
+image usr/local/bin/shadowos-installer
+image usr/local/bin/shadowos-live-password
+image usr/share/applications/install-shadowos.desktop
+image usr/share/polkit-1/actions/org.shadowcypher.installer.policy

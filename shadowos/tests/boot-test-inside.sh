@@ -341,7 +341,9 @@ echo
 echo "The desktop:"
 session() { grep -qw shadow <<< "$(loginctl list-sessions --no-legend 2> /dev/null)"; }
 if within 120 session; then ok "the live user is logged in without being asked"; else bad "the live user is logged in without being asked" "sessions: [$(loginctl list-sessions --no-legend 2>&1 | paste -sd';')]"; fi
-compositor() { pgrep -u shadow -x Hyprland; }
+# Not by its name alone: start-hyprland runs "Hyprland --version-json" three times
+# before it starts the desktop. Only the desktop makes this directory.
+compositor() { pgrep -u shadow -x Hyprland && [[ -n $(ls "/run/user/$(id -u shadow)/hypr" 2> /dev/null) ]]; }
 if within 120 compositor; then
     ok "Hyprland is running"
 else

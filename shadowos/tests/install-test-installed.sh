@@ -271,6 +271,38 @@ expect "and afterwards the account has its own password again" \
     "$([[ $(getent shadow "$username" | cut -d: -f2) == "$own_password" ]] && echo its own || echo another)" "its own"
 expect "nothing is set to download software at the first start" \
     "$(systemctl list-unit-files --no-legend 'shadowos-firstboot*' 2> /dev/null | wc -l) $(command -v flatpak pip pip3 2> /dev/null | wc -l)" "0 0"
+# The image has settings that belong to no package. shadowos-base has them too, and
+# an update puts them in place where the old ones are still what ShadowOS put there.
+# What that was is on record. So on a machine nobody has changed anything on, all of
+# them are as shadowos-base has them, whether the machine was installed just now or
+# has been updated since, and the record has every one: without it an update would
+# take them for somebody's own.
+image=/usr/share/shadowos/image differ="" unrecorded="" carried=0
+while IFS= read -r -d '' file; do
+    path=${file#"$image"}
+    carried=$((carried + 1))
+    if [[ $path == /etc/os-release ]]; then
+        # The machine's own also says which image it was installed from.
+        cmp -s "$file" <(grep -vE '^IMAGE_(ID|VERSION)=' "$path") || differ+=" $path"
+    elif [[ $path == /etc/tor/torrc ]]; then
+        # And shadow-help-me, which was used just now, had Tor read torrc.d too.
+        cmp -s "$path" <(cat "$file"; printf '\n## Added by shadow-help-me.\n%%include /etc/tor/torrc.d/*.conf\n') || differ+=" $path"
+    elif [[ -L $file ]]; then
+        [[ $(readlink "$path") == "$(readlink "$file")" ]] || differ+=" $path"
+    else
+        cmp -s "$file" "$path" || differ+=" $path"
+    fi
+    grep -qE "^(file|link):[^ ]+ ${path#/}\$" /var/lib/shadowos/image-settings 2> /dev/null || unrecorded+=" $path"
+done < <(find "$image" \( -type f -o -type l \) -print0 2> /dev/null)
+if (( carried > 0 )); then ok "shadowos-base has the image's own settings ($carried of them)"; else bad "shadowos-base has the image's own settings" "there are none in $image"; fi
+expect "and they are the ones in use"                      "${differ# }" ""
+expect "and on record, so that an update can tell them from somebody's own" "${unrecorded# }" ""
+dropped=""
+while read -r version path; do
+    [[ $version == always || -e $image/$path || -L $image/$path ]] && continue
+    [[ -e /$path || -L /$path ]] && ! pacman -Qqo "/$path" > /dev/null 2>&1 && dropped+="/$path "
+done < <(grep -v '^#' /usr/share/shadowos/image.before 2> /dev/null)
+expect "none that ShadowOS has dropped is left"            "$(tr ' ' '\n' <<< "$dropped" | sort -u | paste -sd' ' | sed 's/^ //')" ""
 # A kernel update builds its boot image with this file; one that still asks
 # for the live medium's parts would build an image that cannot find the disk.
 expect "a kernel update will build a boot image for this disk, not for the medium" \
@@ -301,7 +333,9 @@ for attempt in 1 2 3; do
 done
 if [[ $logged_in == yes ]]; then
     ok "the chosen account gets in with its password, typed on the chosen keyboard layout"
-    desktop() { pgrep -u "$username" -x Hyprland; }
+    # Not by its name alone: start-hyprland runs "Hyprland --version-json" three
+    # times before it starts the desktop. Only the desktop makes this directory.
+    desktop() { pgrep -u "$username" -x Hyprland && [[ -n $(ls "/run/user/$(id -u "$username")/hypr" 2> /dev/null) ]]; }
     if within 60 desktop; then
         ok "and its desktop starts"
     else

@@ -30,29 +30,8 @@ systemctl enable systemd-zram-setup@zram0.service 2>/dev/null || true
 systemctl set-default graphical.target
 
 # ── OS identity ───────────────────────────────────────────────────────────────
-cat > /etc/lsb-release <<'LSB'
-LSB_VERSION=1.4
-DISTRIB_ID=ShadowOS
-DISTRIB_RELEASE=3.0.0
-DISTRIB_DESCRIPTION="ShadowOS 3.0.0"
-LSB
-
-cat > /etc/os-release <<'OSR'
-NAME="ShadowOS"
-PRETTY_NAME="ShadowOS 3.0.0"
-ID=shadowos
-ID_LIKE=arch
-BUILD_ID=rolling
-ANSI_COLOR="38;2;0;224;164"
-HOME_URL="https://shadowcypher.site"
-DOCUMENTATION_URL="https://github.com/jakes1345/ShadowCypher/blob/main/shadowos/README.md"
-SUPPORT_URL="https://shadowcypher.site"
-BUG_REPORT_URL="https://github.com/jakes1345/ShadowCypher/issues"
-LOGO=shadowos
-IMAGE_ID=shadowos
-IMAGE_VERSION=3.0.0
-OSR
-
+# /etc/os-release and /etc/lsb-release are files of the profile; mkarchiso adds
+# the name and version of the image to the first.
 echo "shadowos" > /etc/hostname
 
 # ── Plymouth theme ────────────────────────────────────────────────────────────

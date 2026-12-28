@@ -20,8 +20,15 @@ _shadowos_identity_on() {
     ln -sfn ../usr/share/shadowos/os-release /etc/os-release
 }
 
+# On a machine installed from the ShadowOS image, bring the image's settings up
+# to date. On any other it does nothing; the program says how it tells.
+_shadowos_image_settings() {
+    /usr/lib/shadowos/image-settings
+}
+
 post_install() {
     _shadowos_identity_on
+    _shadowos_image_settings
 }
 
 # Releases 1.0-* carried /etc/os-release and /etc/hostname as files. On a
@@ -37,6 +44,8 @@ pre_upgrade() {
 }
 
 post_upgrade() {
+    _shadowos_image_settings
+
     (( $(vercmp "$2" 1.1) < 0 )) || return 0
 
     if [[ -e /etc/hostname.shadowos-upgrade ]]; then
