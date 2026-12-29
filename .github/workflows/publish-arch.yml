@@ -116,10 +116,12 @@ jobs:
           # The release itself, not the shadowcypher.site address that
           # redirects to it: one thing fewer between the build and the truth.
           PUBLISHED_URL: https://github.com/${{ github.repository }}/releases/download/${{ env.RELEASE_TAG }}
+          BUILD_TWICE: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: |
           install -d -o builder -g builder "$RUNNER_TEMP/build"
           sudo -u builder env PACKAGER="$PACKAGER" SIGN_KEY="$SIGN_KEY" \
             PUBLISHED_URL="$PUBLISHED_URL" SUMMARY="$RUNNER_TEMP/build/versions.md" \
+            BUILD_TWICE="$BUILD_TWICE" \
             GITHUB_ACTIONS="$GITHUB_ACTIONS" GNUPGHOME=/home/builder/.gnupg \
             packaging/arch/build-repo.sh "$RUNNER_TEMP/build/repo"
 

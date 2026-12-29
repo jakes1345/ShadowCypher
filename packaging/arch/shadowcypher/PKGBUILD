@@ -39,7 +39,10 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DBUILD_TESTING=OFF \
         -Wno-dev
-    cmake --build "$srcdir/build"
+    # Qt writes a time next to every file it builds into a program, such as the
+    # guard's web page, and takes it from here. With the time of the build,
+    # each build would be a new version of the package with nothing new in it.
+    SOURCE_DATE_EPOCH=315532800 cmake --build "$srcdir/build"
 }
 
 package() {
