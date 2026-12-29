@@ -145,6 +145,7 @@ credential systemd.extra-unit.shadowos-boot-test.service "$work/unit"
 credential systemd.unit-dropin.multi-user.target "$work/wants"
 script_credential shadowos.boot-test "$inside"
 credential shadowos.boot-test.patience "$work/patience"
+credential shadowos.boot-test.browser "$here/ask-browser.sh"
 
 # ── A hand to plug things in with ────────────────────────────────────────────
 # QEMU's monitor, on a pair of pipes: commands go in through one, and what it

@@ -2,11 +2,12 @@
 pkgname=shadowos-firefox-config
 pkgver=1.0
 pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
-pkgdesc="ShadowOS Firefox privacy hardening (arkenfox-derived user.js)"
+pkgdesc="ShadowOS privacy settings for Firefox, for every account on the machine"
 arch=('any')
 url="https://shadowcypher.site"
 license=('MIT')
 depends=('firefox')
+backup=('etc/firefox/defaults/pref/shadowos.js')
 options=('!strip' '!debug')
 
 # Read straight from shadowos/profile/airootfs in this checkout; see
@@ -15,14 +16,13 @@ source=()
 sha256sums=()
 
 package() {
-    # The ISO ships LibreWolf, and
-    # keeps the hardened profile under .librewolf. The preferences are plain
-    # Firefox ones, so this package installs the same profile where Firefox
-    # looks for it. profiles.ini is what makes Firefox pick shadow.default
-    # instead of creating a profile of its own.
-    local SRC="$startdir/../../../shadowos/profile/airootfs/etc/skel/.librewolf"
-    local DST="$pkgdir/etc/skel/.mozilla/firefox"
-
-    install -Dm644 "$SRC/profiles.ini" "$DST/profiles.ini"
-    install -Dm644 "$SRC/shadow.default/user.js" "$DST/shadow.default/user.js"
+    # The ISO ships LibreWolf. What ShadowOS sets there it sets here too, and
+    # firefox.js has what LibreWolf brings along by itself. Firefox reads this
+    # directory for every account, before the account's own settings. A profile in
+    # /etc/skel does not work: Firefox makes a new one at its first start and
+    # leaves that alone.
+    install -d "$pkgdir/etc/firefox/defaults/pref"
+    cat "$startdir/../../../shadowos/profile/airootfs/etc/librewolf/defaults/pref/shadowos.js" \
+        "$startdir/firefox.js" > "$pkgdir/etc/firefox/defaults/pref/shadowos.js"
+    chmod 644 "$pkgdir/etc/firefox/defaults/pref/shadowos.js"
 }

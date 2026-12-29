@@ -260,6 +260,7 @@ hand() {
     credential systemd.unit-dropin.multi-user.target "$work/wants"
     script_credential shadowos.install-test "$1"
     credential shadowos.install-test.settings "$work/settings"
+    credential shadowos.install-test.browser "$here/ask-browser.sh"
 }
 
 # ── Running one ──────────────────────────────────────────────────────────────

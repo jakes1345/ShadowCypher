@@ -18,6 +18,7 @@
 #
 #   - pacman finished, and has nothing left to do;
 #   - ShadowOS's packages are the ones built from this checkout;
+#   - the browser the account had been using has ShadowOS's settings;
 #   - both kernels have a boot image to start with.
 set -uo pipefail
 # Nothing here may wait for a key: no pagers, and no colours for a log.
@@ -81,6 +82,15 @@ if [[ -z $signer ]] || ! pacman-key --add "$repo/test-key.asc" >> "$here/key.log
     bad "pacman can be told to trust the test's key" "$(tail -n 6 "$here/key.log")"
     finish
 fi
+
+# ── The account's browser, before the update ─────────────────────────────────
+# It has been used, and a setting changed in it. It is started as the launcher
+# does it: by its name it did not start in the older image.
+# shellcheck source=shadowos/tests/ask-browser.sh
+. "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.install-test.browser"
+its_profile="return Services.dirsvc.get('ProfD', Ci.nsIFile).path"
+profile=$(browser_program=/usr/lib/librewolf/librewolf ask_browser "$username" "Services.prefs.setIntPref('network.http.referer.XOriginPolicy', 1); $its_profile")
+echo "        the account's browser keeps its things in $profile"
 
 # ── The update ───────────────────────────────────────────────────────────────
 # script gives shadow-update the terminal that sudo and pacman ask on, and
@@ -165,6 +175,13 @@ while IFS= read -r file; do
 done < <(find /etc -xdev \( -name '*.pacnew' -o -name '*.pacsave' \) 2> /dev/null | sort)
 expect "none of ShadowOS's settings is left for somebody to merge" "${ours# }" ""
 [[ -z $others ]] || echo "        left by other packages:$others"
+
+# The browser of an account that was there before: what ShadowOS sets reaches it,
+# in the profile it has, and what was set in it by hand stays.
+# shellcheck disable=SC2086
+expect "ShadowOS's settings are in force in the account's browser, but for the one changed in it" \
+    "$(browser_settings "$username" $browser_ours)" "$(sed 's/ 2 5$/ 1 5/' <<< "$browser_ours_are")"
+expect "which still has the profile it had"                "$(ask_browser "$username" "$its_profile")" "$profile"
 
 for kernel in linux-hardened linux; do
     release=$(pacman -Qlq "$kernel" 2> /dev/null | sed -n "s|^/usr/lib/modules/\([^/]*\)/vmlinuz\$|\1|p")

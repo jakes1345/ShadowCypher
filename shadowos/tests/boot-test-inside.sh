@@ -543,6 +543,19 @@ for how in key launcher link; do
     close_browser
 done
 
+# What the browser has in force, in an account that has used it. ShadowOS's
+# settings are in /etc for every account; they were once a profile for new
+# accounts, which the browser never opened.
+# shellcheck source=shadowos/tests/ask-browser.sh
+. "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.boot-test.browser"
+# shellcheck disable=SC2086
+expect "ShadowOS's settings are in force in the browser"     "$(browser_settings shadow $browser_ours)" "$browser_ours_are"
+# shellcheck disable=SC2086
+expect "and so are LibreWolf's own that ShadowOS counts on"  "$(browser_settings shadow $browser_theirs)" "$browser_theirs_are"
+ask_browser shadow "const p = Services.prefs; p.setBoolPref('webgl.disabled', false); p.setIntPref('network.http.referer.XOriginPolicy', 1); return 'done'" > /dev/null
+expect "what somebody sets themselves stays, the next time too" "$(browser_settings shadow webgl.disabled network.http.referer.XOriginPolicy)" "false 1"
+ask_browser shadow "const p = Services.prefs; p.clearUserPref('webgl.disabled'); p.clearUserPref('network.http.referer.XOriginPolicy'); return 'done'" > /dev/null
+
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this
 # machine, at 10.99.0.1. Behind it, and nowhere else, is 198.51.100.7: what is
@@ -779,6 +792,8 @@ for how in key launcher link; do
     fi
     close_browser
 done
+# shellcheck disable=SC2086
+expect "ShadowOS's settings are in force in the sandbox too" "$(browser_settings shadow $browser_ours)" "$browser_ours_are"
 run as_shadow shadowos-sky --status --wait 1
 expect "the living background knows the mode it is in"     "$(seen mode)" privacy
 run shadow-mode check

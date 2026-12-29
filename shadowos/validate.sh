@@ -224,7 +224,7 @@ RECIPES="$(dirname "$0")/../packaging/arch"
 # Packages that are not for the image, and why.
 declare -A NOT_IN_IMAGE=(
     [shadowos-meta]="names what turns an Arch system into ShadowOS; the image has packages.x86_64"
-    [shadowos-firefox-config]="the image's browser is LibreWolf, with its profile in airootfs/etc/skel"
+    [shadowos-firefox-config]="the image's browser is LibreWolf, with its settings in airootfs/etc/librewolf"
 )
 for recipe in "$RECIPES"/*/PKGBUILD; do
     name=$(basename "$(dirname "$recipe")")

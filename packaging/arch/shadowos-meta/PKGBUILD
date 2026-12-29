@@ -62,7 +62,7 @@ depends=(
 )
 
 optdepends=(
-    'shadowos-firefox-config: the hardened browser profile, for Firefox instead of LibreWolf'
+    'shadowos-firefox-config: privacy settings for Firefox, instead of LibreWolf'
     'distrobox: run other distros as containers'
     'docker: containers (dev mode starts it)'
 )
