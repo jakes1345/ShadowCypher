@@ -171,18 +171,24 @@ jobs:
       - name: Check what users will download
         working-directory: ${{ runner.temp }}/repo
         run: |
-          # The release itself, then the address pacman is given.
+          # The release itself, then the address pacman is given. The old file can
+          # still be handed out for some seconds after the new one was uploaded.
           for base in "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" \
                       "https://shadowcypher.site/arch/shadowos/x86_64"; do
             for f in shadowos.db shadowos.db.sig; do
-              if ! curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/$f" "$base/$f"; then
-                echo "::error title=Published repository is not reachable::could not download $base/$f (the release assets were uploaded; if this is the shadowcypher.site address, check the /arch/ rule in www/_redirects)"
-                exit 1
-              fi
-              if ! cmp -s "$f" "$RUNNER_TEMP/$f"; then
-                echo "::error title=Published repository is stale::$base/$f is not the file this run published"
-                exit 1
-              fi
+              started=$SECONDS
+              while true; do
+                if ! curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/$f" "$base/$f"; then
+                  echo "::error title=Published repository is not reachable::could not download $base/$f (the release assets were uploaded; if this is the shadowcypher.site address, check the /arch/ rule in www/_redirects)"
+                  exit 1
+                fi
+                cmp -s "$f" "$RUNNER_TEMP/$f" && break
+                if (( SECONDS - started > 180 )); then
+                  echo "::error title=Published repository is stale::$base/$f is still not the file this run published, after 3 minutes"
+                  exit 1
+                fi
+                sleep 5
+              done
             done
           done
 

@@ -113,6 +113,28 @@ else
     echo "The database is already published as it is: nothing uploaded for it."
 fi
 
+# For some seconds GitHub can go on handing out the old database, and that one
+# lists the packages that are dropped below. So they stay until the new one, with
+# its signature, is what users get. If that takes too long this stops, and the
+# next run drops them.
+url=https://github.com/$GH_REPO/releases/download/$tag
+served() {
+    local f
+    for f in "$REPO_NAME.db" "$REPO_NAME.db.sig"; do
+        [[ -e $f ]] || continue
+        curl -fsSL --max-time 30 -o "$tmp/served" "$url/$f" && cmp -s "$f" "$tmp/served" || return 1
+    done
+}
+started=$SECONDS
+until served; do
+    if (( SECONDS - started > 180 )); then
+        echo "::error title=The new database is not served::$url still hands out another $REPO_NAME.db than the one uploaded; the replaced packages were left in place"
+        exit 1
+    fi
+    sleep 5
+done
+echo "The database is served as uploaded, after $(( SECONDS - started )) s."
+
 # Then drop whatever the new database no longer lists.
 gh release view "$tag" --json assets --jq '.assets[].name' |
     while read -r name; do
