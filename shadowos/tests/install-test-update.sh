@@ -85,12 +85,16 @@ fi
 
 # ── The account's browser, before the update ─────────────────────────────────
 # It has been used, with a page visited and a setting changed. It is started as the
-# launcher does it: by its name it did not start in the older image.
+# launcher does it, here and after the update: the older image has an AppArmor
+# profile that does not let it start by its name. An update removes that file, and
+# the kernel forgets the profile at the next start. install-test-installed.sh,
+# which runs then, starts it by its name.
 # shellcheck source=shadowos/tests/ask-browser.sh
 . "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.install-test.browser"
+browser_program=/usr/lib/librewolf/librewolf
 its_profile="return Services.dirsvc.get('ProfD', Ci.nsIFile).path"
-browser_program=/usr/lib/librewolf/librewolf browser_visits "$username" visited > /dev/null
-profile=$(browser_program=/usr/lib/librewolf/librewolf ask_browser "$username" "Services.prefs.setIntPref('network.http.referer.XOriginPolicy', 1); $its_profile")
+browser_visits "$username" visited > /dev/null
+profile=$(ask_browser "$username" "Services.prefs.setIntPref('network.http.referer.XOriginPolicy', 1); $its_profile")
 echo "        the account's browser keeps its things in $profile"
 
 # ── The update ───────────────────────────────────────────────────────────────
@@ -185,6 +189,7 @@ expect "which forgets the history from now on, and keeps the bookmark" "$(browse
 expect "ShadowOS's settings are in force in the account's browser, but for the one changed in it" \
     "$(browser_settings "$username" $browser_ours)" "$(sed 's/ 2 5 / 1 5 /' <<< "$browser_ours_are")"
 expect "which still has the profile it had"                "$(ask_browser "$username" "$its_profile")" "$profile"
+ask_browser "$username" "Services.prefs.clearUserPref('network.http.referer.XOriginPolicy'); return 'done'" > /dev/null
 
 for kernel in linux-hardened linux; do
     release=$(pacman -Qlq "$kernel" 2> /dev/null | sed -n "s|^/usr/lib/modules/\([^/]*\)/vmlinuz\$|\1|p")

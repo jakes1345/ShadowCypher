@@ -348,6 +348,18 @@ else
         "$(journalctl -b -u sddm --no-pager -o cat -n 10 2>&1 | cut -c1-200)"
 fi
 
+# ── The browser ──────────────────────────────────────────────────────────────
+# Asked itself, in the chosen account: one that has never opened it, or on an
+# updated machine one that had used it before the update.
+echo
+echo "The browser:"
+# shellcheck source=shadowos/tests/ask-browser.sh
+. "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.install-test.browser"
+# shellcheck disable=SC2086
+expect "it starts by its name, with ShadowOS's settings in force"  "$(browser_settings "$username" $browser_ours)" "$browser_ours_are"
+# shellcheck disable=SC2086
+expect "and with LibreWolf's own that ShadowOS counts on"  "$(browser_settings "$username" $browser_theirs)" "$browser_theirs_are"
+
 # ── The next start ───────────────────────────────────────────────────────────
 # install-test-modes.sh looks at whether a mode outlives being switched off.
 # This is where the machine is put in the first one, as the person whose
