@@ -22,6 +22,8 @@
 #   SIGN_KEY=<fingerprint>   sign the packages and the database with this key.
 #                            Unset builds an unsigned repository, which is what
 #                            pull-request checks and local test builds want.
+#   BUILD_TWICE=1            build what is compiled a second time, and stop if
+#                            the contents differ. Pull requests do.
 #   SUMMARY=<file>           also write the version table there, as Markdown.
 #
 # One broken package does not stop the others, so a single run names every
@@ -173,15 +175,21 @@ fi
 # always newer than: 1.0-8.1 where 1.0-8 is published, and 1.1-0.1 for a
 # version or a package that is not published at all.
 
-# A digest of what a package installs and declares, leaving out everything
+# What a package installs and declares, one line each, leaving out everything
 # that only records when or where it was built.
-payload_digest() {
-    {
-        bsdtar -cf - --format=mtree --options='!all,type,uid,gid,mode,link,sha256' \
-            --exclude=.BUILDINFO --exclude=.MTREE --exclude=.PKGINFO "@$1" |
-            grep -v '^#' | LC_ALL=C sort
-        bsdtar -xOqf "$1" .PKGINFO | grep -Ev '^(#|pkgver = |builddate = |packager = |size = )'
-    } | sha256sum | cut -d' ' -f1
+payload() {
+    bsdtar -cf - --format=mtree --options='!all,type,uid,gid,mode,link,sha256' \
+        --exclude=.BUILDINFO --exclude=.MTREE --exclude=.PKGINFO "@$1" |
+        grep -v '^#' | LC_ALL=C sort
+    bsdtar -xOqf "$1" .PKGINFO | grep -Ev '^(#|pkgver = |builddate = |packager = |size = )'
+}
+
+payload_digest() { payload "$1" | sha256sum | cut -d' ' -f1; }
+
+# The files (and the fields of .PKGINFO) in which two packages differ.
+payload_changes() {
+    { diff <(payload "$1") <(payload "$2") || true; } |
+        awk '/^[<>]/ { print $2 }' | LC_ALL=C sort -u | paste -sd' '
 }
 
 package_version() { bsdtar -xOqf "$1" .PKGINFO | sed -n 's/^pkgver = //p'; }
@@ -196,6 +204,30 @@ fetch() {
         *)   rm -f "$2"; echo "HTTP $code from $1"; return 1 ;;
     esac
 }
+
+# Built again from the same files, a package has to have the same contents.
+# Otherwise every publish finds it changed, and hands users a new version of it
+# in which nothing is new.
+build_twice() {
+    local pkg first second
+    for pkg in "${PACKAGES[@]}"; do
+        grep -qE '^build\(\)' "$here/$pkg/PKGBUILD" || continue
+        first=$(package_file "$pkg")
+        second=$(
+            export BUILDDIR="$work/again/build" PKGDEST="$work/again/pkgs"
+            mkdir -p "$BUILDDIR" "$PKGDEST"
+            build_package "$pkg" >&2 && package_file "$pkg"
+        ) || return 1
+        if [[ $(payload_digest "$first") != "$(payload_digest "$second")" ]]; then
+            echo "$pkg: built twice from the same files, it differs in $(payload_changes "$first" "$second")"
+            return 1
+        fi
+        echo "$pkg: built twice, with the same contents"
+    done
+}
+if [[ -n ${BUILD_TWICE:-} ]]; then
+    check "Build twice" "A package is not the same when it is built again" build_twice
+fi
 
 # repackage <name> <release>: the package as built, at that release. Sets cand.
 repackage() {
@@ -298,6 +330,7 @@ settle_against_published() {
                 rel=$(( ${pver##*-} + 1 ))
             fi
             echo "$name: contents differ from the published $pver, repackaging as ${pver%-*}-$rel"
+            echo "    in $(payload_changes "$published/$pfile" "$cand")"
             repackage "$name" "$rel" || return 1
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "${pver%-*}-$rel" "changed" >> "$work/versions.tsv"
             echo "$cand" >> "$work/final.list"

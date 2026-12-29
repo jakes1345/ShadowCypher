@@ -147,7 +147,7 @@ pacman upgrades a package only when its version goes up, so the build sets the r
 - **Same contents:** the published file is kept. A rebuild differs only in its timestamps, and pacman expects a file it has already downloaded not to change.
 - **Different contents:** the package is published one release higher (`1.0-2` becomes `1.0-3`), and `pacman -Syu` picks it up.
 
-"Contents" is every installed file with its mode and owner, the install script, and the package's metadata, such as its dependencies. Build dates and the packager do not count.
+"Contents" is every installed file with its mode and owner, the install script, and the package's metadata, such as its dependencies. Build dates and the packager do not count. A program must not carry its build time either, or every build of it is a new release. Pull requests build the compiled packages twice (`BUILD_TWICE=1`) and fail if the two differ.
 
 So there is nothing to bump by hand. Change a file under `shadowos/profile/airootfs` or in `shadowcypher-qt/`, and the packages it ends up in get a new release when the change reaches `main`. The summary of a pull request's `Build packages` run shows which packages it changes.
 
