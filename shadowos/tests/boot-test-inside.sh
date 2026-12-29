@@ -555,6 +555,8 @@ expect "and so are LibreWolf's own that ShadowOS counts on"  "$(browser_settings
 ask_browser shadow "const p = Services.prefs; p.setBoolPref('webgl.disabled', false); p.setIntPref('network.http.referer.XOriginPolicy', 1); return 'done'" > /dev/null
 expect "what somebody sets themselves stays, the next time too" "$(browser_settings shadow webgl.disabled network.http.referer.XOriginPolicy)" "false 1"
 ask_browser shadow "const p = Services.prefs; p.clearUserPref('webgl.disabled'); p.clearUserPref('network.http.referer.XOriginPolicy'); return 'done'" > /dev/null
+browser_visits shadow visited > /dev/null
+expect "closed, it has forgotten where one was, and kept the bookmark" "$(browser_remembers shadow visited)" "gone there"
 
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this

@@ -84,11 +84,12 @@ if [[ -z $signer ]] || ! pacman-key --add "$repo/test-key.asc" >> "$here/key.log
 fi
 
 # ── The account's browser, before the update ─────────────────────────────────
-# It has been used, and a setting changed in it. It is started as the launcher
-# does it: by its name it did not start in the older image.
+# It has been used, with a page visited and a setting changed. It is started as the
+# launcher does it: by its name it did not start in the older image.
 # shellcheck source=shadowos/tests/ask-browser.sh
 . "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.install-test.browser"
 its_profile="return Services.dirsvc.get('ProfD', Ci.nsIFile).path"
+browser_program=/usr/lib/librewolf/librewolf browser_visits "$username" visited > /dev/null
 profile=$(browser_program=/usr/lib/librewolf/librewolf ask_browser "$username" "Services.prefs.setIntPref('network.http.referer.XOriginPolicy', 1); $its_profile")
 echo "        the account's browser keeps its things in $profile"
 
@@ -178,9 +179,11 @@ expect "none of ShadowOS's settings is left for somebody to merge" "${ours# }" "
 
 # The browser of an account that was there before: what ShadowOS sets reaches it,
 # in the profile it has, and what was set in it by hand stays.
+expect "the update has taken nothing out of the account's browser" "$(browser_remembers "$username" visited)" "there there"
+expect "which forgets the history from now on, and keeps the bookmark" "$(browser_remembers "$username" visited)" "gone there"
 # shellcheck disable=SC2086
 expect "ShadowOS's settings are in force in the account's browser, but for the one changed in it" \
-    "$(browser_settings "$username" $browser_ours)" "$(sed 's/ 2 5$/ 1 5/' <<< "$browser_ours_are")"
+    "$(browser_settings "$username" $browser_ours)" "$(sed 's/ 2 5 / 1 5 /' <<< "$browser_ours_are")"
 expect "which still has the profile it had"                "$(ask_browser "$username" "$its_profile")" "$profile"
 
 for kernel in linux-hardened linux; do

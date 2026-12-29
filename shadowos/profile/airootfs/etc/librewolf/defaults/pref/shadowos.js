@@ -33,3 +33,10 @@ pref("network.http.referer.XOriginPolicy", 2);
 // to a resolver of its own it would go around both, and set to use only that
 // resolver (3) it finds no name at all when that resolver is not there.
 pref("network.trr.mode", 5);
+
+// === What stays on this machine ===
+// LibreWolf clears cookies and its cache each time it is closed. This has it
+// clear the history too, with the list of downloads; bookmarks, passwords and
+// the downloaded files stay. To keep the history, set it to false. (In Firefox
+// it counts once you tell it to delete cookies and site data when it is closed.)
+pref("privacy.clearOnShutdown_v2.browsingHistoryAndDownloads", true);

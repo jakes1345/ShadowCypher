@@ -67,9 +67,20 @@ browser_settings() {
     ask_browser "$account" "const p = Services.prefs; return '$*'.split(' ').map(n => ({32: () => p.getStringPref(n), 64: () => p.getIntPref(n), 128: () => p.getBoolPref(n)}[p.getPrefType(n)] || (() => 'none'))()).join(' ')"
 }
 
+# browser_visits <account> <name>: puts http://<name>.invalid/ in the history and
+# in the bookmarks. browser_remembers <account> <name>: whether the visit is there or
+# gone, and then whether the bookmark is. (The address itself stays for a bookmark.)
+browser_places="const {PlacesUtils: p} = ChromeUtils.importESModule('resource://gre/modules/PlacesUtils.sys.mjs'); const url = 'http://NAME.invalid/';"
+browser_visits() {
+    ask_browser "$1" "${browser_places/NAME/$2} return p.history.insert({url, visits: [{}]}).then(() => p.bookmarks.insert({url, parentGuid: p.bookmarks.unfiledGuid})).then(() => 'done')"
+}
+browser_remembers() {
+    ask_browser "$1" "${browser_places/NAME/$2} return Promise.all([p.history.hasVisits(url), p.bookmarks.fetch({url})]).then(all => all.map(one => one ? 'there' : 'gone').join(' '))"
+}
+
 # What ShadowOS sets, and next to it what the browser should say to it.
-browser_ours="media.peerconnection.enabled media.peerconnection.ice.no_host media.peerconnection.ice.default_address_only geo.enabled permissions.default.geo privacy.resistFingerprinting.letterboxing webgl.disabled network.http.referer.XOriginPolicy network.trr.mode"
-browser_ours_are="false true true false 2 true true 2 5"
+browser_ours="media.peerconnection.enabled media.peerconnection.ice.no_host media.peerconnection.ice.default_address_only geo.enabled permissions.default.geo privacy.resistFingerprinting.letterboxing webgl.disabled network.http.referer.XOriginPolicy network.trr.mode privacy.clearOnShutdown_v2.browsingHistoryAndDownloads"
+browser_ours_are="false true true false 2 true true 2 5 true"
 # What it leaves to LibreWolf, and counts on: that websites see an ordinary
 # browser, that connections are encrypted, and that nothing is reported.
 browser_theirs="privacy.resistFingerprinting dom.security.https_only_mode browser.contentblocking.category toolkit.telemetry.enabled toolkit.telemetry.unified app.normandy.enabled browser.search.suggest.enabled network.prefetch-next media.eme.enabled"
