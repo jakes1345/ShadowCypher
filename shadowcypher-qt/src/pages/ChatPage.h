@@ -8,11 +8,17 @@
 #include <QVBoxLayout>
 #include <QFrame>
 #include "../ipc/IpcClient.h"
+#include "../crypto/ChatE2ee.h"
+#include <QHash>
+#include <functional>
 
-// Room chat over the API's WebSocket (/v1/chat/ws). With a room password set,
-// messages are encrypted exactly as the web app does it (see chat/ChatCrypto.h),
-// so the two read each other. Without one, the page says plainly that messages
-// are not end-to-end encrypted.
+// Room chat over the API's WebSocket (/v1/chat/ws), read and written exactly as
+// the web app does it, so the two read each other:
+//   - DMs and team rooms are end-to-end encrypted to every member's identity key
+//     and signed by the sender (crypto/ChatE2ee.h); the key is unlocked with the
+//     account password once per session (crypto/IdentitySession.h).
+//   - Open rooms can use a password shared by the people in them (chat/ChatCrypto.h);
+//     without one, the page says plainly that messages are not end-to-end encrypted.
 class ChatPage : public QWidget {
     Q_OBJECT
 public:
@@ -32,6 +38,7 @@ private slots:
     void toggleTor();
     void scheduleReconnect();
     void toggleRoomKey();
+    void showCryptoInfo();
 
 private:
     IpcClient*   m_ipc;
@@ -42,7 +49,7 @@ private:
     QPushButton* m_joinBtn;
     QPushButton* m_torBtn;
     QLabel*      m_connDot;
-    QLabel*      m_encLabel;
+    QPushButton* m_encBtn;
     QLabel*      m_encNotice;
     QLineEdit*   m_passInput;
     QPushButton* m_unlockBtn;
@@ -64,12 +71,23 @@ private:
     bool    m_everConnected = false;
     bool    m_torEnabled  = false;
     bool    m_reconnecting = false;
+
+    // End-to-end encryption for the current room.
+    enum class Mode { Open, Loading, E2ee, Missing, Changed, Invalid, NoKey };
+    Mode            m_mode = Mode::Loading;
+    chate2ee::Room  m_room;
+    int             m_roomGen = 0;          // drops replies for a room we left
+    QHash<QString, std::optional<e2ee::PublicKey>> m_senderKeys;   // by handle; nullopt = none found
     int     m_statusReqId = -1;
 
     void buildUi();
     void connectWebSocket();
     void clearBubbles();
-    void appendBubble(const QString& sender, const QString& content, bool isSelf);
+    QWidget* appendBubble(const QString& sender, const QString& content, bool isSelf);
+    void addBubbleWarning(QWidget* bubble, const QString& text);
+    void loadRoomCrypto();
+    void showE2eeMessage(const QJsonObject& m, const QString& label, bool isSelf);
+    void lookupSenderKey(const QString& handle, std::function<void()> then);
     void scrollToBottom();
     void updateBubbleWidths();
     void applyProxy();

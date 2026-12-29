@@ -46,6 +46,7 @@ sudo pacman -Sy
 | `shadowos-firefox-config` | Privacy settings for Firefox, for every account, in `/etc/firefox/defaults/pref/shadowos.js`. They are defaults: what you change in the browser yourself stays. Video calls in the browser need `media.peerconnection.enabled` set to `true`. The ISO and `shadowos-meta` use LibreWolf; its settings come with the ISO |
 | `shadowos-fastfetch` | Fastfetch banner with the ShadowOS logo |
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
+| `rnp` | RNP, the OpenPGP library Thunderbird uses, which the desktop app needs for end-to-end encrypted chat, mail and Drive. Arch has no package of it, so it is built from RNP's release here, before `shadowcypher`, and installed on the build machine so `shadowcypher` can compile against it (`BUILD_DEPENDENCIES` in `build-repo.sh`) |
 | `shadowos-sky` | The living desktop background: draws what the machine is connected to, as it happens. `shadowos-wallpaper` starts it, and `shadowos-wallpaper still` turns it off |
 
 The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`). The ISO installs the packages instead of copying those files in. Two it leaves out: `shadowos-meta`, because the image names its own packages, and `shadowos-firefox-config`, because its browser is LibreWolf.
@@ -122,7 +123,7 @@ On Arch, as a normal user who can `sudo pacman`:
 packaging/arch/build-repo.sh /tmp/shadowos-repo
 ```
 
-That builds all twelve packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
+That builds all thirteen packages and the repository database, unsigned, into the directory you name. The script names every package that fails and writes nothing if one does. Before it writes the repository it:
 
 - has pacman resolve every package against `[shadowos]` plus the official repositories;
 - checks that no package ships a file another package owns;
@@ -131,7 +132,9 @@ That builds all twelve packages and the repository database, unsigned, into the 
 
 `SIGN_KEY=<fingerprint>` signs the result and has pacman verify it against the key in `shadowos-keyring/`.
 
-One package downloads what it ships: `shadowos-tor-transports` takes the Tor Project's Tor Expert Bundle from `archive.torproject.org`. Its PKGBUILD pins the file's checksum and names the key that must have signed it; that key is in the package's `keys/pgp/`, and the build gives makepkg a keyring holding it and nothing else. To move to a newer bundle, raise `pkgver` and replace the checksum with the one in the Tor Project's signed `sha256sums-signed-build.txt` for that release.
+Two packages download what they ship. `shadowos-tor-transports` takes the Tor Project's Tor Expert Bundle from `archive.torproject.org`. Its PKGBUILD pins the file's checksum and names the key that must have signed it; that key is in the package's `keys/pgp/`, and the build gives makepkg a keyring holding it and nothing else. To move to a newer bundle, raise `pkgver` and replace the checksum with the one in the Tor Project's signed `sha256sums-signed-build.txt` for that release.
+
+`rnp` downloads RNP's release tarball from GitHub, pinned by its checksum. Upstream signs it with a v6 OpenPGP signature, which the GnuPG that makepkg uses cannot read, so makepkg does not check the signature. To move to a newer release, raise `pkgver` and replace the checksum after checking the new tarball's signature with a v6-capable tool (for example `sq verify` or `rnp --verify`).
 
 Run like that, every package comes out at release 1. To build what the workflow would publish, with the versions users would see, point the script at the published repository:
 

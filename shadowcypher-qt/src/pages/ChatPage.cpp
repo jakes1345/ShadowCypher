@@ -13,10 +13,25 @@
 #include <QTimer>
 #include <QApplication>
 #include <QJsonArray>
+#include <QDialog>
+#include <QPointer>
 #include "../api/ApiClient.h"
 #include "../chat/ChatCrypto.h"
+#include "../crypto/IdentitySession.h"
+#include "../widgets/UnlockKeyDialog.h"
 
-// ── Room password ────────────────────────────────────────────────────────────
+namespace {
+constexpr int kMaxText = 2000;       // chat_e2ee.ts MAX_TEXT
+constexpr int kMaxEnvelope = 16000;  // chat_e2ee.ts MAX_ENVELOPE
+
+QString joinHandles(const QStringList& handles) {
+    QStringList at;
+    for (const auto& h : handles) at << "@" + h;
+    return at.join(", ");
+}
+}  // namespace
+
+// ── Room password (open rooms) ───────────────────────────────────────────────
 
 void ChatPage::toggleRoomKey() {
     if (!m_roomKey.isEmpty()) {
@@ -45,24 +60,260 @@ void ChatPage::toggleRoomKey() {
 }
 
 void ChatPage::updateEncryptionUi() {
+    enum Tone { Ok, Warn, Bad };
+    auto paint = [this](const QString& text, const QString& notice, Tone tone) {
+        const char* color = tone == Ok ? "#00ff9d" : tone == Bad ? "#ff6b6b" : "#ffb84d";
+        const char* border = tone == Ok ? "rgba(0,255,157,0.25)" : tone == Bad ? "rgba(255,77,77,0.5)" : "rgba(255,184,77,0.35)";
+        m_encBtn->setText(text);
+        m_encBtn->setStyleSheet(QString("QPushButton { color: %1; font-family: 'JetBrains Mono'; font-size: 9px; "
+                                        "letter-spacing: 1.5px; border: 1px solid %2; border-radius: 3px; "
+                                        "padding: 3px 8px; background: transparent; }"
+                                        "QPushButton:hover { background: rgba(255,255,255,0.04); }")
+                                    .arg(color, border));
+        m_encNotice->setText(notice);
+        m_encNotice->setStyleSheet(QString("color: %1; font-size: 11px;").arg(tone == Ok ? "#10b981" : color));
+    };
+
+    const bool open = m_mode == Mode::Open;
+    m_passInput->setVisible(open && m_roomKey.isEmpty());
+    m_unlockBtn->setVisible(open);
+
+    switch (m_mode) {
+    case Mode::E2ee:
+        paint("🔒 END-TO-END ENCRYPTED",
+              "Only the people in this conversation can read it: messages are encrypted on this computer to each "
+              "of them and signed by the sender, and the server stores only ciphertext. Click the lock to compare "
+              "key fingerprints.", Ok);
+        m_encBtn->setToolTip("Click to compare key fingerprints");
+        m_msgInput->setPlaceholderText("Type a message… (end-to-end encrypted)");
+        return;
+    case Mode::Loading:
+        paint("… CHECKING KEYS", "Checking encryption keys…", Warn);
+        m_msgInput->setPlaceholderText("Checking encryption keys…");
+        return;
+    case Mode::Missing:
+        paint("🔓 NOT ENCRYPTED",
+              QString("%1 %2 no encryption key yet, so messages here are not end-to-end encrypted. Click for details.")
+                  .arg(joinHandles(m_room.missing), m_room.missing.size() > 1 ? "have" : "has"), Warn);
+        m_msgInput->setPlaceholderText("Type a message… (NOT end-to-end encrypted)");
+        return;
+    case Mode::Changed:
+        paint("⚠ KEY CHANGED", "Someone's encryption key changed. Click ⚠ KEY CHANGED to check it before sending.", Bad);
+        m_msgInput->setPlaceholderText("Sending is stopped until you check the changed key");
+        return;
+    case Mode::Invalid:
+        paint("⚠ KEY PROBLEM", "A key from the server did not check out. Sending is stopped. Click ⚠ KEY PROBLEM for details.", Bad);
+        m_msgInput->setPlaceholderText("Sending is stopped: a key did not check out");
+        return;
+    case Mode::NoKey:
+        paint("🔒 LOCKED",
+              "This conversation is end-to-end encrypted. Click 🔒 LOCKED and enter your account password to "
+              "unlock your key and read and send messages here.", Warn);
+        m_msgInput->setPlaceholderText("Unlock your key to send here");
+        return;
+    case Mode::Open:
+        break;
+    }
+
     const bool on = !m_roomKey.isEmpty();
-    m_encLabel->setText(on ? "END-TO-END ENCRYPTED" : "NOT ENCRYPTED");
-    m_encLabel->setStyleSheet(on
-        ? "color: #00ff9d; font-family: 'JetBrains Mono'; font-size: 9px; letter-spacing: 1.5px; "
-          "border: 1px solid rgba(0,255,157,0.25); border-radius: 3px; padding: 2px 6px;"
-        : "color: #ffb84d; font-family: 'JetBrains Mono'; font-size: 9px; letter-spacing: 1.5px; "
-          "border: 1px solid rgba(255,184,77,0.35); border-radius: 3px; padding: 2px 6px;");
-    m_encNotice->setText(on
-        ? "Messages you send are encrypted with the room password (AES-256-GCM) before they leave this "
-          "computer. Only people who entered the same password, here or on the web, can read them."
-        : "Messages in this room are not end-to-end encrypted: the server can read what you send. "
-          "Enter the room password to encrypt your messages and read encrypted ones.");
-    m_encNotice->setStyleSheet(on
-        ? "color: #10b981; font-size: 11px;"
-        : "color: #ffb84d; font-size: 11px;");
-    m_passInput->setVisible(!on);
+    paint(on ? "🔒 ENCRYPTED" : "🔓 NOT ENCRYPTED",
+          on ? "Messages you send are encrypted with the room password (AES-256-GCM) before they leave this "
+               "computer. Only people who entered the same password, here or on the web, can read them."
+             : "This room is open to everyone signed in, so it is not end-to-end encrypted: the server can read "
+               "what you send. Enter a password shared with the people you want to read it to encrypt your "
+               "messages and read encrypted ones.",
+          on ? Ok : Warn);
     m_unlockBtn->setText(on ? "FORGET PASSWORD" : "SET PASSWORD");
     m_msgInput->setPlaceholderText(on ? "Type a message… (encrypted)" : "Type a message… (NOT encrypted)");
+}
+
+// ── End-to-end encryption (DMs and team rooms) ───────────────────────────────
+
+// Works out the room's mode (chatLoadRoomCrypto in the web app), then connects.
+void ChatPage::loadRoomCrypto() {
+    const int gen = ++m_roomGen;
+    m_mode = Mode::Loading;
+    m_room = chate2ee::Room{};
+    updateEncryptionUi();
+
+    auto* session = IdentitySession::instance();
+    session->loadAccount(this, [this, gen, session](bool ok, QString error) {
+        if (gen != m_roomGen) return;
+        if (!ok) {
+            m_mode = Mode::Invalid;
+            m_room.invalid = {{"you", error}};
+            updateEncryptionUi();
+            connectWebSocket();
+            return;
+        }
+        m_myUserId = session->userId();
+        ApiClient::instance()->get("/v1/chat/keys?room=" + QUrl::toPercentEncoding(m_currentRoom), this,
+                                   [this, gen, session](bool ok, QJsonDocument doc, int status) {
+            if (gen != m_roomGen) return;
+            const QJsonObject o = doc.object();
+            if (!ok && status == 404) {
+                m_mode = Mode::Open;                  // no such room: joining reports it
+            } else if (!ok) {
+                m_mode = Mode::Invalid;
+                m_room.invalid = {{"keys", QString("could not load the room's keys (HTTP %1)").arg(status)}};
+            } else if (!o.value("encrypted").toBool()) {
+                m_mode = Mode::Open;
+            } else {
+                m_room = chate2ee::prepareRoom(o.value("members").toArray(), session->userId(), session->key());
+                switch (m_room.status) {
+                case chate2ee::Status::Ready:   m_mode = Mode::E2ee; break;
+                case chate2ee::Status::Missing: m_mode = Mode::Missing; break;
+                case chate2ee::Status::Changed: m_mode = Mode::Changed; break;
+                case chate2ee::Status::Invalid: m_mode = Mode::Invalid; break;
+                case chate2ee::Status::NoKey:   m_mode = Mode::NoKey; break;
+                }
+                if (m_room.status == chate2ee::Status::Ready)
+                    chate2ee::pinRecipients(session->userId(), m_room.recipients);
+            }
+            if (m_mode != Mode::Open) m_roomKey.clear();   // a room password is for open rooms only
+            updateEncryptionUi();
+            connectWebSocket();
+        });
+    });
+}
+
+// chatShowCryptoInfo in the web app.
+void ChatPage::showCryptoInfo() {
+    if (m_mode == Mode::Open) { m_passInput->setFocus(); return; }
+    if (m_mode == Mode::Loading) return;
+    if (m_mode == Mode::NoKey) {
+        if (UnlockKeyDialog::ensureUnlocked(this, "This conversation is end-to-end encrypted, and your key is "
+                                                  "unlocked only with your password."))
+            joinRoom();
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Encryption");
+    dlg.setMinimumWidth(520);
+    dlg.setStyleSheet("QDialog { background: #14101c; } QLabel { color: #ddd; font-size: 12px; }");
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(22, 20, 22, 18);
+    auto* h = new QLabel;
+    h->setStyleSheet("color: #fff; font-size: 14px; font-weight: 700;");
+    auto* p = new QLabel;
+    p->setWordWrap(true);
+    lay->addWidget(h);
+    lay->addWidget(p);
+    auto line = [&](const QString& label, const QString& value, bool warn) {
+        auto* l = new QLabel(QString("<div style='color:%1'>%2</div><div style='color:#94a3b8'>%3</div>")
+                                 .arg(warn ? "#ff6b6b" : "#fff", label.toHtmlEscaped(), value.toHtmlEscaped()));
+        l->setTextFormat(Qt::RichText);
+        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        l->setStyleSheet("font-family: 'JetBrains Mono'; font-size: 11px;");
+        lay->addWidget(l);
+    };
+
+    if (m_mode == Mode::E2ee || m_mode == Mode::Changed) {
+        h->setText(m_mode == Mode::E2ee ? "End-to-end encrypted" : "An encryption key changed");
+        p->setText(m_mode == Mode::E2ee
+            ? "Messages are encrypted on this computer to each person below and signed by the sender. The server "
+              "stores only ciphertext. To be sure nobody is in the middle, compare these fingerprints with each "
+              "person another way (in person or on a call)."
+            : "This can mean they reset their account or recovered it without their recovery phrase. It can also "
+              "mean someone is trying to read this conversation. Check the new fingerprint with them another way "
+              "before you accept it.");
+        for (const auto& r : m_room.recipients) {
+            const chate2ee::Changed* ch = nullptr;
+            for (const auto& c : m_room.changed) if (c.userId == r.userId) ch = &c;
+            line("@" + r.handle + (r.userId == m_myUserId ? " (you)" : "") + (ch ? ": NEW KEY" : ""),
+                 chate2ee::formatFingerprint(r.fingerprint)
+                     + (ch ? "  (was " + chate2ee::formatFingerprint(ch->previous) + ")" : ""),
+                 ch != nullptr);
+        }
+    } else if (m_mode == Mode::Missing) {
+        h->setText("Not end-to-end encrypted");
+        p->setText(QString("%1 %2 no encryption key yet. A key is made the next time they sign in on the web app. "
+                           "Until then, messages here are stored readable by the server, as in an open room.")
+                       .arg(joinHandles(m_room.missing), m_room.missing.size() > 1 ? "have" : "has"));
+    } else if (m_mode == Mode::Invalid) {
+        h->setText("A key did not check out");
+        p->setText("Sending is stopped so nothing goes to the wrong key.");
+        for (const auto& i : m_room.invalid) line("@" + i.handle, i.reason, true);
+    }
+
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto* close = new QPushButton("Close");
+    QObject::connect(close, &QPushButton::clicked, &dlg, &QDialog::reject);
+    buttons->addWidget(close);
+    if (m_mode == Mode::Changed) {
+        auto* accept = new QPushButton("I checked it: use the new key");
+        QObject::connect(accept, &QPushButton::clicked, &dlg, &QDialog::accept);
+        buttons->addWidget(accept);
+    }
+    lay->addLayout(buttons);
+    if (dlg.exec() == QDialog::Accepted && m_mode == Mode::Changed) {
+        chate2ee::pinRecipients(m_myUserId, m_room.recipients);
+        m_room.changed.clear();
+        m_room.status = chate2ee::Status::Ready;
+        m_mode = Mode::E2ee;
+        updateEncryptionUi();
+    }
+}
+
+// The key the web app would check a message's signature against: the member's,
+// or else the one published for the sender's handle.
+void ChatPage::lookupSenderKey(const QString& handle, std::function<void()> then) {
+    if (handle.isEmpty() || m_senderKeys.contains(handle)) { then(); return; }
+    QPointer<ChatPage> self(this);
+    ApiClient::instance()->get("/v1/identity/lookup?handle=" + QUrl::toPercentEncoding(handle), this,
+                               [self, handle, then](bool ok, QJsonDocument doc, int) {
+        if (!self) return;
+        std::optional<e2ee::PublicKey> key;
+        if (ok) {
+            const QJsonObject o = doc.object();
+            key = e2ee::readPublicKey(o.value("public_key").toString().toUtf8(), o.value("fingerprint").toString(), handle);
+        }
+        self->m_senderKeys.insert(handle, key);
+        then();
+    });
+}
+
+void ChatPage::showE2eeMessage(const QJsonObject& m, const QString& label, bool isSelf) {
+    const auto* key = IdentitySession::instance()->key();
+    if (!key) {
+        appendBubble(label, "[end-to-end encrypted: unlock your key to read it]", isSelf);
+        return;
+    }
+    const QString content = m.value("content").toString();
+    const QString userId = m.value("user_id").toString();
+    const QString handle = m.value("nick").toString().toLower();
+
+    const e2ee::PublicKey* sender = nullptr;
+    for (const auto& r : m_room.recipients) if (r.userId == userId) sender = &r;
+    if (!sender && m_senderKeys.contains(handle) && m_senderKeys[handle]) sender = &*m_senderKeys[handle];
+
+    const auto opened = key->decryptChat(content, sender);
+    if (!opened) {
+        appendBubble(label, "[end-to-end encrypted, but not to your current key]", isSelf);
+        return;
+    }
+    QPointer<QWidget> bubble = appendBubble(label, opened->text, isSelf);
+    const QString nick = m.value("nick").toString("?");
+    auto warn = [this, bubble, nick](e2ee::Verified v) {
+        if (!bubble || v == e2ee::Verified::Yes) return;
+        addBubbleWarning(bubble, v == e2ee::Verified::No
+            ? "⚠ Could not confirm this came from @" + nick + ": the signature does not match their key."
+            : QStringLiteral("⚠ Sender not verified: their key could not be found."));
+    };
+    if (sender || handle.isEmpty() || m_senderKeys.contains(handle)) { warn(opened->verified); return; }
+
+    // Not a member now (someone who left?): check against their published key.
+    const int gen = m_roomGen;
+    lookupSenderKey(handle, [this, gen, content, handle, warn]() {
+        if (gen != m_roomGen) return;
+        const auto* k = IdentitySession::instance()->key();
+        const auto& found = m_senderKeys.value(handle);
+        if (!k || !found) { warn(e2ee::Verified::Unknown); return; }
+        const auto again = k->decryptChat(content, &*found);
+        warn(again ? again->verified : e2ee::Verified::Unknown);
+    });
 }
 
 // ── Constructor ──────────────────────────────────────────────────────────────
@@ -84,9 +335,12 @@ ChatPage::ChatPage(IpcClient* ipc, QWidget* parent)
     buildUi();
     updateEncryptionUi();
 
-    // Our own user id, to tell our messages (echoed back by the server) from others'.
-    ApiClient::instance()->get("/v1/me", this, [this](bool ok, QJsonDocument doc, int) {
-        if (ok) m_myUserId = doc.object().value("id").toString();
+    // Our own user id (to tell our messages, echoed back by the server, from
+    // others') comes from IdentitySession when the room's keys are loaded.
+
+    // Unlocking or forgetting the key changes what this room can show: reload it.
+    connect(IdentitySession::instance(), &IdentitySession::unlockedChanged, this, [this]() {
+        if (m_mode != Mode::Open) joinRoom();
     });
 
     connect(m_socket, &QWebSocket::connected,           this, &ChatPage::onWsConnected);
@@ -123,8 +377,10 @@ void ChatPage::buildUi() {
     header->addWidget(title);
     header->addStretch();
 
-    m_encLabel = new QLabel;
-    header->addWidget(m_encLabel);
+    m_encBtn = new QPushButton;
+    m_encBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_encBtn, &QPushButton::clicked, this, &ChatPage::showCryptoInfo);
+    header->addWidget(m_encBtn);
     lay->addLayout(header);
 
     // ── Top bar ──
@@ -322,7 +578,8 @@ void ChatPage::joinRoom() {
     m_currentRoom = room;
     m_roomInput->setText(room);
     clearBubbles();
-    connectWebSocket();
+    if (m_socket->state() != QAbstractSocket::UnconnectedState) m_socket->close();
+    loadRoomCrypto();   // connects once it knows how the room is encrypted
 }
 
 void ChatPage::toggleTor() {
@@ -360,11 +617,18 @@ void ChatPage::onWsConnected() {
     m_connDot->setStyleSheet("color: #00ff9d; font-size: 14px; margin-left: 6px;");
     m_connDot->setToolTip("WebSocket: connected to #" + m_currentRoom
                          + (m_torEnabled ? " via Tor" : ""));
-    appendBubble("SYSTEM",
-        "Connected to #" + m_currentRoom
-        + (m_roomKey.isEmpty() ? " — not end-to-end encrypted" : " — end-to-end encrypted with the room password")
-        + (m_torEnabled ? " · Tor routing active" : ""),
-        false);
+    QString how;
+    switch (m_mode) {
+    case Mode::E2ee:    how = " — end-to-end encrypted to each member's key"; break;
+    case Mode::NoKey:   how = " — end-to-end encrypted; unlock your key to read it"; break;
+    case Mode::Changed: how = " — an encryption key changed; check it before sending"; break;
+    case Mode::Invalid: how = " — a key did not check out; sending is stopped"; break;
+    case Mode::Missing: how = " — not end-to-end encrypted (someone has no key yet)"; break;
+    default:
+        how = m_roomKey.isEmpty() ? " — not end-to-end encrypted" : " — end-to-end encrypted with the room password";
+    }
+    appendBubble("SYSTEM", "Connected to #" + m_currentRoom + how + (m_torEnabled ? " · Tor routing active" : ""),
+                 false);
 }
 
 void ChatPage::onWsDisconnected() {
@@ -403,19 +667,54 @@ void ChatPage::sendMessage() {
         return;
     }
 
+    if (text.size() > kMaxText) {
+        appendBubble("SYSTEM", "That message is too long (2000 characters at most).", false);
+        return;
+    }
+
+    // What is sent depends on the room (chatEncodeOutgoing in the web app).
+    // Nothing is ever sent in the clear where encryption was expected.
     QString content = text;
-    if (!m_roomKey.isEmpty()) {
-        const auto sealed = chatcrypto::encrypt(m_roomKey, text);
+    switch (m_mode) {
+    case Mode::E2ee: {
+        QString err;
+        const auto* key = IdentitySession::instance()->key();
+        const auto sealed = key ? key->encryptChat(text, m_room.recipients, &err) : std::nullopt;
         if (!sealed) {
-            // Never send in the clear when the user asked for encryption.
-            appendBubble("SYSTEM", "Encryption failed, so the message was not sent.", false);
+            appendBubble("SYSTEM", "Encryption failed (" + (key ? err : QStringLiteral("your key is locked"))
+                                   + "), so the message was not sent.", false);
             return;
         }
         content = *sealed;
+        break;
     }
-    if (content.size() > 2000) {
-        appendBubble("SYSTEM", "Message too long (the server takes up to 2000 characters, "
-                               "encryption included).", false);
+    case Mode::Changed:
+        appendBubble("SYSTEM", "An encryption key changed. Click ⚠ KEY CHANGED and check it first.", false);
+        return;
+    case Mode::Invalid:
+        appendBubble("SYSTEM", "A key did not check out, so sending is stopped. Click ⚠ KEY PROBLEM for details.", false);
+        return;
+    case Mode::NoKey:
+        appendBubble("SYSTEM", "Unlock your key first (click 🔒 LOCKED) to send end-to-end encrypted messages here.", false);
+        return;
+    case Mode::Loading:
+        appendBubble("SYSTEM", "Still checking encryption keys. Try again in a moment.", false);
+        return;
+    case Mode::Missing:
+        break;   // someone has no key yet: the server takes plain text here, as the web app sends it
+    case Mode::Open:
+        if (!m_roomKey.isEmpty()) {
+            const auto sealed = chatcrypto::encrypt(m_roomKey, text);
+            if (!sealed) {
+                appendBubble("SYSTEM", "Encryption failed, so the message was not sent.", false);
+                return;
+            }
+            content = *sealed;
+        }
+        break;
+    }
+    if (content.size() > kMaxEnvelope) {
+        appendBubble("SYSTEM", "That message is too long once encrypted. Send a shorter one.", false);
         return;
     }
     m_msgInput->clear();
@@ -434,9 +733,9 @@ void ChatPage::showMessage(const QJsonObject& m) {
     const bool isSelf     = !m_myUserId.isEmpty() && m.value("user_id").toString() == m_myUserId;
 
     QString text, label = nick;
-    if (chatcrypto::isIdentityEncrypted(content)) {
-        text = "[end-to-end encrypted — open this conversation on shadowcypher.site to read it]";
-        label += " · end-to-end encrypted";
+    if (chate2ee::isE2ee(content)) {
+        showE2eeMessage(m, label, isSelf);
+        return;
     } else if (chatcrypto::isEncrypted(content)) {
         if (m_roomKey.isEmpty())
             text = "[encrypted — enter the room password to read]";
@@ -445,7 +744,7 @@ void ChatPage::showMessage(const QJsonObject& m) {
                        .value_or("[encrypted — wrong room password, or the message is damaged]");
     } else {
         text = content;
-        if (!m_roomKey.isEmpty()) label += " · not encrypted";
+        if (!m_roomKey.isEmpty() || m_mode == Mode::E2ee) label += " · not encrypted";
     }
     appendBubble(label, text, isSelf);
 }
@@ -466,8 +765,8 @@ void ChatPage::onTextMessageReceived(const QString& raw) {
         const QString code = obj.value("message").toString();
         QString text = "Server: " + code;
         if (code == "end_to_end_required")
-            text = "Not sent: this conversation is end-to-end encrypted, and only the web app holds the key "
-                   "to encrypt for it. Send from shadowcypher.site.";
+            text = "Not sent: this conversation is end-to-end encrypted, so plain messages are refused. "
+                   "Click JOIN to reload the room's keys and try again.";
         else if (code == "message_too_long")
             text = "Not sent: messages can be 2000 characters at most.";
         appendBubble("SYSTEM", text, false);
@@ -486,7 +785,7 @@ void ChatPage::clearBubbles() {
     }
 }
 
-void ChatPage::appendBubble(const QString& sender, const QString& content, bool isSelf) {
+QWidget* ChatPage::appendBubble(const QString& sender, const QString& content, bool isSelf) {
     auto* row    = new QWidget;
     auto* rowLay = new QHBoxLayout(row);
     rowLay->setContentsMargins(0, 0, 0, 0);
@@ -555,6 +854,14 @@ void ChatPage::appendBubble(const QString& sender, const QString& content, bool 
     m_bubblesLayout->insertWidget(insertPos, row);
 
     scrollToBottom();
+    return col;
+}
+
+void ChatPage::addBubbleWarning(QWidget* bubble, const QString& text) {
+    auto* warn = new QLabel(text);
+    warn->setWordWrap(true);
+    warn->setStyleSheet("color: #ff6b6b; font-size: 10px; background: transparent;");
+    if (auto* lay = qobject_cast<QVBoxLayout*>(bubble->layout())) lay->addWidget(warn);
 }
 
 void ChatPage::scrollToBottom() {

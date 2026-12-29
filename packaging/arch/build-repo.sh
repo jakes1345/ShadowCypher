@@ -43,9 +43,15 @@ PACKAGES=(
     shadowos-firefox-config
     shadowos-fastfetch
     shadowos-meta
+    rnp
     shadowcypher
     shadowos-sky
 )
+# Packages that a later package in PACKAGES needs to build. pacman cannot
+# fetch them from any repository yet (they are not in Arch's, and this run's
+# [shadowos] is not written until the end), so each is installed on the build
+# machine as soon as it is built. shadowcypher compiles against rnp.
+BUILD_DEPENDENCIES=(rnp)
 REPO_NAME=shadowos
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -138,6 +144,9 @@ build_package() {
         return 1
     fi
     [[ -f ${files[0]} ]] || { echo "makepkg succeeded but did not produce ${files[0]}"; return 1; }
+    if [[ " ${BUILD_DEPENDENCIES[*]} " == *" $pkg "* ]]; then
+        sudo pacman -U --noconfirm --needed --asdeps "${files[0]}" || return 1
+    fi
 }
 
 failed=()

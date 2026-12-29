@@ -13,6 +13,8 @@ depends=(
     'qt6-websockets'
     'qt6-wayland'
     'openssl'
+    'rnp'        # OpenPGP for end-to-end encrypted chat, mail and Drive
+    'argon2'     # unlocks the encryption key from the account password
     'polkit'
 )
 makedepends=('cmake' 'ninja')

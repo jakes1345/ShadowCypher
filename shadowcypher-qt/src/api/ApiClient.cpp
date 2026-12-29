@@ -98,9 +98,10 @@ void ApiClient::getBytes(const QString& path, QObject* ctx, BytesCallback cb) {
 }
 
 void ApiClient::upload(const QString& path, const QByteArray& data, const QString& fileName,
-                       const QString& mime, QObject* ctx, ApiCallback cb) {
+                       const QString& mime, QObject* ctx, ApiCallback cb, const QString& plainType) {
     QNetworkRequest req = makeRequest(path);
     req.setHeader(QNetworkRequest::ContentTypeHeader, mime);
+    if (!plainType.isEmpty()) req.setRawHeader("X-Plain-Type", plainType.toUtf8());
     QString safe = fileName;
     safe.replace('"', '_');
     req.setRawHeader("Content-Disposition", ("attachment; filename=\"" + safe + "\"").toUtf8());

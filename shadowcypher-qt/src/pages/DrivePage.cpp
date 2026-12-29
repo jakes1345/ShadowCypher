@@ -1,5 +1,7 @@
 #include "DrivePage.h"
 #include "../api/ApiClient.h"
+#include "../crypto/IdentitySession.h"
+#include "../widgets/UnlockKeyDialog.h"
 #include "../theme.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -119,7 +121,14 @@ QString DrivePage::selectedKey() const {
 QString DrivePage::selectedName() const {
     auto rows = m_table->selectionModel()->selectedRows();
     if (rows.isEmpty()) return {};
-    return m_table->item(rows.first().row(), 0)->text();
+    return m_table->item(rows.first().row(), 0)->data(Qt::UserRole + 2).toString();
+}
+
+// Sealed: end-to-end encrypted to this account's identity key (files.ts).
+bool DrivePage::selectedSealed() const {
+    auto rows = m_table->selectionModel()->selectedRows();
+    if (rows.isEmpty()) return false;
+    return m_table->item(rows.first().row(), 0)->data(Qt::UserRole + 1).toBool();
 }
 
 QString DrivePage::humanSize(qint64 b) {
@@ -164,8 +173,12 @@ void DrivePage::populate(const QJsonArray& files) {
         QJsonObject f = v.toObject();
         int r = m_table->rowCount();
         m_table->insertRow(r);
-        auto* name = new QTableWidgetItem(f.value("name").toString());
+        const bool sealed = f.value("sealed").toBool();
+        auto* name = new QTableWidgetItem(f.value("name").toString() + (sealed ? "  🔒" : ""));
         name->setData(Qt::UserRole, f.value("key").toString());
+        name->setData(Qt::UserRole + 1, sealed);
+        name->setData(Qt::UserRole + 2, f.value("name").toString());
+        if (sealed) name->setToolTip("End-to-end encrypted to your key: only you can open it.");
         auto* type = new QTableWidgetItem(f.value("type").toString());
         auto* size = new QTableWidgetItem(humanSize(qint64(f.value("size").toDouble())));
         QDateTime dt = QDateTime::fromString(f.value("uploaded_at").toString(), Qt::ISODate);
@@ -187,6 +200,15 @@ void DrivePage::uploadFiles() {
 
     const QStringList paths = QFileDialog::getOpenFileNames(this, "Upload to Shadow Drive");
     if (paths.isEmpty()) return;
+
+    // Files are sealed to the identity key before they leave this computer, as
+    // the web app does it, so the server stores only ciphertext.
+    const bool seal = UnlockKeyDialog::ensureUnlocked(
+        this, "Drive files are end-to-end encrypted to your key before they are uploaded.");
+    if (!seal && QMessageBox::question(this, "Upload without encryption?",
+            "Your key is locked, so these files would be uploaded without end-to-end encryption and the "
+            "server could read them. Upload them anyway?") != QMessageBox::Yes)
+        return;
 
     auto pending = std::make_shared<int>(paths.size());
     auto failures = std::make_shared<QStringList>();
@@ -217,15 +239,29 @@ void DrivePage::uploadFiles() {
             finishOne();
             continue;
         }
-        const QByteArray data = f.readAll();
-        api->upload("/v1/files/upload", data, info.fileName(), mime, this,
+        QByteArray data = f.readAll();
+        QString sendType = mime, plainType;
+        if (seal) {
+            const auto* key = IdentitySession::instance()->key();
+            QString err;
+            const auto sealed = key ? key->encryptToSelf(data, &err) : std::nullopt;
+            if (!sealed) {
+                failures->append(info.fileName() + " (could not encrypt: " + (key ? err : QStringLiteral("key locked")) + ")");
+                finishOne();
+                continue;
+            }
+            data = *sealed;
+            sendType = QStringLiteral("application/pgp-encrypted");
+            plainType = mime;
+        }
+        api->upload("/v1/files/upload", data, info.fileName(), sendType, this,
                     [failures, name = info.fileName(), finishOne](bool ok, QJsonDocument doc, int status) {
             if (!ok) {
                 QString why = doc.object().value("error").toString(QString("HTTP %1").arg(status));
                 failures->append(name + " (" + why + ")");
             }
             finishOne();
-        });
+        }, plainType);
     }
 }
 
@@ -233,6 +269,9 @@ void DrivePage::downloadSelected() {
     const QString key = selectedKey();
     if (key.isEmpty()) return;
     const QString name = selectedName();
+    const bool sealed = selectedSealed();
+    if (sealed && !UnlockKeyDialog::ensureUnlocked(this, "This file is end-to-end encrypted to your key."))
+        return;
 
     const QString dest = QFileDialog::getSaveFileName(
         this, "Save file",
@@ -241,8 +280,18 @@ void DrivePage::downloadSelected() {
 
     setStatus("Downloading " + name + "...");
     ApiClient::instance()->getBytes("/v1/files/" + key, this,
-        [this, dest, name](bool ok, QByteArray data, int status) {
+        [this, dest, name, sealed](bool ok, QByteArray data, int status) {
         if (!ok) { setStatus(QString("Download failed (HTTP %1)").arg(status), true); return; }
+        if (sealed) {
+            const auto* key = IdentitySession::instance()->key();
+            QString err;
+            const auto opened = key ? key->decrypt(data, nullptr, &err) : std::nullopt;
+            if (!opened) {
+                setStatus("Could not open " + name + ": it is encrypted to a key this session does not hold.", true);
+                return;
+            }
+            data = opened->data;
+        }
         QFile out(dest);
         if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size()) {
             setStatus("Could not write " + dest, true);

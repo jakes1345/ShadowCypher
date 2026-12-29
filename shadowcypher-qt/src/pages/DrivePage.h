@@ -32,6 +32,7 @@ private:
     void setStatus(const QString& msg, bool error = false);
     QString selectedKey() const;
     QString selectedName() const;
+    bool selectedSealed() const;
     void updateButtons();
     static QString humanSize(qint64 bytes);
     static QString mimeFor(const QString& fileName);

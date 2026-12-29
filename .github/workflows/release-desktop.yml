@@ -27,6 +27,9 @@ permissions:
 
 env:
   QT_VERSION: '6.7.3'
+  # RNP (OpenPGP for end-to-end encryption), pinned like packaging/arch/rnp.
+  RNP_VERSION: '0.18.1'
+  RNP_SHA256: '423c8e32e1e591462f759adf8441b1c44bca96d9f5daff13b82e81a79f18ecfd'
 
 jobs:
   version:
@@ -58,7 +61,8 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-websockets-dev libssl-dev dpkg-dev
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-websockets-dev libssl-dev dpkg-dev \
+            librnp-dev libargon2-dev
       - name: Build and test
         run: |
           cmake -S shadowcypher-qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -101,7 +105,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build libssl-dev libgl1-mesa-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libfuse2 file xvfb
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libfuse2 file xvfb \
+            libargon2-dev libjson-c-dev libbz2-dev zlib1g-dev pkg-config
+      - name: Build RNP
+        run: |
+          curl -fsSL -o rnp.tar.gz "https://github.com/rnpgp/rnp/releases/download/v${RNP_VERSION}/rnp-v${RNP_VERSION}.tar.gz"
+          echo "${RNP_SHA256}  rnp.tar.gz" | sha256sum -c -
+          tar xzf rnp.tar.gz
+          patch -d "rnp-v${RNP_VERSION}" -Np1 -i "$PWD/packaging/arch/rnp/botan-3.14-cstring.patch"
+          cmake -S "rnp-v${RNP_VERSION}" -B rnp-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_SHARED_LIBS=ON -DCRYPTO_BACKEND=openssl \
+            -DBUILD_TESTING=OFF -DENABLE_DOC=OFF
+          cmake --build rnp-build --parallel
+          sudo cmake --install rnp-build
+          sudo ldconfig
+          pkg-config --modversion librnp
       - uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -184,15 +202,41 @@ jobs:
           $root = (Get-ChildItem 'C:\Program Files\OpenSSL*' -Directory | Select-Object -First 1).FullName
           if (-not $root) { throw "OpenSSL was not installed" }
           "OPENSSL_ROOT_DIR=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build RNP and Argon2
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          & "$vcpkg\vcpkg.exe" install --triplet x64-windows argon2 json-c bzip2 zlib getopt dirent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Invoke-WebRequest -Uri "https://github.com/rnpgp/rnp/releases/download/v$env:RNP_VERSION/rnp-v$env:RNP_VERSION.tar.gz" -OutFile rnp.tar.gz
+          $hash = (Get-FileHash rnp.tar.gz -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:RNP_SHA256) { throw "rnp.tar.gz checksum $hash does not match" }
+          tar xzf rnp.tar.gz
+          git apply --ignore-whitespace --directory="rnp-v$env:RNP_VERSION" packaging/arch/rnp/botan-3.14-cstring.patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $rnp = Join-Path $env:RUNNER_TEMP 'rnp'
+          cmake -S "rnp-v$env:RNP_VERSION" -B rnp-build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkg\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DCMAKE_INSTALL_PREFIX="$rnp" -DBUILD_SHARED_LIBS=ON -DCRYPTO_BACKEND=openssl `
+            -DOPENSSL_ROOT_DIR="$env:OPENSSL_ROOT_DIR" -DBUILD_TESTING=OFF -DENABLE_DOC=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build rnp-build --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install rnp-build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RNP_ROOT=$rnp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_BIN=$vcpkg\installed\x64-windows\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build and test
         shell: pwsh
         run: |
           cmake -S shadowcypher-qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON `
-            -DSHADOWCYPHER_GUARD=OFF -DOPENSSL_ROOT_DIR="$env:OPENSSL_ROOT_DIR"
+            -DSHADOWCYPHER_GUARD=OFF -DOPENSSL_ROOT_DIR="$env:OPENSSL_ROOT_DIR" `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_PREFIX_PATH="$env:RNP_ROOT"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:OPENSSL_ROOT_DIR\bin;$env:PATH"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:OPENSSL_ROOT_DIR\bin;$env:RNP_ROOT\bin;$env:VCPKG_BIN;$env:PATH"
           ctest --test-dir build --output-on-failure
           if ($LASTEXITCODE) {
             # ctest shows only a crash report; run each failed suite again so
@@ -222,6 +266,13 @@ jobs:
           & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw @exes
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libssl-3-x64.dll", "$env:OPENSSL_ROOT_DIR\bin\libcrypto-3-x64.dll" stage\bin\
+          # End-to-end encryption: RNP and what it and Argon2 link to.
+          Copy-Item "$env:RNP_ROOT\bin\*.dll" stage\bin\
+          # vcpkg's bin holds only what this build installed: Argon2, json-c, bzip2, zlib, getopt.
+          Get-ChildItem "$env:VCPKG_BIN\*.dll" | ForEach-Object { Write-Host "  + $($_.Name)"; Copy-Item $_.FullName stage\bin\ }
+          foreach ($d in 'argon2.dll','json-c.dll') {
+            if (-not (Test-Path "stage\bin\$d")) { throw "missing $d from vcpkg" }
+          }
           Copy-Item LICENSE stage\LICENSE.txt
           Get-ChildItem -Recurse stage | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
       - name: Start it
@@ -259,10 +310,11 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'sc-install'
           $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
-          foreach ($f in 'bin\shadowcypher.exe','bin\shadowcypher-daemon.exe','bin\Qt6Core.dll','bin\libssl-3-x64.dll','share\shadowcypher\missions') {
+          foreach ($f in 'bin\shadowcypher.exe','bin\shadowcypher-daemon.exe','bin\Qt6Core.dll','bin\libssl-3-x64.dll','bin\argon2.dll','bin\json-c.dll','share\shadowcypher\missions') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }
-          Write-Host "Installed into $dir with the app, its daemon, Qt, OpenSSL and the missions."
+          if (-not (Get-ChildItem (Join-Path $dir 'bin') -Filter '*rnp*.dll')) { throw "missing after install: RNP's DLL" }
+          Write-Host "Installed into $dir with the app, its daemon, Qt, OpenSSL, RNP, Argon2 and the missions."
       - uses: actions/upload-artifact@v4
         with:
           name: windows

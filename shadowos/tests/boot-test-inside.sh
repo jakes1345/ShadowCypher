@@ -122,7 +122,9 @@ expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c har
 # updated again, and one copied in beside the packaged one hides it.
 echo
 echo "ShadowOS is made of its own packages:"
-ours=$(pacman -Qq 2> /dev/null | grep -xE 'shadowos-.+|shadowcypher')
+# rnp is the OpenPGP library shadowcypher needs, which Arch does not package;
+# packaging/arch builds it with the rest.
+ours=$(pacman -Qq 2> /dev/null | grep -xE 'shadowos-.+|shadowcypher|rnp')
 expect "pacman knows them: the base, the tools, the app, the keyring and the list of mirrors" \
     "$(grep -xE 'shadowos-(base|tools|keyring|mirrorlist)|shadowcypher' <<< "$ours" | sort | paste -sd' ')" \
     "shadowcypher shadowos-base shadowos-keyring shadowos-mirrorlist shadowos-tools"
