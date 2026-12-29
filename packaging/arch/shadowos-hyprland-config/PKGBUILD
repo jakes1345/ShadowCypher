@@ -66,9 +66,8 @@ package() {
     local f
 
     # The desktop configuration and the shell profile, for accounts created
-    # from now on. The rest of the ISO's /etc/skel stays out: the browser
-    # profile belongs to shadowos-firefox-config (two packages cannot own one
-    # file), and .ssh is the live user's.
+    # from now on. The rest of the ISO's /etc/skel stays out: .ssh is the live
+    # user's.
     install -d "$pkgdir/etc/skel"
     cp -r "$AIROOTFS/etc/skel/.config" "$pkgdir/etc/skel/.config"
     install -m644 "$AIROOTFS/etc/skel/.zshrc" "$pkgdir/etc/skel/.zshrc"

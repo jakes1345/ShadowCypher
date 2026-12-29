@@ -42,7 +42,7 @@ root=$here/../profile/airootfs
 CONFIG=$root/etc/dnscrypt-proxy/dnscrypt-proxy.toml
 RESOLV=$root/etc/resolv.conf
 RESOLVCONF=$root/etc/resolvconf.conf
-BROWSER=$root/etc/skel/.librewolf/shadow.default/user.js
+BROWSER=$root/etc/librewolf/defaults/pref/shadowos.js
 SETUP=$root/usr/local/bin/shadowos-setup
 
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo $0" >&2; exit 2; }
@@ -123,7 +123,7 @@ check "in a file resolvconf takes for its own"                "$(head -n 1 "$RES
 # given a resolver that is not there, it finds no name at all; told to try it
 # first (2), it goes around this resolver, and around Tor in privacy mode.
 check "and LibreWolf leaves its lookups to the machine (network.trr.mode 5)" \
-    "$(sed -n 's/^user_pref("network\.trr\.mode", *\([0-9]*\));.*/\1/p' "$BROWSER" 2> /dev/null | paste -sd' ')" 5
+    "$(sed -n 's/^pref("network\.trr\.mode", *\([0-9]*\));.*/\1/p' "$BROWSER" 2> /dev/null | paste -sd' ')" 5
 
 # ── The choices in shadowos-setup ────────────────────────────────────────────
 # shadowos-setup writes the resolvers somebody chooses into the file. It is run

@@ -18,6 +18,7 @@
 #
 #   - pacman finished, and has nothing left to do;
 #   - ShadowOS's packages are the ones built from this checkout;
+#   - the browser the account had been using has ShadowOS's settings;
 #   - both kernels have a boot image to start with.
 set -uo pipefail
 # Nothing here may wait for a key: no pagers, and no colours for a log.
@@ -81,6 +82,20 @@ if [[ -z $signer ]] || ! pacman-key --add "$repo/test-key.asc" >> "$here/key.log
     bad "pacman can be told to trust the test's key" "$(tail -n 6 "$here/key.log")"
     finish
 fi
+
+# ── The account's browser, before the update ─────────────────────────────────
+# It has been used, with a page visited and a setting changed. It is started as the
+# launcher does it, here and after the update: the older image has an AppArmor
+# profile that does not let it start by its name. An update removes that file, and
+# the kernel forgets the profile at the next start. install-test-installed.sh,
+# which runs then, starts it by its name.
+# shellcheck source=shadowos/tests/ask-browser.sh
+. "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.install-test.browser"
+browser_program=/usr/lib/librewolf/librewolf
+its_profile="return Services.dirsvc.get('ProfD', Ci.nsIFile).path"
+browser_visits "$username" visited > /dev/null
+profile=$(ask_browser "$username" "Services.prefs.setIntPref('network.http.referer.XOriginPolicy', 1); $its_profile")
+echo "        the account's browser keeps its things in $profile"
 
 # ── The update ───────────────────────────────────────────────────────────────
 # script gives shadow-update the terminal that sudo and pacman ask on, and
@@ -165,6 +180,16 @@ while IFS= read -r file; do
 done < <(find /etc -xdev \( -name '*.pacnew' -o -name '*.pacsave' \) 2> /dev/null | sort)
 expect "none of ShadowOS's settings is left for somebody to merge" "${ours# }" ""
 [[ -z $others ]] || echo "        left by other packages:$others"
+
+# The browser of an account that was there before: what ShadowOS sets reaches it,
+# in the profile it has, and what was set in it by hand stays.
+expect "the update has taken nothing out of the account's browser" "$(browser_remembers "$username" visited)" "there there"
+expect "which forgets the history from now on, and keeps the bookmark" "$(browser_remembers "$username" visited)" "gone there"
+# shellcheck disable=SC2086
+expect "ShadowOS's settings are in force in the account's browser, but for the one changed in it" \
+    "$(browser_settings "$username" $browser_ours)" "$(sed 's/ 2 5 / 1 5 /' <<< "$browser_ours_are")"
+expect "which still has the profile it had"                "$(ask_browser "$username" "$its_profile")" "$profile"
+ask_browser "$username" "Services.prefs.clearUserPref('network.http.referer.XOriginPolicy'); return 'done'" > /dev/null
 
 for kernel in linux-hardened linux; do
     release=$(pacman -Qlq "$kernel" 2> /dev/null | sed -n "s|^/usr/lib/modules/\([^/]*\)/vmlinuz\$|\1|p")

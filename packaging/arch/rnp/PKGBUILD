@@ -32,10 +32,18 @@ prepare() {
 }
 
 build() {
+    # The folder this is built in must not be part of the package: it has a new
+    # name each time, and would make each build a new version. RNP's messages
+    # name the source file they come from, and it cuts the folder off by its
+    # length (SOURCE_PATH_SIZE). Without the folder there is nothing to cut off,
+    # which is what RNP takes for granted when that is not set.
+    local relative="-ffile-prefix-map=$srcdir/rnp-v$pkgver/= -USOURCE_PATH_SIZE"
+    export CFLAGS+=" $relative" CXXFLAGS+=" $relative"
     cmake -S "rnp-v$pkgver" -B build -G Ninja \
         -DCMAKE_BUILD_TYPE=None \
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_SKIP_RPATH=ON \
         -DBUILD_SHARED_LIBS=ON \
         -DCRYPTO_BACKEND=botan3 \
         -DBUILD_TESTING=OFF \

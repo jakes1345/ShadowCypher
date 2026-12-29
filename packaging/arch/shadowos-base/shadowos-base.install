@@ -79,6 +79,10 @@ post_upgrade() {
 }
 
 pre_remove() {
+    # Nothing would bring it up to date any more. LibreWolf goes back to its own.
+    if grep -qs '^// Written by ShadowOS' /etc/librewolf/librewolf.cfg; then
+        rm -f /etc/librewolf/librewolf.cfg
+    fi
     if [[ -L /etc/os-release && $(readlink /etc/os-release) == ../usr/share/shadowos/os-release ]]; then
         ln -sfn ../usr/lib/os-release /etc/os-release
     fi

@@ -260,6 +260,67 @@ check "next to an edited file it stays"                  "$(has etc/conf.d/edite
 check "and next to a file ShadowOS never had"            "$(has etc/conf.d/own.conf.pacnew)" "Arch's"
 check "the files in use stay as they are"                "$(state | grep -v pacnew)" "$before"
 
+# ── The browser ──────────────────────────────────────────────────────────────
+# LibreWolf reads /etc/librewolf/defaults/pref, and after it its own
+# configuration, which sets some of the same settings again. This is that
+# configuration, made up; the boot test reads what is in force in the real one.
+echo "The browser's settings, on a machine whose accounts got a copy that was never read"
+theirs=usr/lib/librewolf/librewolf.cfg cfg=etc/librewolf/librewolf.cfg prefs=etc/librewolf/defaults/pref/shadowos.js
+old=etc/skel/.librewolf/shadow.default/user.js
+mkdir -p "$root/usr/lib/librewolf" "$image/etc/librewolf/defaults/pref" "$root/${old%/*}" "$root/home/someone/.librewolf/shadow.default"
+echo 'user_pref("geo.enabled", false);' | tee "$root/$old" > "$root/home/someone/.librewolf/shadow.default/user.js"
+echo "file:$(sum < "$root/$old") $old" >> "$root/var/lib/shadowos/image-settings"
+librewolf() {
+    cat <<LW
+/* LibreWolf's settings, release $1 */
+defaultPref("privacy.resistFingerprinting", true);
+defaultPref("privacy.resistFingerprinting.letterboxing", false);
+pref("webgl.disabled", false); // some reason
+lockPref("network.trr.mode", 5);
+defaultPref(
+  "a.long.one",
+  "webgl.disabled"
+);
+defaultPref("webgl.disabled.not", false);
+LW
+}
+librewolf 1 > "$root/$theirs"
+cp "$profile/$prefs" "$image/$prefs"
+update
+check "ends well" "$status" 0
+check "the settings are there for every account"         "$(cmp -s "$root/$prefs" "$profile/$prefs" && echo same)" same
+check "LibreWolf's own configuration sets none of them again, and has all the rest" \
+    "$(grep -v '^// ' "$root/$cfg")" "$(librewolf 1 | grep -vE '^(defaultPref|pref)\("(privacy\.resistFingerprinting\.letterboxing|webgl\.disabled)",')"
+check "everybody can read it"                            "$(stat -c %a "$root/$cfg")" 644
+check "new accounts get no copy any more"                "$([[ -e $root/etc/skel/.librewolf ]] && echo there)" ""
+check "and nothing in a home directory is touched"       "$(has home/someone/.librewolf/shadow.default/user.js)" 'user_pref("geo.enabled", false);'
+before=$(state)
+update
+check "the same update again says nothing"               "$said" ""
+check "and changes nothing"                              "$(state)" "$before"
+librewolf 2 > "$root/$theirs"
+update
+check "a new LibreWolf's configuration is taken over"    "$(grep -c 'release 2' "$root/$cfg") $(grep -c '"webgl.disabled", false' "$root/$cfg")" "1 0"
+check "which there is nothing to say about"              "$said" ""
+echo 'pref("a.long.one", "mine");' >> "$root/$prefs"
+update
+check "a setting somebody added to the file stays"       "$(tail -n 1 "$root/$prefs")" 'pref("a.long.one", "mine");'
+: > "$root/$prefs"
+update
+check "with that file emptied, LibreWolf's configuration is all there" \
+    "$(grep -v '^// ' "$root/$cfg")" "$(librewolf 2)"
+mv "$root/$theirs" "$work/librewolf.cfg"
+update
+check "without LibreWolf there is no configuration for it" "$(has "$cfg")" "(nothing)"
+mv "$work/librewolf.cfg" "$root/$theirs"
+echo '// my own' > "$root/$cfg"
+update
+check "one that somebody wrote stays as it is"           "$(has "$cfg")" "// my own"
+unlink "$root/$cfg"
+unlink "$root/$prefs"
+update
+check "without ShadowOS's settings, LibreWolf's configuration is LibreWolf's" "$(has "$cfg")" "(nothing)"
+
 # ── A machine that was not installed from the image ──────────────────────────
 echo "A machine that was not installed from the image"
 root=$work/other

@@ -367,7 +367,13 @@ jobs:
               pacman-key --init
               pacman-key --populate archlinux
               echo "Server = https://archive.archlinux.org/repos/$OLDER_DAY/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
-              pacman -Syyuu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+              # The Archive is one server, and pacman gives up everything when it
+              # stalls on one file. A new try fetches only what is still missing.
+              for try in 1 2 3 4 5; do
+                pacman -Syyuu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols && break
+                (( try < 5 ))
+                sleep $(( 15 * try ))
+              done
               useradd -m builder
               echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
               cd /build/shadowos

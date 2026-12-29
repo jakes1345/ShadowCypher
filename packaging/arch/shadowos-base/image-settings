@@ -28,6 +28,9 @@
 # machine from before there was a record goes by image.before: the versions that
 # the images until then had.
 #
+# The browser's settings are among them, in /etc/librewolf. LibreWolf's own
+# configuration would undo some, so it gets one that does not; see below.
+#
 # On any other machine it does nothing. A machine is one from the image if it
 # has the desktop's configuration in /etc/shadowos/desktop, which is also how
 # shadowos-session-start tells.
@@ -236,6 +239,39 @@ for path in "${!gone[@]}"; do
         yours+=("/$path")
     fi
 done
+
+# ── The browser ──────────────────────────────────────────────────────────────
+# LibreWolf takes the settings in /etc/librewolf/defaults/pref for every account,
+# and then reads its own configuration, which sets some of the same ones again.
+# So it gets that configuration without those: it reads librewolf.cfg from
+# /etc/librewolf if there is one, instead of the one it came with. This is
+# written anew when either of the two has changed; pacman runs this for each new
+# LibreWolf too.
+browser_prefs=$root/etc/librewolf/defaults/pref/shadowos.js
+browser_theirs=$root/usr/lib/librewolf/librewolf.cfg
+browser_cfg=$root/etc/librewolf/librewolf.cfg
+browser_mark='// Written by ShadowOS (/usr/lib/shadowos/image-settings), again at every update.'
+if [[ -e $browser_cfg || -L $browser_cfg ]] && ! grep -qxF "$browser_mark" "$browser_cfg" 2> /dev/null; then
+    :   # somebody wrote their own
+elif [[ -f $browser_prefs && -f $browser_theirs ]]; then
+    if {
+        echo "$browser_mark"
+        echo "// It is LibreWolf's librewolf.cfg, without the settings that are in"
+        echo "// /etc/librewolf/defaults/pref/shadowos.js."
+        awk -F'"' '
+            !theirs { if (/^pref\("/) ours[$2]; next }
+            /^(defaultPref|pref)\("[^"]+",.*\);/ && ($2 in ours) { next }
+            { print }
+        ' "$browser_prefs" theirs=1 "$browser_theirs"
+    } > "$next"; then
+        cmp -s "$next" "$browser_cfg" ||
+            { install -m 644 "$next" "$browser_cfg.new" && mv -T "$browser_cfg.new" "$browser_cfg"; } || failed+=("$browser_cfg")
+    else
+        failed+=("$browser_cfg")
+    fi
+elif [[ -e $browser_cfg ]]; then
+    rm -f "$browser_cfg" || failed+=("$browser_cfg")
+fi
 
 # ── The record, and what there is to say ─────────────────────────────────────
 if [[ -s $next.record ]]; then

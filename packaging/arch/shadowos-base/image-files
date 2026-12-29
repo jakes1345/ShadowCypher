@@ -51,9 +51,10 @@ carry etc/systemd/user/graphical-session.target.wants/shadowcypher-daemon.servic
 carry etc/systemd/zram-generator.conf
 carry etc/usbguard/usbguard-daemon.conf
 
+# ── The browser, for every account ──
+carry etc/librewolf/defaults/pref/shadowos.js
+
 # ── For accounts made from now on ──
-carry etc/skel/.librewolf/profiles.ini
-carry etc/skel/.librewolf/shadow.default/user.js
 carry etc/skel/.ssh/authorized_keys
 
 # ── The installer writes these for the machine ──
