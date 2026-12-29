@@ -1,6 +1,8 @@
 #include "MailPage.h"
 #include "../theme.h"
 #include "../api/ApiClient.h"
+#include "../crypto/IdentitySession.h"
+#include "../widgets/UnlockKeyDialog.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -544,16 +546,32 @@ void MailPage::onMessageClicked(QListWidgetItem* item)
         if (id != m_openId) return;   // the user opened another message meanwhile
         if (!ok) { showMessage(msg, QString("Couldn't load this message (HTTP %1).").arg(status)); return; }
         const QJsonObject full = doc.object();
-        if (!full.value("body_pgp").toString().isEmpty()) {
-            // Sealed to the account's identity key, which only the web app unlocks.
-            showMessage(msg, QStringLiteral(
-                "This message is end-to-end encrypted to your identity key.\n\n"
-                "Open it at https://shadowcypher.site/app, where your key is unlocked with your password."));
-            return;
+        QString bodyText = full.value("body_text").toString();
+        QString bodyHtml = full.value("body_html").toString();
+        const QString sealed = full.value("body_pgp").toString();
+        if (!sealed.isEmpty()) {
+            // Sealed to this account's identity key (mail_crypto.ts); only the unlocked key opens it.
+            if (!UnlockKeyDialog::ensureUnlocked(this, "This message is end-to-end encrypted to your key.")) {
+                if (id == m_openId)
+                    showMessage(msg, QStringLiteral("This message is encrypted to your key. Open it again and enter "
+                                                    "your password to unlock your key and read it."));
+                return;
+            }
+            if (id != m_openId) return;
+            QString err;
+            const auto opened = IdentitySession::instance()->key()->openMail(sealed, &err);
+            if (!opened) {
+                showMessage(msg, QStringLiteral("This message is encrypted to a key this session does not hold, "
+                                                "so it cannot be opened here."));
+                return;
+            }
+            bodyText = opened->text.value_or(QString());
+            bodyHtml = opened->html.value_or(QString());
         }
-        QString text = full.value("body_text").toString();
-        if (text.isEmpty() && !full.value("body_html").toString().isEmpty())
-            text = QTextDocumentFragment::fromHtml(full.value("body_html").toString()).toPlainText();
+        QString text = bodyText;
+        // HTML is shown as plain text: no remote content, no scripts.
+        if (text.isEmpty() && !bodyHtml.isEmpty())
+            text = QTextDocumentFragment::fromHtml(bodyHtml).toPlainText();
         showMessage(msg, text.isEmpty() ? QStringLiteral("(empty message)") : text);
     });
 }

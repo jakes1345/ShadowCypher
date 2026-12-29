@@ -1,7 +1,8 @@
 /**
  * End-to-end encrypted chat: what the server checks.
  *
- * The server never sees chat keys. In a DM or a team room, the web app
+ * The server never sees chat keys. In a DM or a team room, the web app (and
+ * the desktop app, shadowcypher-qt/src/crypto/ChatE2ee.h)
  * encrypts each message to every member's OpenPGP identity key (the same key
  * Shadow Mail uses, unlocked only on the user's device) and signs it with the
  * sender's key. The server stores and relays the result as an envelope:
@@ -12,8 +13,8 @@
  *   - checks the shape of what it stores (classifyContent);
  *   - lists a room's members and their public keys (GET /v1/chat/keys);
  *   - refuses unencrypted messages in a DM or team room whose members all
- *     have keys (e2eeRequired), so a client that can't encrypt (the desktop
- *     app, an old cached web app) can't quietly send plaintext there.
+ *     have keys (e2eeRequired), so a client that can't encrypt (an old
+ *     cached web app or desktop build) can't quietly send plaintext there.
  *
  * #global and public rooms are open to anyone signed in, so end-to-end
  * encryption there would protect nothing; their messages are plain text, or

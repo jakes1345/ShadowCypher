@@ -29,14 +29,11 @@ private slots:
     }
 
     void recognisesEndToEndEnvelopes() {
-        // What the web app sends in a DM or team room (www/js/chat-e2ee.js).
+        // What the web app sends in a DM or team room (www/js/chat-e2ee.js) is not a
+        // room-password envelope; crypto/ChatE2ee.h opens it.
         const QString e2ee = R"({"v":2,"pgp":"wcBMA0xvc2VkIG1lc3NhZ2U="})";
-        QVERIFY(chatcrypto::isIdentityEncrypted(e2ee));
         QVERIFY(!chatcrypto::isEncrypted(e2ee));
         QVERIFY(!chatcrypto::decrypt(chatcrypto::deriveKey("correct horse"), e2ee).has_value());
-        QVERIFY(!chatcrypto::isIdentityEncrypted("plain text"));
-        QVERIFY(!chatcrypto::isIdentityEncrypted(R"({"v":1,"ct":"QUJD","nonce":"QUJD"})"));
-        QVERIFY(!chatcrypto::isIdentityEncrypted(R"({"v":2,"pgp":""})"));
     }
     void wrongPasswordOrDamageFails() {
         const QString web = R"({"v":1,"ct":"S5enBiRr19pvTQUmtscQSYXaqlV3WMzCP7Nm/eJCLK+UV4JEpeQ=","nonce":"AQIDBAUGBwgJCgsM"})";

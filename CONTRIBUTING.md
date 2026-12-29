@@ -118,7 +118,7 @@ What else did you try? Why isn't it sufficient?
 
 ### Prerequisites
 
-- **Desktop app:** CMake 3.16+, a C++17 compiler, Qt 6 (`qt6-base`, `qt6-websockets`; `qt6-wayland` on Wayland), OpenSSL, Ninja or make
+- **Desktop app:** CMake 3.16+, a C++17 compiler, Qt 6 (`qt6-base`, `qt6-websockets`; `qt6-wayland` on Wayland), OpenSSL, RNP 0.17+ (`rnp` on Arch, `librnp-dev` on Debian/Ubuntu) and libargon2 (`argon2`, `libargon2-dev`), Ninja or make
 - **API:** Node.js 20+ and npm
 - **ShadowOS:** an Arch host with `archiso`, or Docker
 - **Android:** Android Studio or the Android SDK with JDK 17

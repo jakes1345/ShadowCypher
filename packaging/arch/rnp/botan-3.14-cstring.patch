@@ -1,0 +1,14 @@
+Build with Botan 3.14, which no longer pulls <cstring> in through its
+headers. The mem.cpp part of upstream commit ba8df120 ("Fix build with
+Botan head and typos warnings"), which is not in a release yet.
+
+--- a/src/lib/crypto/mem.cpp
++++ b/src/lib/crypto/mem.cpp
+@@ -25,6 +25,7 @@
+  */
+ 
+ #include <cstdio>
++#include <cstring>
+ #include "mem.h"
+ #include "logging.h"
+ #include <botan/ffi.h>

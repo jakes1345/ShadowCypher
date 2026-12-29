@@ -88,7 +88,7 @@ import { listEvents, createEvent, updateEvent, deleteEvent } from "./calendar";
 import { getInbox, getMailCount, getMail, markRead, deleteMail, sendOutbound, replyMail, storeInboundMail } from "./mail";
 export { ChatRoom } from "./chat_do";
 import { dbSelect, findAuthUserByEmail } from "./supabase";
-import { getKdfParams, lookupIdentity, getMyIdentity, saveMyIdentity } from "./identity";
+import { getKdfParams, lookupIdentity, getMyIdentity, saveMyIdentity, getMyLockedKey } from "./identity";
 import { neonFindUserByKey, neonRotateKey, neonRevokeKey, neonRegisterUser } from "./neon";
 import { eraseUser, ErasureError } from "./erasure";
 import { purgeExpiredScans } from "./retention";
@@ -583,6 +583,7 @@ export default {
         // Identity keys
         "GET /v1/identity/me":                getMyIdentity,
         "POST /v1/identity/me":               saveMyIdentity,
+        "POST /v1/identity/me/locked":        getMyLockedKey,
         "GET /v1/mail/inbox":                 getInbox,
         "GET /v1/mail/count":                 getMailCount,
         "POST /v1/mail/send":                 sendOutbound,
@@ -641,6 +642,9 @@ export default {
         if (routeKey === "POST /v1/files/upload" && !(await rateLimit(env.SHADOW_RL, `upload:${user.id}`, 10, 60_000)))
           return json({ error: "rate_limited" }, { status: 429 }, cors);
         if (routeKey === "POST /v1/chat/dm/open" && !(await rateLimit(env.SHADOW_RL, `dm-open:${user.id}`, 20, 60_000)))
+          return json({ error: "rate_limited" }, { status: 429 }, cors);
+        // Each try is an online password guess: keep them few.
+        if (routeKey === "POST /v1/identity/me/locked" && !(await rateLimit(env.SHADOW_RL, `identity-locked:${user.id}`, 10, 3_600_000)))
           return json({ error: "rate_limited" }, { status: 429 }, cors);
         if (routeKey === "POST /v1/identity/me" && !(await rateLimit(env.SHADOW_RL, `identity:${user.id}`, 10, 60_000)))
           return json({ error: "rate_limited" }, { status: 429 }, cors);
