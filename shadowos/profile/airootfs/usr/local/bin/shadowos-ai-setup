@@ -1,39 +1,232 @@
 #!/usr/bin/env bash
-# shadowos-ai-setup — downloads AI models that run on this machine, with Ollama.
+# shadowos-ai-setup — an AI model that runs on this machine, with Ollama.
 #
-#   shadowos-ai-setup                 the three ShadowOS suggests, 14 GB in all
-#   shadowos-ai-setup mistral:7b ...  only the ones you name (ollama.com/library)
+#   shadowos-ai-setup             look at this PC, name the model that suits it,
+#                                 ask, and download it
+#   shadowos-ai-setup --show      only look, and say which one it would be
+#   shadowos-ai-setup --yes       download it without asking
+#   shadowos-ai-setup NAME ...    the models you name (ollama.com/library)
+#   shadowos-ai-setup --off       switch AI off; the models stay
+#   shadowos-ai-setup --remove    switch AI off and delete the models
 #
-# Nothing is downloaded before somebody runs this. Run again, it downloads
-# what is missing and carries on with what was interrupted. Ollama is started,
-# and starts with the machine from then on; it answers this machine only.
+# AI is off, and nothing is downloaded, until somebody runs this. Run again, it
+# carries on with a download that was interrupted. Ollama then starts with the
+# machine; it answers this machine only.
 set -uo pipefail
+export LC_ALL=C
 
-SUGGESTED=(deepseek-r1:8b qwen2.5-coder:7b mistral:7b)
 API=http://127.0.0.1:11434
+
+# The models it picks from, the best one first. Each is from the company that
+# made it, under the Apache 2.0 licence, and small enough for a PC at home.
+#   name | what it is | download in MB | MiB it takes while it runs, measured
+#   with Ollama's 4096-token context | is a processor alone fast enough for it
+MODELS=(
+    "gemma4:12b|Google's Gemma 4 12B|8010|7560|no"
+    "qwen3.5:9b|Alibaba's Qwen3.5 9B|6590|5670|no"
+    "qwen3.5:4b|Alibaba's Qwen3.5 4B|3390|3360|yes"
+    "qwen3.5:2b|Alibaba's Qwen3.5 2B|2740|2590|yes"
+)
+DESKTOP=1024    # MiB of a graphics card that the desktop and the browser use
+SYSTEM=3072     # MiB of the PC's memory that everything else needs
 
 GREEN=$'\033[1;32m'; RED=$'\033[1;31m'; BOLD=$'\033[1m'; RESET=$'\033[0m'
 [[ -t 1 ]] || GREEN="" RED="" BOLD="" RESET=""
-die() { echo "${RED}✗${RESET} $*" >&2; exit 1; }
+ok()  { echo "${GREEN}✓${RESET} $*"; }
+bad() { echo "${RED}✗${RESET} $*"; }
+die() { bad "$*" >&2; exit 1; }
 
-case "${1:-}" in
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    -*) die "unknown option: $1 (see --help)" ;;
-esac
+todo=setup yes=()
+while [[ ${1:-} == -* ]]; do
+    case $1 in
+        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -y|--yes) yes=(--yes) ;;
+        --show|--off|--remove) todo=${1#--} ;;
+        *) die "unknown option: $1 (see --help)" ;;
+    esac
+    shift
+done
+[[ $todo == setup || $# -eq 0 ]] || die "--$todo takes no names (see --help)"
 for model in "$@"; do
     [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*$ ]] || die "not the name of a model: $model"
 done
+command -v ollama > /dev/null || die "Ollama is not installed: sudo pacman -S ollama ollama-vulkan"
 
-[[ -e /etc/shadowos/live-iso ]] \
-    && die "Not on the live system: it keeps everything in memory, and the models are several gigabytes. Install ShadowOS first."
-command -v ollama > /dev/null || die "Ollama is not installed: sudo pacman -S ollama"
-[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+# agreed <question> <what Enter means: yes or no>
+agreed() {
+    local answer hint="Y/n"
+    (( ${#yes[@]} )) && return 0
+    [[ $2 == yes ]] || hint="y/N"
+    [[ -t 0 ]] || die "Nothing was changed: there is nobody here to ask. With --yes it does not ask."
+    read -rp "$1 [$hint] " answer
+    case ${answer,,} in
+        y|yes) return 0 ;;
+        "") [[ $2 == yes ]] ;;
+        *) return 1 ;;
+    esac
+}
+gb() { awk -v mb="$1" 'BEGIN { printf "%.1f GB", mb / 1000 }'; }
+
+# ── Off, and gone ────────────────────────────────────────────────────────────
+if [[ $todo == off || $todo == remove ]]; then
+    [[ $EUID -eq 0 ]] || exec sudo "$0" "${yes[@]}" "--$todo"
+    if [[ $todo == remove ]]; then
+        # Where Ollama keeps them, also if somebody moved it.
+        store=$(systemctl show -p Environment --value ollama.service | tr ' ' '\n' | sed -n 's/^OLLAMA_MODELS=//p' | tail -n 1)
+        store=${store:-/var/lib/ollama}
+        size=$(du -sc -B 1000000 "$store/blobs" "$store/manifests" 2> /dev/null | awk 'END { print $1 + 0 }')
+        agreed "Delete every AI model on this PC ($(gb "$size"))?" no || { echo "Nothing was changed."; exit 1; }
+    fi
+    systemctl disable --now ollama.service || die "Ollama could not be stopped: systemctl status ollama"
+    if [[ $todo == remove ]]; then
+        rm -rf -- "${store:?}/blobs" "${store:?}/manifests" || die "Not all models could be deleted: $store"
+        ok "AI is off and its models are deleted"
+        echo "Ollama itself is still installed. To remove that too: sudo pacman -Rns ollama-vulkan ollama"
+    else
+        ok "AI is off; the models are still here (shadowos-ai-setup --remove deletes them)"
+    fi
+    exit 0
+fi
+
+# ── What this PC has ─────────────────────────────────────────────────────────
+# Ollama itself says which graphics cards it can work with and how much memory
+# they have. It is started for a moment, on a port and in a directory of its
+# own, and reports before it does anything else.
+#   card, card_mib   the card with the most memory; empty and 0 without one
+#   built_in         graphics that are part of the processor. They have no
+#                    memory of their own, and Ollama leaves them alone.
+card="" card_mib=0 built_in=""
+ask_ollama() {
+    local dir pid line name size reported as=()
+    dir=$(mktemp -d) || return 1
+    if (( EUID == 0 )) && id ollama > /dev/null 2>&1; then
+        chown ollama: "$dir"
+        as=(setpriv --reuid ollama --regid ollama --init-groups)
+    fi
+    "${as[@]}" env HOME="$dir" OLLAMA_MODELS="$dir/models" OLLAMA_HOST=127.0.0.1:0 OLLAMA_NO_CLOUD=1 \
+        ollama serve > "$dir/log" 2>&1 &
+    pid=$!
+    for _ in $(seq 1 300); do
+        grep -q 'msg="vram-based default context"' "$dir/log" && break
+        kill -0 "$pid" 2> /dev/null || break
+        sleep 0.1
+    done
+    kill "$pid" 2> /dev/null
+    wait "$pid" 2> /dev/null
+    while read -r line; do
+        name=$(sed -nE 's/.* description=("([^"]*)"|([^ ]*)).*/\2\3/p' <<< "$line")
+        name=${name%% (*}   # what follows is the driver's own name for it
+        if [[ $line == *'msg="dropping integrated GPU'* ]]; then
+            built_in=$name
+        elif [[ $line == *'msg="inference compute"'* && $line == *' type=discrete '* ]]; then
+            size=$(sed -nE 's/.* total="([0-9.]+) ([MG])iB".*/\1 \2/p' <<< "$line" | awk '{ printf "%d", $1 * ($2 == "G" ? 1024 : 1) }')
+            (( ${size:-0} > card_mib )) && card=$name card_mib=$size
+        fi
+    done < "$dir/log"
+    grep -q 'msg="inference compute"' "$dir/log"
+    reported=$?
+    rm -rf -- "${dir:?}"
+    return "$reported"
+}
+
+look() {
+    cpu=$(sed -nE 's/^model name\s*: //p' /proc/cpuinfo | head -n 1)
+    cores=$(lscpu -p=CORE,SOCKET 2> /dev/null | grep -v '^#' | sort -u | wc -l)
+    ram_mib=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+    disk_mb=$(df --output=avail -B 1000000 /var/lib | tail -n 1)
+    ask_ollama || bad "Ollama did not say what it can work with here; this goes by the processor and the memory."
+}
+
+# whole <MiB>: gigabytes as they are sold. A PC reports a little less.
+whole() { echo "$(( ($1 + 1023) / 1024 )) GB"; }
+
+# choose: the first model on the list that this PC is right for.
+#   pick, what, download   its fields
+#   where                  card, or cpu
+choose() {
+    local row takes on_cpu
+    for row in "${MODELS[@]}"; do
+        IFS='|' read -r pick what download takes on_cpu <<< "$row"
+        where=card
+        (( card_mib >= takes + DESKTOP )) && return 0
+        where=cpu
+        [[ $on_cpu == yes ]] && (( ram_mib >= takes + SYSTEM )) && return 0
+    done
+    pick=""
+    return 1
+}
+
+# Ollama can do without its part for graphics cards, and an installation from
+# before the image had it does. That matters if there is a card.
+lacks_card_support() {
+    local part
+    for part in vulkan cuda rocm; do
+        compgen -G "/usr/lib/ollama/$part*" > /dev/null && return 1
+    done
+    grep -qsxE '0x(1002|10de|8086)' /sys/class/drm/card*/device/vendor
+}
+
+show() {
+    local others="" row name size
+    echo "${BOLD}This PC${RESET}"
+    if [[ -n $card ]]; then echo "  Graphics card  $card, $(whole "$card_mib")"
+    elif lacks_card_support; then echo "  Graphics card  unknown: Ollama's part for them is missing (ollama-vulkan)"
+    elif [[ -n $built_in ]]; then echo "  Graphics card  none of its own ($built_in is part of the processor)"
+    else echo "  Graphics card  none that Ollama can use"
+    fi
+    echo "  Processor      ${cpu:-unknown}, $cores core$( (( cores == 1 )) || echo s)"
+    echo "  Memory         $(whole "$ram_mib")"
+    echo "  Free space     $(gb "$disk_mb")"
+    echo
+    if ! choose; then
+        echo "That is too little memory for a model worth having."
+        return 1
+    fi
+    echo "${BOLD}The model for it${RESET}"
+    echo "  $pick, $what, $(gb "$download") to download"
+    if [[ $where == card ]]; then echo "  It fits on the graphics card, which makes it fast."
+    elif [[ -n $card ]]; then echo "  Too big for the card alone: the processor does the rest."
+    else echo "  It runs on the processor, and is small so that you do not wait long."
+    fi
+    for row in "${MODELS[@]}"; do
+        IFS='|' read -r name _ size _ <<< "$row"
+        [[ $name == "$pick" ]] || others+="${others:+, }$name ($(gb "$size"))"
+    done
+    echo "  Or name another: $others"
+}
+
+live=no
+[[ -e /etc/shadowos/live-iso ]] && live=yes
+if (( $# == 0 )); then
+    if [[ $todo == setup && $live == no ]] && lacks_card_support \
+            && agreed "Ollama's part for graphics cards is missing (ollama-vulkan, 4 MB from Arch). Install it?" yes; then
+        as_root=(sudo); (( EUID == 0 )) && as_root=()
+        "${as_root[@]}" pacman -S --needed --noconfirm ollama ollama-vulkan \
+            || bad "It was not installed; going on without. After an update it may work: shadow-update"
+    fi
+    look
+    show; fits=$?
+    [[ $todo == show ]] && exit "$fits"
+    echo
+fi
+[[ $live == yes ]] \
+    && die "Not on the live system: it keeps everything in memory, and a model is several gigabytes. Install ShadowOS first."
 
 models=("$@")
-(( $# )) || models=("${SUGGESTED[@]}")
+if (( $# == 0 )); then
+    (( fits == 0 )) || die "Nothing was downloaded. To try the smallest there is anyway: shadowos-ai-setup qwen3.5:0.8b"
+    (( disk_mb >= download + 2000 )) \
+        || die "$pick needs $(gb "$(( download + 2000 ))") of free space, and there is $(gb "$disk_mb")."
+    agreed "Download $pick?" yes || { echo "Nothing was downloaded."; exit 1; }
+    models=("$pick")
+fi
+[[ $EUID -eq 0 ]] || exec sudo "$0" "${models[@]}"
 
+# ── Getting it ───────────────────────────────────────────────────────────────
 answers() { curl -fsS -m 5 "$API/api/tags" 2> /dev/null; }
-systemctl enable --now ollama.service || die "Ollama could not be started: systemctl status ollama"
+# Restarted if it runs already: it looks for graphics cards when it starts.
+systemctl enable ollama.service && systemctl restart ollama.service \
+    || die "Ollama could not be started: systemctl status ollama"
 for _ in $(seq 1 60); do
     answers > /dev/null && break
     sleep 1
@@ -47,23 +240,50 @@ is_here() {
     jq -e --arg name "$name" 'any(.models[]?; .name == $name)' <<< "$have" > /dev/null
 }
 
+# try <model>: one real question, what it says, how fast, and on what.
+try() {
+    local reply said words share
+    reply=$(jq -nc --arg m "$1" '{model: $m, stream: false, think: false, options: {num_predict: 80},
+                prompt: "In one short sentence: what does a firewall do?"}' \
+        | curl -fsS -m 600 -H "Content-Type: application/json" -d @- "$API/api/generate" 2> /dev/null) || return 1
+    said=$(jq -r '.response | gsub("\\s+"; " ") | gsub("^ | $"; "")' <<< "$reply")
+    [[ -n $said ]] || return 1
+    # A word is about 1.3 of the pieces a model writes in.
+    words=$(jq -r '((.eval_count // 0) / ((.eval_duration // 1) / 1e9) / 1.3) | if . < 10 then . * 10 | round / 10 else round end' <<< "$reply")
+    share=$(curl -fsS -m 5 "$API/api/ps" 2> /dev/null \
+        | jq -r --arg m "$1" 'first(.models[]? | select(.name == $m or .name == $m + ":latest")) | (.size_vram / .size * 100) | round')
+    echo "  Asked what a firewall does, it says: $said"
+    case ${share:-0} in
+        0)   echo "  About $words words a second, on the processor." ;;
+        100) echo "  About $words words a second, on the graphics card." ;;
+        *)   echo "  About $words words a second, $share% of it on the graphics card and the rest on the processor." ;;
+    esac
+    if [[ $1 != qwen3.5:2b ]] && awk -v w="$words" 'BEGIN { exit !(w < 3) }'; then
+        echo "  That is slow. A smaller one is quicker: shadowos-ai-setup qwen3.5:2b"
+    fi
+}
+
 failed=()
 for model in "${models[@]}"; do
-    if is_here "$model"; then
-        echo "${GREEN}✓${RESET} $model is here already"
-        continue
+    [[ $model == */* ]] \
+        && echo "$model is not from Ollama's own library: ${model%/*} put it there, and ShadowOS has not checked it."
+    if ! is_here "$model"; then
+        echo "${BOLD}$model${RESET}"
+        if ! ollama pull "$model"; then
+            bad "$model was not downloaded"
+            failed+=("$model")
+            continue
+        fi
     fi
-    echo "${BOLD}$model${RESET}"
-    if ollama pull "$model"; then
-        echo "${GREEN}✓${RESET} $model is ready"
+    if try "$model"; then
+        ok "$model is ready"
     else
-        echo "${RED}✗${RESET} $model was not downloaded"
+        bad "$model is here and does not answer: journalctl -u ollama"
         failed+=("$model")
     fi
 done
 
-if (( ${#failed[@]} )); then
-    die "Missing: ${failed[*]}. Run this again to carry on where it stopped."
-fi
+(( ${#failed[@]} )) && die "Not ready: ${failed[*]}. Run this again to carry on where it stopped."
 echo
-echo "Ask one: SUPER + Space, or: ollama run ${models[0]}"
+echo "Ask it: SUPER + Space, or: ollama run ${models[0]}"
+echo "Switch AI off again: shadowos-ai-setup --off"

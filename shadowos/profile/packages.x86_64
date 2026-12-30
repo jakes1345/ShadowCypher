@@ -198,8 +198,10 @@ squashfs-tools
 # Browser (the default in the Hyprland config and mimeapps.list)
 librewolf
 
-# Local AI (shadowos-ai-setup pulls the models; the service is off until then)
+# Local AI (shadowos-ai-setup downloads the model; the service is off until then).
+# With ollama-vulkan it uses the graphics card, through the drivers above.
 ollama
+ollama-vulkan
 
 # Desktop integration
 gnome-keyring

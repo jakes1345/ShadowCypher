@@ -204,8 +204,8 @@ apply_ai() {
         note "running from the live USB: AI models are not downloaded here."
         return 0
     fi
-    printf "  ${S}downloading AI models with Ollama (several GB)${R}\n"
-    sudo shadowos-ai-setup && ok "local AI ready" || note "AI setup did not finish; run: sudo shadowos-ai-setup"
+    printf "  ${S}looking at this PC, then downloading the AI model that suits it${R}\n"
+    shadowos-ai-setup --yes && ok "local AI ready" || note "AI setup did not finish; run: shadowos-ai-setup"
 }
 apply_all() {
     title "Applying" "You may be asked for your password."
@@ -254,8 +254,10 @@ DNS=$(pick_one "$DNS" "${DNS_CHOICES[@]}")
 title "3/4  Apps" "Optional. Nothing here is installed unless you pick it."
 APPS=$(pick_many "$APPS" "${BUNDLES[@]}")
 
-title "4/4  Local AI" "Runs on this machine with Ollama. Nothing you type leaves it. Needs several GB."
-AI=$(yes_no "Set up local AI models?" "$AI")
+title "4/4  Local AI" "Optional, and off unless you say yes. Runs on this machine; nothing you type leaves it."
+shadowos-ai-setup --show 2>/dev/null | sed "s/^/  /"
+printf "\n"
+AI=$(yes_no "Set up local AI?" "$AI")
 
 title "Your setup"
 show

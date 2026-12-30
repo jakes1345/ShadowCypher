@@ -4,6 +4,7 @@
 #include <QScrollBar>
 #include <QKeyEvent>
 #include <QDateTime>
+#include <QStandardPaths>
 
 AiPage::AiPage(IpcClient* ipc, QWidget* parent) : QWidget(parent), m_ipc(ipc) {
     buildUi();
@@ -123,8 +124,13 @@ void AiPage::onIpcResult(int id, QJsonObject result) {
             m_modelLabel->setText("Model: " + result.value("model").toString());
     } else if (id == m_modelReqId) {
         const QString model = result.value("model").toString();
-        m_modelLabel->setText(model == "ollama-unavailable"
-            ? "Model: Ollama not reachable" : "Model: " + model);
+        if (model != "ollama-unavailable")
+            m_modelLabel->setText("Model: " + model);
+        else if (!QStandardPaths::findExecutable("shadowos-ai-setup").isEmpty())
+            // ShadowOS: AI is off until somebody asks for it.
+            m_modelLabel->setText("AI is off. To set it up, run: shadowos-ai-setup");
+        else
+            m_modelLabel->setText("Model: Ollama not reachable");
     }
 }
 

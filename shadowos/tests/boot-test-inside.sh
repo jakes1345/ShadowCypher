@@ -487,6 +487,14 @@ told() { as_shadow busctl --user call org.freedesktop.Notifications /fr/emersion
 expect "asked something with no AI model there, it says how to get one" "$rc $(told | sed 's/^[1-9][0-9]*$/told/')" "1 told"
 run shadowos-ai-setup
 expect "which the live system has no room for, and says so" "$rc $(grep -c 'Install ShadowOS first' <<< "$said")" "1 1"
+# The live system can look, which tells somebody what they would get, and
+# Ollama is off until somebody sets it up. It would ask ollama.com which models
+# to recommend, every four hours and signed with this machine's own key.
+run as_shadow shadowos-ai-setup --show
+# A model or, on a machine this small, that there is none for it.
+expect "it does say what this PC could run" "$(grep -c '^  Processor ' <<< "$said") $(grep -cE ' to download$|^That is too little memory' <<< "$said")" "1 1"
+expect "and AI is off until then" "$(systemctl is-enabled ollama.service 2>&1) $(systemctl is-active ollama.service 2>&1) $(pgrep -xc ollama)" "disabled inactive 0"
+expect "when it is on, Ollama asks nobody for anything by itself" "$(systemctl show -p Environment --value ollama.service | tr ' ' '\n' | grep -xc 'OLLAMA_NO_CLOUD=1')" 1
 as_shadow makoctl dismiss --all > /dev/null 2>&1
 # The browser, opened the ways a person opens it: with its key, from the
 # launcher, and by a link in another program. It once opened from the launcher

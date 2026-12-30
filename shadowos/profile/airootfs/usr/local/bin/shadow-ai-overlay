@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # shadow-ai-overlay — one question to an AI model on this machine (SUPER+Space).
 #
-# The question goes to Ollama on this machine and nowhere else. The model is
-# the one SHADOWOS_AI_MODEL names, or Mistral, or whichever there is.
+# The question goes to Ollama on this machine and nowhere else. The model is the
+# one SHADOWOS_AI_MODEL names, or the one that was downloaded last. It answers
+# without thinking out loud first, which would take several times as long.
 set -uo pipefail
 
 API=http://127.0.0.1:11434
@@ -21,14 +22,15 @@ if [[ -z $models ]]; then
     tell 15 "There is no AI model on this machine yet. In a terminal: shadowos-ai-setup"
     exit 1
 fi
-model=${SHADOWOS_AI_MODEL:-mistral:7b}
+# Ollama lists the newest first.
+model=${SHADOWOS_AI_MODEL:-}
 grep -qxF -- "$model" <<< "$models" || model=$(head -n 1 <<< "$models")
 
 question=$(wofi --dmenu --prompt "ask ${model%%:*}" --width 620 --height 80 --lines 1 --cache-file /dev/null < /dev/null 2> /dev/null)
 [[ -n $question ]] || exit 0
 
 tell 600 "${model%%:*} is thinking…"
-if answer=$(jq -nc --arg m "$model" --arg p "$question" '{model: $m, prompt: $p, stream: false}' \
+if answer=$(jq -nc --arg m "$model" --arg p "$question" '{model: $m, prompt: $p, stream: false, think: false}' \
         | curl -fsS -m 600 -H "Content-Type: application/json" -d @- "$API/api/generate" 2> /dev/null \
         | jq -er '.response | gsub("^\\s+|\\s+$"; "") | select(. != "")' 2> /dev/null); then
     # A notification holds a few lines. What is longer opens in a window, from
