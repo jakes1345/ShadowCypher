@@ -175,6 +175,21 @@ jobs:
               bash /src/shadowos/tests/image-settings-test.sh
             '
 
+      # Local AI, on PCs made up for the test and on this one: the model that is
+      # picked has to fit the graphics card, nothing may be downloaded without a
+      # yes, and Ollama may not contact anybody by itself. It then downloads the
+      # smallest model there is, has it answer, loads it onto a software graphics
+      # card through Vulkan, and deletes it again.
+      - name: Test the local AI setup
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed ollama ollama-vulkan vulkan-swrast jq curl socat util-linux
+              bash /src/shadowos/tests/ai-setup-test.sh
+            '
+
       - name: Build ISO inside Arch Linux container
         run: |
           docker run --rm --privileged \

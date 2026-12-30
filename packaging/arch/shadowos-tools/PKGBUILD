@@ -22,6 +22,7 @@ optdepends=(
     'libnotify: desktop notifications'
     'foot: a terminal for shadow-term (it tries ghostty, kitty, foot, alacritty)'
     'ollama: shadow-ai-overlay and shadowos-ai-setup'
+    'ollama-vulkan: the same, on the graphics card'
     'sbctl: shadowos-secureboot, which also uses efibootmgr, mkinitcpio and binutils'
     'openssh: shadow-help-me opens its SSH server as a Tor onion service'
     'wireguard-tools: shadow-vpn import, up and down'

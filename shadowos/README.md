@@ -19,11 +19,11 @@ The full list is in `profile/packages.x86_64` (some 170 packages, which bring th
 | Files | ExifTool (the metadata in a file) and binwalk, which the app runs too |
 | ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, from the `shadowcypher` package, which the ISO build makes from `shadowcypher-qt/` |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
-| Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (no models until `shadowos-ai-setup`) |
+| Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (off, and without a model, until `shadowos-ai-setup`) |
 | Other | PipeWire, Bluetooth, zram |
 | Installer | ShadowOS's own, started with `shadowos-install`: it copies the live system to a disk, needs no network, and encrypts the disk unless you say no (see "Install to disk") |
 
-LibreWolf is the browser. Ollama is installed but holds no models until you run `shadowos-ai-setup`, which downloads three (deepseek-r1:8b, qwen2.5-coder:7b and mistral:7b, about 14 GB), or the ones you name. From then on it starts with the machine, and `Super + Space` asks a model something. That is for an installed system: the live one keeps everything in memory.
+LibreWolf is the browser. Local AI is optional: Ollama, which runs the models, is installed but off, and there is no model until you ask for one (see "Local AI").
 
 ShadowOS's own parts are in the image as packages: its scripts and units, the desktop's settings, the branding, the living background, the Tor transport and ShadowCypher. They are the packages `shadowcypher.site/arch` serves, built from the recipes in `packaging/arch/`. An installed system has that repository and the key its packages are signed with, so `pacman -Syu` and `shadow-update` bring ShadowOS's updates along with Arch's. The image's system settings under `/etc` (the firewall, the audit rules, SSH, Tor, the resolver) belong to no package, because some are files of Arch's packages. `shadowos-base` carries them, and an update puts the new ones in place where the old ones are still as ShadowOS left them. A file you edited stays as it is, and the update names it. The build stops at a setting that would not reach an installed system this way (`packaging/arch/shadowos-base/image-files`).
 
@@ -36,12 +36,12 @@ ShadowOS is mostly other people's software: ShadowCypher does not write kernels,
 - **Does it earn its place?** A program is on the image because it serves privacy, anonymity or security, or because the system or the ShadowCypher app needs it to run. That cuts both ways: what the app runs for its scans and lookups is on the image, and `validate.sh` fails when the app starts running something the boot test does not look for.
 - **Is somebody looking after it?** Two tools on the image have had no upstream release in years, and are there because parts of ShadowOS use them: macchanger (the random hardware addresses) and rkhunter (one of the app's scans). Arch still packages both.
 
-The local AI models are the one place where this is your call rather than the image's. `shadowos-ai-setup` downloads three open-weight models through Ollama: DeepSeek R1 (DeepSeek), Qwen 2.5 Coder (Alibaba) and Mistral 7B (Mistral AI). They run on your machine, and Ollama listens on `127.0.0.1` only, so nothing leaves the machine when you use them. The download itself goes to Ollama's registry over whatever connection you have at the time.
+A local AI model is the one place where this is your call rather than the image's, because none is on the image. The ones `shadowos-ai-setup` picks from are published by the companies that made them, Google and Alibaba, under the Apache 2.0 licence. Any other you can name yourself. Many on Hugging Face are other people's changed copies, often several under one name, and nobody checks who made them; the setup says so when you ask for one.
 
 ## Privacy defaults
 
 - Every package is checked against its packager's signature, and the build stops on one that is not signed (see "Where the software comes from").
-- Nothing is downloaded until you ask for it: there is no first-boot setup, and the AI models come when you run `shadowos-ai-setup`.
+- Nothing is downloaded until you ask for it: there is no first-boot setup, and AI stays off, without a model, until you run `shadowos-ai-setup`.
 - Memory is zeroed the moment it is released (`init_on_free=1` on every boot entry, live and installed), in every mode. What a closed program held does not stay in RAM, and at shutdown every program is closed.
 - No account trusts an SSH key, and the SSH server is off.
 - In normal mode the machine sends two things to the internet by itself: it asks a time server what time it is (NTP, unencrypted, from Arch's pool), and dnscrypt-proxy fetches the certificates of Quad9's resolvers. That is all: NetworkManager does not run its connectivity check, and the number of updates in the bar is counted with the lists fetched the last time you looked, and says when that was. The boot test listens to what the machine looks up before anybody has done anything.
@@ -448,6 +448,25 @@ Limits worth knowing:
 - White and amber are judged by the port alone. Amber says "a port that is normally not encrypted", not "somebody is reading this".
 - ShadowOS blocks no trackers, so none are drawn as blocked. What does show is a connection that was never answered: its thread stays in dashes.
 - A VPN tunnel is not drawn as one.
+
+## Local AI
+
+AI is off until you want it. `shadowos-ai-setup` (or a yes to the last question of `shadowos-setup`) looks at the PC, names the model that suits it, and downloads that one after you agree. It is for an installed system: the live one keeps everything in memory, and there it only tells you which model it would be.
+
+| Your PC | The model it picks | Download |
+|---|---|---|
+| Graphics card with 10 GB or more | `gemma4:12b` (Google) | 8.0 GB |
+| Graphics card with 8 GB | `qwen3.5:9b` (Alibaba) | 6.6 GB |
+| Graphics card with 6 GB, or no card and 8 GB of memory | `qwen3.5:4b` (Alibaba) | 3.4 GB |
+| No card, and 6 GB of memory | `qwen3.5:2b` (Alibaba) | 2.7 GB |
+
+- The setup asks Ollama itself which cards it can work with and how much memory they have, and leaves 1 GB of a card to the desktop. Cards from AMD, Intel and NVIDIA are used through the open Vulkan drivers on the image. Graphics that are part of the processor have no memory of their own, so there the processor does the work, with a smaller model.
+- When the model is there, the setup asks it a question and tells you what it said, how fast, and whether it ran on the card.
+- `Super + Space` asks the model something, and the AI page in ShadowCypher uses it too. If you have several, the one you downloaded last answers.
+- `shadowos-ai-setup --show` only looks. `shadowos-ai-setup NAME` downloads a model you name, from `ollama.com/library` or, as `hf.co/<who>/<model>`, from Hugging Face.
+- `shadowos-ai-setup --off` switches AI off again, and `--remove` deletes the models as well.
+
+What you ask stays on the machine: the model runs on it, and Ollama listens on `127.0.0.1` only. Ollama as it comes also asks `ollama.com` every four hours which models to recommend, in a request signed with a key that belongs to your machine alone. ShadowOS switches that off (`OLLAMA_NO_CLOUD`), together with every model that would run on Ollama's servers. The download of a model is the one time it goes online, over whatever connection you have at that moment, which is Tor in privacy and ghost mode.
 
 ## Personal setup
 
