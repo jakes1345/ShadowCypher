@@ -9,7 +9,7 @@
 # mkarchiso the profile itself but a copy stage-profile.sh makes of it, without
 # the files a package installs.
 #
-# This makes a small profile and a repository of four packages built from it
+# This makes a small profile and a release with four packages built from it
 # the way the real ones are (scripts moved to /usr/bin, units to
 # /usr/lib/systemd, polkit rules to /usr/share), and runs stage-profile.sh on
 # them:
@@ -25,9 +25,11 @@
 #   - a link to a unit that moved leads to where the package has it;
 #   - the desktop configuration given to every account at login is a link to
 #     the packaged file;
-#   - profiledef.sh sets no mode for a packaged file, pacman.conf has the
-#     repository first, a compiled program is put in, and the profile itself
-#     is not changed;
+#   - a file that a package of Arch's installs as well stays: it is the image's
+#     own setting;
+#   - profiledef.sh sets no mode for a packaged file, pacman.conf has the release
+#     for its only repository and its cache, a compiled program is put in, and
+#     the profile itself is not changed;
 #   - every file that stays is one that image-files (shadowos-base) says how a
 #     new version of reaches installed machines;
 #   - it stops, names the file, and leaves no half-made copy when the profile
@@ -87,6 +89,7 @@ make_profile() {
     printf '\x89PNG\x00\x01\x02 /usr/local/bin/shadow-one' > "$a/usr/share/pics/a.png"
     echo kept > "$a/usr/share/keep/file"
     echo 'the image keeps its own' > "$a/etc/extra.conf"
+    echo 'as Arch has it, for now' > "$a/etc/arch.conf"
 
     printf '# what the image installs\nbase\nmini-tools   # the scripts\n\nmini-desktop\nshadowos-base\n' > "$p/packages.x86_64"
     cat > "$p/pacman.conf" <<'EOF'
@@ -123,6 +126,7 @@ make_recipes() {
 # A file that reaches installed machines, a link that does, and what does not.
 carry etc/keep.conf
 carry etc/extra.conf
+carry etc/arch.conf
 carry etc/systemd/system/multi-user.target.wants/other.service
 image etc/polkit-1/rules.d/48-live.rules
 image etc/shadowos/desktop/hyprland.lua
@@ -170,11 +174,18 @@ make_repository() {
     mkdir -p "$b/systemd/system/multi-user.target.wants"
     packaged_paths "$a/etc/keep.conf" > "$b/keep.conf"
     cp "$a/etc/extra.conf" "$b/extra.conf"
+    cp "$a/etc/arch.conf" "$b/arch.conf"
+    # One of Arch's, with a file the profile has too.
+    mkdir -p "$work/pkg/base/etc"
+    cp "$a/etc/arch.conf" "$work/pkg/base/etc/arch.conf"
+    pack base "$work/pkg/base"
     cp -P "$a/etc/systemd/system/multi-user.target.wants/other.service" "$b/systemd/system/multi-user.target.wants/"
     pack shadowos-base "$work/pkg/shadowos-base"
     pack mini-tools "$t"
     pack mini-desktop "$d"
     pack mini-extra "$x"
+    printf '%s\t%s\t1.0-1\t%s-1.0-1-any.pkg.tar.zst\n' core base base shadowos shadowos-base shadowos-base \
+        shadowos mini-tools mini-tools shadowos mini-desktop mini-desktop shadowos mini-extra mini-extra > "$work/repo/contents.tsv"
     (cd "$work/repo" && repo-add -q mini.db.tar.gz ./*.pkg.tar.zst > "$work/repo-add.log" 2>&1 &&
         rm -f mini.db mini.files && mv mini.db.tar.gz mini.db && mv mini.files.tar.gz mini.files)
 }
@@ -222,6 +233,7 @@ there "a polkit rule of the medium's"                      "$root/etc/polkit-1/r
 there "a file in a directory nothing was taken from"       "$root/usr/share/keep/file"
 check "a file only a package the image does not install would bring" \
     "$(cat "$root/etc/extra.conf" 2> /dev/null)" "the image keeps its own"
+there "a file that a package of Arch's installs too"        "$root/etc/arch.conf"
 check "a link to a unit of somebody else's, as it was" \
     "$(readlink "$root/etc/systemd/system/multi-user.target.wants/other.service" 2> /dev/null)" /usr/lib/systemd/system/other.service
 if [[ -x $root/usr/local/bin/shadowos-installer && $(cat "$root/usr/local/bin/shadowos-installer") == built ]]; then
@@ -249,12 +261,15 @@ check "profiledef.sh sets modes only for what is still copied" \
     "$(grep -o '\["[^"]*"\]' "$copy/profiledef.sh" 2> /dev/null | paste -sd' ')" \
     '["/etc/shadow"] ["/usr/local/bin/shadowos-install"] ["/usr/local/bin/shadow-one-live"] ["/usr/local/bin/shadowos-installer"]'
 check "and says everything else it said" "$(grep -c 'iso_name="mini"' "$copy/profiledef.sh" 2> /dev/null)" 1
-check "pacman.conf has the repository, ahead of the others" \
-    "$(grep '^\[' "$copy/pacman.conf" 2> /dev/null | paste -sd' ')" "[options] [mini] [core] [extra]"
-check "read from where it was built, unsigned" \
-    "$(sed -n '/^\[mini\]/,/^$/p' "$copy/pacman.conf" 2> /dev/null | paste -sd'|')" \
-    "[mini]|SigLevel = Never|Server = file://$work/repo|"
-check "and the options the profile set" "$(grep -c '^SigLevel = Required DatabaseOptional$' "$copy/pacman.conf" 2> /dev/null)" 1
+check "pacman.conf has the release, and no other repository" \
+    "$(grep '^\[' "$copy/pacman.conf" 2> /dev/null | paste -sd' ')" "[options] [mini]"
+check "read from where it was put together" \
+    "$(sed -n '/^\[mini\]/,$p' "$copy/pacman.conf" 2> /dev/null | paste -sd'|')" "[mini]|Server = file://$work/repo"
+check "which is where its packages are kept already" \
+    "$(sed -n 's/^CacheDir = //p' "$copy/pacman.conf" 2> /dev/null)" "$work/repo"
+check "a signature is checked where there is one" \
+    "$(sed -n 's/^SigLevel = //p' "$copy/pacman.conf" 2> /dev/null)" "PackageOptional DatabaseOptional"
+check "and the options the profile set" "$(grep -c '^Architecture = auto$' "$copy/pacman.conf" 2> /dev/null)" 1
 check "the list of packages is the profile's" \
     "$(cmp -s "$work/profile/packages.x86_64" "$copy/packages.x86_64" && echo same)" same
 check "the profile itself is as it was" "$(state "$work/profile")" "$before"

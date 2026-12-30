@@ -17,6 +17,7 @@ entries=(
     "Privacy leak test"
     "Check for updates"
     "Install updates"
+    "Undo the last update"
     "Power profile"
     "System diagnostics"
     "Welcome guide"
@@ -78,6 +79,9 @@ case "$pick" in
         ;;
     "Install updates")
         run_term "updates" "shadow-update"
+        ;;
+    "Undo the last update")
+        run_term "updates" "shadow-update --undo"
         ;;
     "Power profile")
         profile=$(printf '%s\n' "power-saver" "balanced" "performance" \

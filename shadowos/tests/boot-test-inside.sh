@@ -125,9 +125,9 @@ echo "ShadowOS is made of its own packages:"
 # rnp is the OpenPGP library shadowcypher needs, which Arch does not package;
 # packaging/arch builds it with the rest.
 ours=$(pacman -Qq 2> /dev/null | grep -xE 'shadowos-.+|shadowcypher|rnp')
-expect "pacman knows them: the base, the tools, the app, the keyring and the list of mirrors" \
-    "$(grep -xE 'shadowos-(base|tools|keyring|mirrorlist)|shadowcypher' <<< "$ours" | sort | paste -sd' ')" \
-    "shadowcypher shadowos-base shadowos-keyring shadowos-mirrorlist shadowos-tools"
+expect "pacman knows them: the base, the tools, the app, the keyring, the servers and the release" \
+    "$(grep -xE 'shadowos-(base|tools|keyring|mirrorlist|release)|shadowcypher' <<< "$ours" | sort | paste -sd' ')" \
+    "shadowcypher shadowos-base shadowos-keyring shadowos-mirrorlist shadowos-release shadowos-tools"
 # What the build changes after installing a package, the next version of the
 # package would undo. Settings a package marks as the system's own to change
 # are not counted: pacman keeps those.
@@ -151,24 +151,25 @@ stays=$(sed -n '/^LIVE_ONLY=(/,/^)/p' "$(command -v shadowos-install-to-disk)" |
 copied=$(find /usr/local/bin -mindepth 1 -name 'shadow*' | sort)
 expect "what is copied in there is the installer, which stays on the medium" \
     "$(comm -23 <(echo "$copied") <(echo "$stays") | paste -sd' ')" ""
-expect "pacman reads ShadowOS's repository, and takes only signed packages from it" \
-    "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
-expect "the build's own copy of that repository is not in the settings" "$(cat /etc/pacman.conf /etc/pacman.d/shadowos-mirrorlist 2> /dev/null | grep -cE '^[^#]*file://')" 0
+expect "it says which release of ShadowOS it is" "$(shadowos-releases 2>&1 | grep -cE '^ShadowOS 20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?, with Arch')" 1
+expect "it is updated from ShadowOS's releases, where packages and lists have to be signed" \
+    "$(pacman-conf --repo=shadowos-system 2> /dev/null | grep -E '^(SigLevel = .*Required|Server)' | sort | paste -sd' ')" \
+    "Server = https://shadowcypher.site/os/stable/x86_64 SigLevel = DatabaseRequired SigLevel = PackageRequired"
+expect "the build's own copy of the release is not in the settings" "$(cat /etc/pacman.conf /etc/pacman.d/shadowos-* 2> /dev/null | grep -cE '^[^#]*file://')" 0
 
 # ── Where the rest came from ─────────────────────────────────────────────────
 # Everything else on the image is other people's software, and it is accounted
 # for. pacman records how it checked each package it installed: every one has
 # to have come in on the signature of an Arch packager, except ShadowOS's own,
-# which the build had just made. The image trusts no repository but Arch's two
-# and ShadowOS's, no account on it trusts an SSH key, and what was kept off it
-# has not come back as something else's dependency.
+# which the build may have just made. The image trusts no repository but Arch's two
+# and ShadowOS's, which comes before them, no account on it trusts an SSH key, and
+# what was kept off it has not come back as something else's dependency.
 echo
 echo "Everything else on it is accounted for:"
-unsigned=$(LC_ALL=C pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | sort | paste -sd' ')
-expect "every package was installed on a packager's signature, but ShadowOS's own" \
-    "$unsigned" "$(sort <<< "$ours" | paste -sd' ')"
-expect "pacman takes packages from Arch's repositories and ShadowOS's, and no other" \
-    "$(pacman-conf --repo-list 2> /dev/null | sort | paste -sd' ')" "core extra shadowos"
+unsigned=$(LC_ALL=C pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | grep -vxFf <(echo "$ours") | paste -sd' ')
+expect "every package was installed on a packager's signature, but ShadowOS's own" "$unsigned" ""
+expect "pacman takes packages from ShadowOS's releases and Arch's repositories, and no other" \
+    "$(pacman-conf --repo-list 2> /dev/null | paste -sd' ')" "shadowos-system core extra"
 expect "no account lets anybody in with an SSH key" \
     "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""
 expect "the SSH server is off"                             "$(systemctl is-enabled sshd.service 2>&1) $(systemctl is-active sshd.service 2>&1)" "disabled inactive"

@@ -29,6 +29,8 @@
 #   FETCH_TRIES   how many times to try (default 5)
 #   FETCH_WAIT    seconds to wait before the second try; the wait before each
 #                 later try is that much longer (default 15)
+#   FETCH_NODEPS  1: the list names every package already, so none is added for
+#                 being needed by another
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +39,8 @@ conf=$profile/pacman.conf
 list=$profile/packages.x86_64
 tries=${FETCH_TRIES:-5}
 wait=${FETCH_WAIT:-15}
+nodeps=()
+[[ ${FETCH_NODEPS:-0} == 1 ]] && nodeps=(--nodeps --nodeps)
 
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo $0" >&2; exit 2; }
 [[ -r $conf && -r $list ]] || { echo "No pacman.conf and packages.x86_64 in $profile" >&2; exit 2; }
@@ -57,7 +61,7 @@ for (( try = 1; try <= tries; try++ )); do
     echo ">> Fetching the image's packages (${#packages[@]} named, try $try of $tries)"
     # In English, whatever the machine's language: what pacman says is read below.
     if LC_ALL=C pacman --root "$root" --dbpath "$root/var/lib/pacman" --config "$conf" \
-                       --noconfirm --sync --refresh --downloadonly "${packages[@]}" 2>&1 | tee "$said"; then
+                       --noconfirm --sync --refresh --downloadonly "${nodeps[@]}" "${packages[@]}" 2>&1 | tee "$said"; then
         echo ">> Every package the image needs is in pacman's cache"
         exit 0
     fi

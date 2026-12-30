@@ -530,11 +530,6 @@ EOF
     printf '%s:%s\n' "$USERNAME" "$USER_PASSWORD" | chpasswd --root "$MNT" \
         || die "could not set the password for $USERNAME"
     grep -q "^$USERNAME:\\\$" "$MNT/etc/shadow" || die "the account $USERNAME has no password"
-
-    # pacman: the image has no keyring and no mirror switched on.
-    if ! grep -q '^Server' "$MNT/etc/pacman.d/mirrorlist" 2> /dev/null; then
-        sed -i '/^## Worldwide/,/^$/ s/^#Server/Server/' "$MNT/etc/pacman.d/mirrorlist"
-    fi
 }
 
 build_initramfs() {

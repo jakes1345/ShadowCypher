@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# shadow-update — updates the system: Arch's packages and ShadowOS's own.
+# shadow-update — updates the system, from one release of ShadowOS to the next.
 #
-# It is pacman -Syu, and around it:
+# A release is every package the system is made of, at versions that were installed,
+# started and updated together before anybody was given them. If one does not agree
+# with this computer, --undo goes back to the release before it.
+#
+# It is pacman, and around it:
 #   - in privacy and ghost mode everything goes through Tor, as everything does
 #     in those modes. It checks first that nothing can leave without Tor.
-#   - ShadowOS's own packages are listed first, then how many others there are
+#   - it says which release there is and which one this system has, lists ShadowOS's
+#     own packages that are new in it, then how many others there are
 #   - the keys that packages are signed with are updated before the rest
 #   - security advisories: installed packages with open CVEs, from the Arch
 #     security tracker (security.archlinux.org) through arch-audit, and which of
@@ -13,6 +18,11 @@
 #
 #   shadow-update                 look for updates, and install them
 #   shadow-update --check         look, and change nothing
+#   shadow-update --undo          go back to the release before the last update. That
+#                                 puts back programs, and no files or settings. The
+#                                 system then stays there until there is a newer
+#                                 release than the one it left
+#   shadow-update --redo          take the release that --undo left after all
 #   shadow-update --shadow-only   only ShadowOS's own packages
 #   shadow-update --security      only list the open security advisories
 #   shadow-update --quiet         say less
@@ -32,6 +42,7 @@ CHECK_ONLY=0
 SHADOW_ONLY=0
 QUIET=0
 SECURITY_ONLY=0
+MOVE=""
 
 log()  { [[ "$QUIET" -eq 0 ]] && echo -e "${TEAL}[*]${NC} $1"; }
 ok()   { echo -e "${GREEN}[+]${NC} $1"; }
@@ -46,6 +57,8 @@ for arg in "$@"; do
         --shadow-only) SHADOW_ONLY=1 ;;
         --quiet|-q)    QUIET=1 ;;
         --security)    SECURITY_ONLY=1 ;;
+        --undo)        MOVE=undo ;;
+        --redo)        MOVE=redo ;;
         --help|-h)
             sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
             exit 0 ;;
@@ -118,6 +131,12 @@ if [[ "$SECURITY_ONLY" -eq 1 ]]; then
     exit 0
 fi
 
+if [[ "$MOVE" == undo ]]; then
+    exec sudo shadowos-releases undo
+elif [[ "$MOVE" == redo ]]; then
+    sudo shadowos-releases redo || exit 1
+fi
+
 # The kernel this machine starts with: the hardened one, or Arch's own where
 # only that is installed.
 kernel() { pacman -Q linux-hardened 2>/dev/null || pacman -Q linux 2>/dev/null || true; }
@@ -128,20 +147,62 @@ SETTINGS_OLD=$(settings)
 
 # ── What is waiting? ────────────────────────────────────────────────────────
 log "Fetching the package lists…"
-if ! SAID=$(sudo pacman -Sy 2>&1); then
-    err "The package lists could not be fetched:"
-    tail -n 5 <<< "$SAID" | sed 's/^/    /' >&2
+LOOK=()
+[[ "$CHECK_ONLY" -eq 1 ]] && LOOK=(--look)
+if ! sudo shadowos-releases lists "${LOOK[@]}"; then
+    err "The package lists could not be fetched; what pacman said is above."
     exit 1
+fi
+
+# Which release those lists are of, and which one this system has. A system that takes
+# its packages straight from Arch, as an Arch system with some of ShadowOS's packages
+# does, has neither.
+HAVE=$(sed -n 's/^RELEASE=//p' /usr/share/shadowos/release 2>/dev/null)
+OFFERED="" MADE=""
+if [[ $(pacman-conf --repo-list 2>/dev/null | head -n 1) == shadowos-system ]]; then
+    read -r OFFERED MADE < <(bsdtar -xOf /var/lib/pacman/sync/shadowos-system.db 'shadowos-release-*/desc' 2>/dev/null |
+        awk '/^%VERSION%$/ { getline v; sub(/-[^-]*$/, "", v) } /^%BUILDDATE%$/ { getline d } END { print v, d }')
 fi
 
 # In English, whatever the system's language: "[ignored]" is one of the words pacman
 # translates.
 UPDATES_RAW=$(LC_ALL=C pacman -Qu 2>/dev/null | grep -v '\[ignored\]$')
-SHADOW_PKGS=$(grep -E '^(shadowos-|shadowcypher)' <<< "$UPDATES_RAW" || true)
+# shadowos-release is only the name of the release. It says that all of it is there, so
+# it is not one to update by itself.
+SHADOW_PKGS=$(grep -E '^(shadowos-|shadowcypher)' <<< "$UPDATES_RAW" | grep -v '^shadowos-release ' || true)
 UPDATE_COUNT=$(lines "$UPDATES_RAW")
 OTHER_COUNT=$((UPDATE_COUNT - $(lines "$SHADOW_PKGS")))
 
-if [[ "$UPDATE_COUNT" -eq 0 ]]; then
+# A system on a release has that release's version of everything, also where it has a
+# newer one: it came straight from Arch before there were releases, or the release
+# went back to an older version for a reason.
+UPGRADE=(-Su) BACK_COUNT=0
+if [[ -n "$OFFERED" ]]; then
+    UPGRADE=(-Suu)
+    [[ -n "$HAVE" ]] || UPGRADE+=(shadowos-release)
+    while read -r name version; do
+        installed=$(pacman -Q "$name" 2>/dev/null) || continue
+        (( $(vercmp "${installed#* }" "$version") > 0 )) && BACK_COUNT=$((BACK_COUNT + 1))
+    done < <(LC_ALL=C pacman -Suu --print --noconfirm --print-format '%n %v' 2>/dev/null |
+        grep -E '^[^ :]+ [^ ]+$' | grep -vxFf <(awk '{ print $1, $4 }' <<< "$UPDATES_RAW"))
+fi
+
+if [[ -n "$OFFERED" ]]; then
+    if [[ "$HAVE" == "$OFFERED" ]]; then
+        log "ShadowOS $OFFERED"
+    else
+        echo -e "${BOLD}${TEAL}ShadowOS $OFFERED${NC}${HAVE:+  ${DIM}this system has $HAVE${NC}}"
+    fi
+    OLD_DAYS=$(( ($(date +%s) - ${MADE:-0}) / 86400 ))
+    if [[ "$OLD_DAYS" -ge 10 ]]; then
+        warn "This release is $OLD_DAYS days old. What has been fixed in Arch's packages since is not in it."
+    fi
+fi
+WAITING=$((UPDATE_COUNT + BACK_COUNT))
+[[ -n "$OFFERED" && -z "$HAVE" ]] && WAITING=$((WAITING + 1))
+if [[ "$WAITING" -eq 0 && -n "$OFFERED" ]]; then
+    ok "Nothing to update: this system has every package of this release."
+elif [[ "$WAITING" -eq 0 ]]; then
     ok "Nothing to update: every package is the newest there is."
 else
     if [[ -n "$SHADOW_PKGS" ]]; then
@@ -151,7 +212,11 @@ else
     fi
     if [[ "$OTHER_COUNT" -gt 0 && "$SHADOW_ONLY" -eq 0 ]]; then
         echo
-        echo -e "${BOLD}From Arch:${NC} ${DIM}$OTHER_COUNT packages${NC}"
+        echo -e "${BOLD}Everything else:${NC} ${DIM}$OTHER_COUNT packages${NC}"
+    fi
+    if [[ "$BACK_COUNT" -gt 0 && "$SHADOW_ONLY" -eq 0 ]]; then
+        echo
+        echo -e "${BOLD}Back to the version in this release:${NC} ${DIM}$BACK_COUNT packages${NC}"
     fi
     echo
 fi
@@ -162,7 +227,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
     log "Only looked; nothing was changed."
     exit 0
 fi
-[[ "$UPDATE_COUNT" -eq 0 ]] && exit 0
+[[ "$WAITING" -eq 0 ]] && exit 0
 
 # The keys that packages are signed with come in packages as well, and nothing
 # on this system fetches them otherwise. They go first: after some months a new
@@ -186,7 +251,7 @@ if [[ "$SHADOW_ONLY" -eq 1 ]]; then
     sudo pacman -S --needed $(awk '{print $1}' <<< "$SHADOW_PKGS")
 else
     log "Updating the whole system…"
-    sudo pacman -Su
+    sudo pacman "${UPGRADE[@]}"
 fi
 UPGRADE_EXIT=$?
 
@@ -204,6 +269,9 @@ fi
 echo
 if [[ $UPGRADE_EXIT -eq 0 ]]; then
     ok "Update complete."
+    if [[ -n "$HAVE" && "$SHADOW_ONLY" -eq 0 && "$HAVE" != "$OFFERED" && -n "$OFFERED" ]]; then
+        echo "    If something no longer works: shadow-update --undo goes back to $HAVE."
+    fi
 else
     err "pacman ended with exit code $UPGRADE_EXIT; what it said is above."
     exit $UPGRADE_EXIT

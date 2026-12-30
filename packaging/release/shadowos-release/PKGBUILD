@@ -1,0 +1,26 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+#
+# Which release of ShadowOS a machine has. Every release holds a new one, made by
+# packaging/release/assemble.sh together with the rest of it, so pacman -Q answers
+# the question, and an update from one release to the next always has this package
+# in it. shadowos-tools has a pacman hook on that: it writes down what the machine
+# had before, which is what shadow-update --undo goes back to.
+pkgname=shadowos-release
+pkgver=${SHADOWOS_RELEASE:?set by packaging/release/assemble.sh}
+pkgrel=1
+pkgdesc="The release of ShadowOS this system has"
+arch=('any')
+url="https://shadowcypher.site"
+license=('MIT')
+options=('!debug')
+
+package() {
+    install -d "$pkgdir/usr/share/shadowos"
+    # ARCH_AS_OF: when Arch's packages were taken for it. shadow-update tells from
+    # this how old the newest release is.
+    printf '%s\n' \
+        "RELEASE=$pkgver" \
+        "ARCH_AS_OF=${SHADOWOS_ARCH_AS_OF:?}" \
+        "COMMIT=${SHADOWOS_COMMIT:-unknown}" > "$pkgdir/usr/share/shadowos/release"
+    chmod 644 "$pkgdir/usr/share/shadowos/release"
+}

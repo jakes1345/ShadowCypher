@@ -230,24 +230,27 @@ echo
 echo "It can be kept up to date:"
 keys=$(pacman-key --list-keys 2> /dev/null | grep -c '^pub')
 if (( keys >= 5 )); then ok "pacman has the keys packages are signed with ($keys of them)"; else bad "pacman has the keys packages are signed with" "its keyring holds $keys keys"; fi
-mirrors=$(grep -c '^Server' /etc/pacman.d/mirrorlist 2> /dev/null || true)
-if (( mirrors > 0 )); then ok "and a mirror to fetch them from ($mirrors switched on)"; else bad "and a mirror to fetch them from" "no Server line in /etc/pacman.d/mirrorlist is switched on"; fi
 expect "pacman knows the packages that were installed"     "$(pacman -Qq linux-hardened grub mkinitcpio 2> /dev/null | wc -l)" 3
-# ShadowOS's own programs are packages too, from a repository of its own.
-# Without that repository, or without its key trusted, an update would bring
-# Arch's packages and leave ShadowOS as it was the day the medium was made.
+# The system is updated from one release of ShadowOS to the next. A release has all of
+# it: Arch's packages and ShadowOS's own. Without its address, or without its key
+# trusted, there would be no updates at all.
 expect "ShadowOS's own programs among them"                "$(pacman -Qqo /usr/bin/shadow-mode /usr/bin/shadow-update /usr/bin/shadowcypher 2> /dev/null | paste -sd' ')" "shadowos-tools shadowos-tools shadowcypher"
-expect "pacman reads ShadowOS's repository, and takes only signed packages from it" \
-    "$(pacman-conf --repo=shadowos 2> /dev/null | grep -cxE 'SigLevel = PackageRequired|Server = https://.+')" 2
+expect "it says which release of ShadowOS it is" "$(shadowos-releases 2>&1 | grep -cE '^ShadowOS 20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?, with Arch')" 1
+expect "it is updated from ShadowOS's releases, where packages and lists have to be signed" \
+    "$(pacman-conf --repo=shadowos-system 2> /dev/null | grep -E '^(SigLevel = .*Required|Server)' | sort | paste -sd' ')" \
+    "Server = https://shadowcypher.site/os/stable/x86_64 SigLevel = DatabaseRequired SigLevel = PackageRequired"
+expect "what somebody adds from Arch is what goes with the release, and comes from Arch's servers" \
+    "$(pacman-conf --repo=extra 2> /dev/null | grep -E '^(CacheServer|Server)' | cut -d/ -f3 | paste -sd' ')" \
+    "geo.mirror.pkgbuild.com archive.archlinux.org shadowcypher.site"
 signer=$(cut -d: -f1 /usr/share/pacman/keyrings/shadowos-trusted 2> /dev/null | head -n 1)
 expect "the key they are signed with is in pacman's keyring, and trusted" \
     "$(gpg --homedir /etc/pacman.d/gnupg --batch --list-keys --with-colons "${signer:-none}" 2> /dev/null | awk -F: '$1 == "pub" { print $2; exit }')" f
 # Most of what is installed is other people's software. Where it may come
-# from is settled on the medium and has to arrive here unchanged: Arch's
-# repositories and ShadowOS's, every package on a signature, nobody's SSH key
+# from is settled on the medium and has to arrive here unchanged: ShadowOS's
+# releases and Arch's repositories, every package on a signature, nobody's SSH key
 # let in, and nothing that fetches software by itself.
-expect "pacman takes packages from Arch's repositories and ShadowOS's, and no other" \
-    "$(pacman-conf --repo-list 2> /dev/null | sort | paste -sd' ')" "core extra shadowos"
+expect "pacman takes packages from ShadowOS's releases and Arch's repositories, and no other" \
+    "$(pacman-conf --repo-list 2> /dev/null | paste -sd' ')" "shadowos-system core extra"
 unsigned=$(pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | grep -vxE 'shadowos-.+|shadowcypher|rnp' | paste -sd' ')
 expect "every package of Arch's was installed on a packager's signature" "$unsigned" ""
 expect "no account lets anybody in with an SSH key" \

@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = shadowos-release
+
+[Action]
+Description = Keeping that note if this was an update...
+When = PostTransaction
+Exec = /usr/local/bin/shadowos-releases after

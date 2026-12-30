@@ -41,6 +41,7 @@ file_permissions=(
   ["/usr/local/bin/shadow-settings"]="0:0:0755"
   ["/usr/local/bin/shadow-update"]="0:0:0755"
   ["/usr/local/bin/shadow-update-count"]="0:0:0755"
+  ["/usr/local/bin/shadowos-releases"]="0:0:0755"
   ["/usr/local/bin/shadow-torbrowser"]="0:0:0755"
   ["/usr/local/bin/shadow-bridges"]="0:0:0755"
   ["/usr/local/bin/shadow-vpn"]="0:0:0755"

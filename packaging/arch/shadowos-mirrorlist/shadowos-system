@@ -1,0 +1,9 @@
+# Where this system comes from: ShadowOS's own server, and which release of it.
+# "stable" is the newest one. shadow-update --undo puts the name of the release
+# before the last update here, and the next update puts stable back.
+#
+# [shadowos-system] in /etc/pacman.conf reads this, and so do Arch's repositories
+# there, for the list of what Arch had when the release was made. Lists and packages
+# are only taken with a signature that pacman trusts.
+SigLevel = Required
+Server = https://shadowcypher.site/os/stable/$arch
