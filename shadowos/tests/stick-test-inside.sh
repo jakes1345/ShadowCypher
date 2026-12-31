@@ -27,6 +27,13 @@ as() { runuser -u "$1" -- env HOME="$(getent passwd "$1" | cut -d: -f6)" XDG_RUN
 
 within 180 pgrep -xu "$user" waybar && sleep $(( 3 * patience )) || echo "note: the desktop did not come up"
 
+# As after an update in the session: from here on the program is one of the session's own files,
+# which are emptied at the end, while it runs.
+if [[ $(cat "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.stick-test.way" 2> /dev/null) == button ]]; then
+    cp -p /usr/lib/shadowos/shadowos-wipe /usr/lib/shadowos/newer
+    mv /usr/lib/shadowos/newer /usr/lib/shadowos/shadowos-wipe
+    systemctl restart shadowos-wipe.service || echo "note: shadowos-wipe did not start again"
+fi
 echo "watcher: $(systemctl show shadowos-wipe.service -p ActiveState --value) $(systemctl show shadowos-wipe.service -p StatusText --value)"
 
 # Somebody's own drives: one as it is, and an encrypted one, whose key is in memory now.

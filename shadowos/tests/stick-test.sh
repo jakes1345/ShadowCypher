@@ -8,7 +8,8 @@
 # running program, swap, an encrypted drive that is open, and so on. The machine's memory
 # is a file here, so all of it can be searched from outside. First while the session runs:
 # everything has to be found, or finding nothing later would mean nothing. Then the session
-# ends, once by pulling the stick out and once with the power button. The machine has to
+# ends, once by pulling the stick out and once with the power button, there after
+# an update of shadowos-wipe itself in the session. The machine has to
 # switch itself off, and nothing may be found any more.
 #
 # Pulling out another stick must do nothing, and a drive of one's own keeps its files.
@@ -121,6 +122,7 @@ session() {
     truncate -s 64M "$bench/own.img" "$bench/secret.img" "$bench/other.img"
     mkfs.ext4 -q -d "$bench/own" "$bench/own.img"
     cp "$vars" "$bench/vars.fd"
+    printf 'io.systemd.credential:shadowos.stick-test.way=%s' "$way" > "$bench/way"
     : > "$ram"
     mkfifo "$bench/monitor.in" "$bench/monitor.out"
     exec 9<> "$bench/monitor.in"
@@ -136,7 +138,7 @@ session() {
         -drive "if=none,id=secret,file=$bench/secret.img,format=raw" -device virtio-blk-pci,drive=secret,serial=secret \
         -drive "if=none,id=other,file=$bench/other.img,format=raw" \
         -vga none -device virtio-vga -display none -nic none -device virtio-rng-pci \
-        "${credentials[@]}" -serial "file:$logs/$way.console.log" -serial "file:$logs/$way.result.log" \
+        "${credentials[@]}" -smbios "type=11,path=$bench/way" -serial "file:$logs/$way.console.log" -serial "file:$logs/$way.result.log" \
         -monitor "pipe:$bench/monitor" -parallel none -no-reboot < /dev/null &
     qemu=$!
     start=$SECONDS limit=$(( patience == 1 ? 600 : 3600 ))

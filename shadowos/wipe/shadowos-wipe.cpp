@@ -34,6 +34,7 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/sendfile.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -490,6 +491,29 @@ int watch() {
     }
 }
 
+// Starts itself again from a copy that is in no file system. The program can be one of the
+// files of the session, after an update of its package for one, and those are emptied: it
+// would cut away the ground it stands on.
+void move_to_memory(char** argv) {
+    char exe[PATH_MAX];
+    const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0) return;
+    exe[n] = '\0';
+    if (strncmp(exe, "/memfd:", 7) == 0) return;    // it is there
+    const int from = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    const int to = static_cast<int>(syscall(SYS_memfd_create, "shadowos-wipe", 1U /* MFD_CLOEXEC */ | 0x10U /* MFD_EXEC */));
+    struct stat s{};
+    if (from >= 0 && to >= 0 && fstat(from, &s) == 0) {
+        off_t have = 0;
+        while (have < s.st_size && sendfile(to, from, &have, static_cast<size_t>(s.st_size - have)) > 0) {}
+        if (have == s.st_size) fexecve(to, argv, environ);
+    }
+    // Without it, it still does all of its work wherever its file is the image's own.
+    fprintf(stderr, "shadowos-wipe: cannot run from memory: %s\n", strerror(errno));
+    if (from >= 0) close(from);
+    if (to >= 0) close(to);
+}
+
 int call(const char* verb) {
     int how;
     if (strcmp(verb, "poweroff") == 0) how = RB_POWER_OFF;
@@ -521,5 +545,6 @@ int main(int argc, char** argv) {
         fprintf(stderr, "shadowos-wipe: only root can do this\n");
         return 1;
     }
+    move_to_memory(argv);
     return strcmp(argv[1], "--watch") == 0 ? watch() : call(argv[1]);
 }
