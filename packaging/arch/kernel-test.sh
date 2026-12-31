@@ -176,7 +176,9 @@ zstd -dqc "$file" > /tmp/signed.ko
 head -c -1 /tmp/signed.ko > /tmp/unsigned.ko
 say unsigned "$(insmod /tmp/unsigned.ko 2>&1 && echo loaded)"
 say signed "$(insmod /tmp/signed.ko 2>&1 && echo loaded)"
-say trouble "$(dmesg | grep -E 'WARNING: |BUG: |Oops|CFI failure|UBSAN|general protection|Call Trace' | head -n 5 | tr '\n' '|')"
+# On a processor with a known flaw and no newer microcode, as in many virtual machines, the
+# kernel says where to read about it. That line begins with WARNING too.
+say trouble "$(dmesg | grep -v 'WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/' | grep -E 'WARNING: |BUG: |Oops|CFI failure|UBSAN|general protection|Call Trace' | head -n 5 | tr '\n' '|')"
 say taint "$(cat /proc/sys/kernel/tainted)"
 say end reached
 echo b > /proc/sysrq-trigger

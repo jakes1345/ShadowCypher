@@ -75,6 +75,15 @@ jobs:
             --env TMPDIR=/work --env PUBLISHED_URL --env UNPUBLISHED --env PACKAGER builder \
             /src/packaging/arch/build-kernel.sh /kernel
 
+      # Before it is started: whoever takes it from here starts it too, and a test that
+      # fails does not cost the next run an hour.
+      - name: Keep it for the next run
+        if: steps.look.outputs.due == '1' && steps.earlier.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/kernel
+          key: kernel-${{ inputs.publish && 'publish' || 'test' }}-${{ steps.look.outputs.inputs }}
+
       - name: Start it
         run: |
           [[ ! -e /dev/kvm ]] || sudo chmod 666 /dev/kvm
@@ -83,13 +92,6 @@ jobs:
               pacman -S --noconfirm --needed qemu-system-x86 cpio kmod iproute2 tcpdump openbsd-netcat \
                 clang lld llvm pahole > /dev/null
               /src/packaging/arch/kernel-test.sh /kernel'
-
-      - name: Keep it for the next run
-        if: steps.look.outputs.due == '1' && steps.earlier.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/kernel
-          key: kernel-${{ inputs.publish && 'publish' || 'test' }}-${{ steps.look.outputs.inputs }}
 
       - name: Hand it on
         uses: actions/upload-artifact@v4
