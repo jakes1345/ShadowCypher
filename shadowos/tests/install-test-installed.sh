@@ -251,7 +251,10 @@ expect "the key they are signed with is in pacman's keyring, and trusted" \
 # let in, and nothing that fetches software by itself.
 expect "pacman takes packages from ShadowOS's releases and Arch's repositories, and no other" \
     "$(pacman-conf --repo-list 2> /dev/null | paste -sd' ')" "shadowos-system core extra"
-unsigned=$(pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 !~ /(^| )Signature$/ { print name }' | grep -vxE 'shadowos-.+|shadowcypher|rnp' | paste -sd' ')
+# The kernel is ShadowOS's own too, unless this release has Arch's: its version tells.
+kernel=""
+[[ ! $(pacman -Q linux-hardened 2> /dev/null) =~ hardened[0-9]+\.[0-9]+- ]] || kernel=linux-hardened
+unsigned=$(pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 !~ /(^| )Signature$/ { print name }' | grep -vxE "shadowos-.+|shadowcypher|rnp${kernel:+|$kernel}" | paste -sd' ')
 expect "every package of Arch's was installed on a packager's signature" "$unsigned" ""
 expect "no account lets anybody in with an SSH key" \
     "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""

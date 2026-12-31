@@ -29,9 +29,14 @@ bring() {
         --retry 8 --retry-delay 10 --retry-all-errors --config -
 }
 printf '%s\n' {shadowos-system,core,extra,multilib}.{db,files} | bring
+# ShadowOS's kernel has the name of Arch's, and one number more in its version.
 tar -xOf shadowos-system.db --wildcards '*/desc' | awk -v OFS='\t' '
+    function ours() {
+        return name ~ /^(shadowos-.*|shadowcypher|rnp)$/ ||
+            (name ~ /^linux-hardened(-headers)?$/ && version ~ /hardened[0-9]+\.[0-9]+-/)
+    }
     /^%FILENAME%$/ { getline file } /^%NAME%$/ { getline name }
-    /^%VERSION%$/ { getline version; print name ~ /^(shadowos-.*|shadowcypher|rnp)$/ ? "shadowos" : "arch", name, version, file }
+    /^%VERSION%$/ { getline version; print ours() ? "shadowos" : "arch", name, version, file }
 ' | LC_ALL=C sort -t$'\t' -k2,2 > contents.tsv
 cut -f4 contents.tsv | sed 'p;s/$/.sig/' | bring
 echo ">> $(awk -F'\t' '$2 == "shadowos-release" { print $3 }' contents.tsv): $(wc -l < contents.tsv) packages, $(du -sh . | cut -f1)" >&2
