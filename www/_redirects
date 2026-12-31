@@ -3,6 +3,50 @@
 # GitHub release (.github/workflows/publish-arch.yml); install.sh and the key
 # are served from www/arch/.
 /arch/shadowos/x86_64/* https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo/:splat 302
+# ShadowOS's releases (packaging/release): a list of the packages of one release,
+# and the packages themselves. <release> is one, such as 2026.12.30, or stable,
+# the newest. Lists are the assets of the os-releases GitHub release. Packages are
+# spread over the os-packages-* ones by the start of their name, because a GitHub
+# release holds a thousand files. The first rule that fits counts.
+# packaging/release/place.sh reads where a file belongs from these lines.
+/os/:release/x86_64/shadowos-system.* https://github.com/jakes1345/ShadowCypher/releases/download/os-releases/:release.shadowos-system.:splat 302
+/os/:release/x86_64/core.* https://github.com/jakes1345/ShadowCypher/releases/download/os-releases/:release.core.:splat 302
+/os/:release/x86_64/extra.* https://github.com/jakes1345/ShadowCypher/releases/download/os-releases/:release.extra.:splat 302
+/os/:release/x86_64/multilib.* https://github.com/jakes1345/ShadowCypher/releases/download/os-releases/:release.multilib.:splat 302
+/os/:release/x86_64/liba* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/liba:splat 302
+/os/:release/x86_64/libb* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libb:splat 302
+/os/:release/x86_64/libc* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libc:splat 302
+/os/:release/x86_64/libd* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libd:splat 302
+/os/:release/x86_64/libe* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libe:splat 302
+/os/:release/x86_64/libf* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libf:splat 302
+/os/:release/x86_64/libg* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libg:splat 302
+/os/:release/x86_64/libh* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libh:splat 302
+/os/:release/x86_64/libi* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libi:splat 302
+/os/:release/x86_64/libj* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libj:splat 302
+/os/:release/x86_64/libk* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libk:splat 302
+/os/:release/x86_64/libl* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libl:splat 302
+/os/:release/x86_64/libm* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-liba/libm:splat 302
+/os/:release/x86_64/lib* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-libn/lib:splat 302
+/os/:release/x86_64/l* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-l/l:splat 302
+/os/:release/x86_64/m* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-l/m:splat 302
+/os/:release/x86_64/n* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-l/n:splat 302
+/os/:release/x86_64/o* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-l/o:splat 302
+/os/:release/x86_64/a* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-a/a:splat 302
+/os/:release/x86_64/b* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-a/b:splat 302
+/os/:release/x86_64/c* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-a/c:splat 302
+/os/:release/x86_64/d* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-a/d:splat 302
+/os/:release/x86_64/e* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-a/e:splat 302
+/os/:release/x86_64/f* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-a/f:splat 302
+/os/:release/x86_64/g* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-g/g:splat 302
+/os/:release/x86_64/h* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-g/h:splat 302
+/os/:release/x86_64/i* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-g/i:splat 302
+/os/:release/x86_64/j* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-g/j:splat 302
+/os/:release/x86_64/k* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-g/k:splat 302
+/os/:release/x86_64/p* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-p/p:splat 302
+/os/:release/x86_64/q* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-p/q:splat 302
+/os/:release/x86_64/r* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-p/r:splat 302
+/os/:release/x86_64/s* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-p/s:splat 302
+/os/:release/x86_64/* https://github.com/jakes1345/ShadowCypher/releases/download/os-packages-t/:splat 302
 # The homepage's download section.
 /download /#download 301
 

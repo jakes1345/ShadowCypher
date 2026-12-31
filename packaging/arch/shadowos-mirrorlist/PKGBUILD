@@ -2,14 +2,20 @@
 pkgname=shadowos-mirrorlist
 pkgver=1.0
 pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
-pkgdesc="ShadowOS repository mirrorlist"
+pkgdesc="Where ShadowOS's packages come from"
 arch=('any')
 url="https://shadowcypher.site"
 license=('MIT')
-backup=('etc/pacman.d/shadowos-mirrorlist')
-source=('shadowos-mirrorlist')
-sha256sums=('SKIP')
+# shadowos-mirrorlist: ShadowOS's own packages, for an Arch system that has them.
+# shadowos-system and shadowos-arch: ShadowOS's releases, which a ShadowOS system is
+# made of (packaging/release).
+source=('shadowos-mirrorlist' 'shadowos-system' 'shadowos-arch')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+backup=("${source[@]/#/etc/pacman.d/}")
 
 package() {
-    install -Dm644 "$srcdir/shadowos-mirrorlist" "$pkgdir/etc/pacman.d/shadowos-mirrorlist"
+    local file
+    for file in "${source[@]}"; do
+        install -Dm644 "$srcdir/$file" "$pkgdir/etc/pacman.d/$file"
+    done
 }

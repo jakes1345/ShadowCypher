@@ -116,6 +116,11 @@ package() {
     install -Dm644 "$AIROOTFS/usr/share/shadowos/tor/torbrowser-signing-key.asc" \
         "$pkgdir/usr/share/shadowos/tor/torbrowser-signing-key.asc"
 
+    # Which release this system has. pacman runs these two around every update from
+    # one release to another, however it was started.
+    install -Dm644 -t "$pkgdir/usr/share/libalpm/hooks" \
+        "$AIROOTFS"/usr/share/libalpm/hooks/shadowos-releases-{before,after}.hook
+
     # What is on record about each VPN provider. shadow-vpn reads its verdicts
     # from here and sets up nobody it marks avoid.
     install -Dm644 "$AIROOTFS/usr/share/shadowos/vpn/providers.json" \

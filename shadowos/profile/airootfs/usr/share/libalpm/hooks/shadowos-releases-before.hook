@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = shadowos-release
+
+[Action]
+Description = Noting what this release replaces, for shadow-update --undo...
+When = PreTransaction
+Exec = /usr/local/bin/shadowos-releases before

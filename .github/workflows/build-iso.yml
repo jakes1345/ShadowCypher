@@ -2,6 +2,9 @@ name: ShadowOS ISO Build
 
 # A full ISO build takes 60-90 minutes, so it runs for releases, for pull
 # requests that touch ShadowOS, and on demand, not on every push to main.
+#
+# release-os.yml calls it too, with the name of the release of ShadowOS that is due:
+# what passes here is what everybody gets as their next update.
 on:
   push:
     tags: ['v*']
@@ -11,17 +14,33 @@ on:
       - 'shadowos/**'
       # The image installs the packages in packaging/arch.
       - 'packaging/arch/**'
+      - 'packaging/release/**'
+      # Where a release is kept: packaging/release/place.sh reads it from there.
+      - 'www/_redirects'
       - '.github/workflows/build-iso.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: The name of the release to test, made of the published packages
+        type: string
+        required: true
 
 permissions:
   contents: write   # upload release assets
 
+env:
+  # The repository with ShadowOS's own packages, which publish-arch.yml looks after.
+  PUBLISHED_URL: https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo
+
 jobs:
-  build-iso:
-    name: Build ShadowOS ISO
+  # Everything a ShadowOS system is made of, once, at one version each: the image is
+  # made of it, the older installation is updated to it, and if this run is for a
+  # release it is what gets published, file for file (packaging/release).
+  assemble:
+    name: Put the release together
     runs-on: ubuntu-latest
-    timeout-minutes: 180   # archiso + ~175 packages takes ~60-90 min on cold cache
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -35,7 +54,95 @@ jobs:
           restore-keys: shadowos-pkgs-
 
       - name: Prepare directories
-        run: mkdir -p /tmp/pacman-cache /tmp/iso-out
+        run: mkdir -p /tmp/pacman-cache /tmp/packages /tmp/system
+
+      # A release has the packages publish-arch.yml has published and signed.
+      - name: Fetch ShadowOS's own packages
+        if: inputs.release
+        working-directory: /tmp/packages
+        run: |
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -O "$PUBLISHED_URL/shadowos.db"
+          tar -xOf shadowos.db --wildcards '*/desc' | awk '/^%FILENAME%$/ { getline; print; print $0 ".sig" }' |
+            xargs -n 1 -P 4 -I {} curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -O "$PUBLISHED_URL/{}"
+          ls -l
+
+      # Any other run is about this checkout, so they are built from it: as
+      # publish-arch.yml does it, and numbered as build.sh does.
+      - name: Build ShadowOS's own packages
+        if: ${{ !inputs.release }}
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            --volume /tmp/packages:/packages \
+            --env PUBLISHED_URL \
+            archlinux:latest \
+            bash -ex -c '
+              pacman -Syu --noconfirm --needed base-devel git
+              useradd -m builder
+              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
+              chown builder /packages
+              runuser -u builder -- env HOME=/home/builder PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
+                PUBLISHED_URL="$PUBLISHED_URL" \
+                bash /src/packaging/arch/build-repo.sh /packages
+            '
+
+      # A release that is only for a test is called the 90th of its day: it comes after
+      # whichever has been published today, and before tomorrow's.
+      - name: Put the release together
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src:ro" \
+            --volume /tmp/pacman-cache:/var/cache/pacman/pkg \
+            --volume /tmp/packages:/packages:ro \
+            --volume /tmp/system:/system \
+            --env GITHUB_SHA \
+            --env RELEASE="${RELEASE:-$(date -u +%Y.%m.%d).90}" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed base-devel git
+              useradd -m builder
+              SHADOWOS_BUILD_USER=builder bash /src/packaging/release/assemble.sh /packages "$RELEASE" /system
+            '
+          sudo chown -R "$USER" /tmp/system /tmp/packages /tmp/pacman-cache
+
+      - name: Hand on the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowos-system
+          path: /tmp/system
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+      - name: Hand on ShadowOS's own packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowos-packages
+          path: /tmp/packages
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  build-iso:
+    name: Build ShadowOS ISO
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare directories
+        run: mkdir -p /tmp/iso-out
+
+      - name: Fetch the release
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowos-system
+          path: /tmp/system
 
       - name: Resolve build version
         id: version
@@ -125,9 +232,9 @@ jobs:
               bash /src/shadowos/tests/torbrowser-test.sh
             '
 
-      # The ISO is some 780 packages, and one connection a mirror dropped while
-      # they were downloaded used to end the build. build.sh now fetches them
-      # first with fetch-packages.sh, which tries again. This runs that script
+      # A release is some 750 packages, and one connection a mirror dropped while
+      # they were downloaded used to end the build. assemble.sh now fetches them
+      # with fetch-packages.sh, which tries again. This runs that script
       # on a repository of the test's own, through a mirror that closes the
       # connections it is told to: every package has to arrive through two
       # dropped downloads, none twice, the install after it has to download
@@ -158,6 +265,21 @@ jobs:
             bash -e -c '
               pacman -Syu --noconfirm --needed diffutils
               bash /src/shadowos/tests/stage-profile-test.sh
+            '
+
+      # An installed system gets a whole release at once, from ShadowOS's own server.
+      # This publishes small releases to a server of the test's own and moves a machine
+      # made up for it through them: over from Arch, on to the next, back with undo and
+      # on again. A list or package somebody changed on the server has to be refused,
+      # and so has an old release offered as a new one.
+      - name: Test the releases, undo and redo
+        run: |
+          docker run --rm --privileged \
+            --volume "${{ github.workspace }}:/src:ro" \
+            archlinux:latest \
+            bash -e -c '
+              pacman -Syu --noconfirm --needed diffutils jq socat darkhttpd sudo curl gnupg util-linux
+              bash /src/shadowos/tests/release-test.sh
             '
 
       # What stays in the profile reaches an installation in shadowos-base, whose
@@ -194,7 +316,7 @@ jobs:
         run: |
           docker run --rm --privileged \
             --volume "${{ github.workspace }}:/build" \
-            --volume "/tmp/pacman-cache:/var/cache/pacman/pkg" \
+            --volume /tmp/system:/system \
             --volume "/tmp/iso-out:/iso-out" \
             archlinux:latest \
             bash -ex -c '
@@ -207,15 +329,10 @@ jobs:
               # as one of them needs a newer library than the image has.
               pacman -Syu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 
-              # build.sh builds the ShadowOS packages the image installs. That is
-              # makepkg, which refuses to run as root and installs what a
-              # package needs to build through sudo.
-              useradd -m builder
-              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
-
-              # Run the ShadowOS build script
+              # The image is made of the release from the job before, and of nothing
+              # else.
               cd /build/shadowos
-              SHADOWOS_BUILD_USER=builder bash build.sh
+              SHADOWOS_SYSTEM=/system bash build.sh
 
               # Export ISO to shared output directory
               cp out/*.iso /iso-out/
@@ -320,7 +437,7 @@ jobs:
             /tmp/iso-out/*.iso
             /tmp/iso-out/*.asc
             /tmp/iso-out/SHA256SUMS
-          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 14 }}
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || inputs.release && 4 || 14 }}
 
       - name: Attach to GitHub release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
@@ -337,14 +454,16 @@ jobs:
 
   # The job above tests what is new. Most people who run ShadowOS have an
   # installation from an earlier image, and get the new version as an update.
-  # This builds the first image that was made of packages, as it was made then,
-  # installs it, updates it with shadow-update to the packages of this checkout
-  # and to what Arch has today, and holds the result to all that a fresh
-  # installation is held to.
+  # This builds the first image that was made of packages, as it was made then, and
+  # installs it. Then it takes it through all that such an installation has before it:
+  # shadow-update from Arch, over to ShadowOS's releases, on to the one that is tested
+  # here, back with undo, a restart, and on again. The result is held to all that a
+  # fresh installation is held to.
   update-older:
     name: Update an older installation
+    needs: assemble
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       OLDER: 4ee1e590ba203f6a1844bef05276b6ac4e5f6499
       # Arch as it was that day: its container, and its packages from the Arch
@@ -405,23 +524,46 @@ jobs:
           path: /tmp/older-iso
           key: shadowos-older-iso-${{ env.OLDER }}
 
-      # As publish-arch.yml builds them, and numbered as build.sh does it.
-      - name: Build the packages to update to
+      - name: Fetch the release to update to
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowos-system
+          path: /tmp/newer
+
+      - name: Fetch ShadowOS's own packages
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowos-packages
+          path: /tmp/packages
+
+      # The release to come from is the one people have. Until there is one, it is made:
+      # of the same packages of ShadowOS's own, and of Arch's as they were a week ago.
+      - name: Get the release before it
         run: |
-          mkdir -p /tmp/packages
-          docker run --rm \
-            --volume "${{ github.workspace }}:/src:ro" \
-            --volume /tmp/packages:/packages \
-            archlinux:latest \
-            bash -ex -c '
-              pacman -Syu --noconfirm --needed base-devel git
-              useradd -m builder
-              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
-              chown builder /packages
-              runuser -u builder -- env HOME=/home/builder PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
-                PUBLISHED_URL=https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo \
-                bash /src/packaging/arch/build-repo.sh /packages
-            '
+          code=$(curl -sSL -o /dev/null -w '%{http_code}' --retry 6 --retry-delay 20 \
+            https://github.com/jakes1345/ShadowCypher/releases/download/os-releases/stable.shadowos-system.db)
+          if [[ $code == 200 ]]; then
+            bash packaging/release/fetch.sh stable /tmp/before
+          elif [[ $code == 404 ]]; then
+            mkdir -p /tmp/before
+            docker run --rm \
+              --volume "${{ github.workspace }}:/src:ro" \
+              --volume /tmp/packages:/packages:ro \
+              --volume /tmp/before:/before \
+              --env GITHUB_SHA \
+              --env DAY="$(date -u -d '7 days ago' +%Y.%m.%d)" \
+              archlinux:latest \
+              bash -e -c '
+                pacman -Syu --noconfirm --needed base-devel git
+                useradd -m builder
+                export SHADOWOS_BUILD_USER=builder ARCH_SERVER="https://archive.archlinux.org/repos/${DAY//.//}/\$repo/os/\$arch"
+                bash /src/packaging/release/assemble.sh /packages "$DAY" /before
+              '
+            sudo chown -R "$USER" /tmp/before
+          else
+            echo "::error::GitHub answered $code when asked for the newest release"
+            exit 1
+          fi
 
       # Without KVM this takes hours, as the install test does.
       - name: Install the older image, update it, and test the updated system
@@ -433,6 +575,7 @@ jobs:
             df -h /tmp | tail -n 1
             sudo INSTALL_TEST_FIRMWARE=uefi INSTALL_TEST_ENCRYPT=yes \
               INSTALL_TEST_MEDIUM=/tmp/older-medium.sh INSTALL_TEST_UPDATE=/tmp/packages \
+              INSTALL_TEST_RELEASES="/tmp/before /tmp/newer" \
               bash shadowos/tests/install-test.sh /tmp/older-iso/*.iso /tmp/install-test/updated
           else
             echo "::warning title=Update not tested::This runner has no KVM, so no older installation was updated."

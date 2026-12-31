@@ -13,6 +13,7 @@ set -uo pipefail
 
 LISTS=${SHADOW_UPDATE_LISTS:-/var/lib/pacman/sync}
 LOG=${SHADOW_UPDATE_LOG:-/var/log/pacman.log}
+LEFT=${SHADOW_UPDATE_LEFT:-/var/lib/shadowos/releases/left}
 # Lists older than this say little about what is waiting.
 OLD_DAYS=7
 ICON="󰚰"
@@ -23,6 +24,11 @@ say() {
         '{text: $text, class: ($class | split(" ")), tooltip: $tooltip}'
     exit 0
 }
+
+# After shadow-update --undo the lists are those of the release this system went back
+# to, so nothing is ever waiting by them.
+left=$(cat "$LEFT" 2> /dev/null)
+[[ -z $left ]] || HINT=$'\n\n'"You went back from ShadowOS $left. Until there is a newer release, no security fixes come in."$HINT
 
 if ! compgen -G "$LISTS/*.db" > /dev/null; then
     say "$ICON ?" old "Nobody has looked for updates on this system yet.$HINT"
@@ -43,7 +49,8 @@ esac
 # In English: "[ignored]" is one of the words pacman translates.
 waiting=$(LC_ALL=C pacman -Qu --dbpath "${SHADOW_UPDATE_DBPATH:-/var/lib/pacman}" 2> /dev/null | grep -v '\[ignored\]$')
 count=$(grep -c . <<< "$waiting")
-ours=$(grep -cE '^(shadowos-|shadowcypher)' <<< "$waiting")
+# Every release brings a new shadowos-release, which is only its name.
+ours=$(grep -E '^(shadowos-|shadowcypher)' <<< "$waiting" | grep -vc '^shadowos-release ')
 
 if (( then == 0 || days >= OLD_DAYS )); then
     known=""

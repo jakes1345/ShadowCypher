@@ -5,7 +5,8 @@
 #   stage-profile.sh <profile> <repository> <staged> [<file>=<path in the image> ...]
 #
 #   <profile>     shadowos/profile, which is only read
-#   <repository>  the [shadowos] repository packaging/arch/build-repo.sh wrote
+#   <repository>  a release of ShadowOS, as packaging/release/assemble.sh wrote it: Arch's
+#                 packages and ShadowOS's own
 #   <staged>      where the copy goes; it must not hold anything yet
 #   <file>=<path> a program the build compiled, to put into the copy's airootfs
 #
@@ -27,7 +28,8 @@
 #     packaging/arch/shadowos-base/image-files, which says how a new version of
 #     it reaches machines that are already installed.
 #   - profiledef.sh no longer sets the mode of a file a package installs.
-#   - pacman.conf has the repository, so mkarchiso can install from it.
+#   - pacman.conf has that release for its only repository, and as its cache. Every
+#     package of the image comes out of it, and mkarchiso downloads nothing.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -74,18 +76,23 @@ startdir="$recipes/shadowos-tools"
 . "$recipes/airootfs.sh"
 
 # ── The repository, and which of its packages the image installs ─────────────
-dbs=("$repo"/*.db)
-[[ ${#dbs[@]} -eq 1 && -e ${dbs[0]} ]] || die "$repo is not a pacman repository: it needs exactly one .db"
-repo_name=${dbs[0]##*/}
-repo_name=${repo_name%.db}
+# A release has Arch's lists beside its own. The image is made from its own, which names
+# every package it installs.
+repo_name=shadowos-system
+[[ -e $repo/$repo_name.db ]] || die "$repo is not a release: it has no $repo_name.db"
 
+# contents.tsv says which packages are ShadowOS's own. Only those are made from the
+# profile. A file that one of Arch's installs and the profile has as well is the
+# image's own setting, and stays.
+[[ -r $repo/contents.tsv ]] || die "$repo is not a release: it has no contents.tsv"
 declare -A file_of=()
-for file in "$repo"/*.pkg.tar.zst; do
-    [[ -e $file ]] || die "$repo holds no packages"
-    name=$(bsdtar -xOqf "$file" .PKGINFO | sed -n 's/^pkgname = //p')
-    [[ -n $name ]] || die "$file is not a package"
-    file_of[$name]=$file
-done
+while IFS=$'\t' read -r from name _ file; do
+    [[ $from == shadowos ]] || continue
+    [[ $(bsdtar -xOqf "$repo/$file" .PKGINFO | sed -n 's/^pkgname = //p') == "$name" ]] \
+        || die "$repo/$file is not the package $name"
+    file_of[$name]=$repo/$file
+done < "$repo/contents.tsv"
+(( ${#file_of[@]} )) || die "$repo holds none of ShadowOS's own packages"
 
 mapfile -t wanted < <(sed 's/#.*//;s/^[[:blank:]]*//;s/[[:blank:]]*$//;/^$/d' "$profile/packages.x86_64")
 ours=()
@@ -238,25 +245,17 @@ sort -u "$gone" "$packaged" | sed 's|.*|["/&"]=|' > "$work/entries"
 grep -vFf "$work/entries" "$profile/profiledef.sh" > "$staged/profiledef.sh" \
     || die "nothing is left of profiledef.sh"
 
-# ── pacman.conf: the repository, ahead of every other ────────────────────────
-# Its packages were built a moment ago from this checkout, by this build: a
-# signature would be this build vouching for itself. The repositories below
-# it are other people's, and stay as strict as they were.
-awk -v name="$repo_name" -v dir="$repo" '
-    !done && /^\[/ && $0 != "[options]" {
-        print "# The ShadowOS packages this image is built from. Added by stage-profile.sh."
-        print "[" name "]"
-        print "SigLevel = Never"
-        print "Server = file://" dir
-        print ""
-        done = 1
-    }
-    { print }
-    END { exit !done }
-' "$profile/pacman.conf" > "$staged/pacman.conf" || die "$profile/pacman.conf names no repository"
-if grep -qx "\[$repo_name\]" "$profile/pacman.conf"; then
-    die "$profile/pacman.conf has a [$repo_name] repository of its own"
-fi
+# ── pacman.conf: the release, and nothing else ───────────────────────────────
+# Every package of Arch's in it has its packager's signature, and pacman checks it.
+# ShadowOS's own may have been built a moment ago, from this checkout: a signature
+# would be this build vouching for itself. So a package without one is let in here,
+# and the boot test holds the finished image to it that only ShadowOS's own are.
+{
+    awk '/^\[/ && $0 != "[options]" { exit } /^SigLevel/ { next } { print }' "$profile/pacman.conf"
+    printf '# The release this image is made of. Added by stage-profile.sh.\n'
+    printf 'SigLevel = PackageOptional DatabaseOptional\nCacheDir = %s\n\n' "$repo"
+    printf '[%s]\nServer = file://%s\n' "$repo_name" "$repo"
+} > "$staged/pacman.conf"
 
 printf '>> Profile staged in %s\n' "$staged"
 printf '   %d packages of [%s] go into the image: %s\n' "${#ours[@]}" "$repo_name" "${ours[*]}"

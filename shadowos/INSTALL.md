@@ -63,18 +63,24 @@ The disk needs to be 16 GB or larger. The installed system starts on BIOS and on
 
 ## Update later
 
-Once installed, `pacman -Syu` pulls updates from:
-- **Arch core/extra** — kernel, drivers, base packages
-- **ShadowOS** — our branding, scripts, configs, ShadowCypher app
-
-The second is new with images built from ShadowOS's own packages: older images had those files copied in, and get Arch's updates only. The system settings the image puts under `/etc` (the firewall, AppArmor, the audit rules, SSH, Tor, the resolver) are files of that installation, and updates leave them as they are.
-
-Or use the friendly wrapper:
 ```bash
 shadow-update
 ```
 
+An update is a whole release of ShadowOS: the kernel, the drivers, the desktop, our own programs and everything else that came with the image, at versions that were installed, started and updated together before you get them. It comes from ShadowOS's own server, signed with our key. There is one on most days, and sooner when it closes a hole. If you have not updated for a while, one update takes you to the newest.
+
 It lists ShadowOS's own packages separately, shows which security advisories an update fixes, goes through Tor in `privacy` and `ghost` mode, and says when a new kernel needs a restart.
+
+If something does not work afterwards, go back to the release you had:
+```bash
+shadow-update --undo
+```
+
+That brings back the programs. Settings and files that a newer program has changed stay changed. Your system then stays on that release until there is a newer one than the one you left; `shadow-update --redo` takes that one after all. If the system does not start any more, start the stick you installed it from and copy your files off it.
+
+Programs you add yourself with `pacman -S` come from Arch, at the versions that go with the release you have. `shadow-update` updates them too.
+
+An installation from an older image moves over by itself: the first `shadow-update` brings the new updater, and the next one switches to our server. If you have changed `/etc/pacman.conf` or the list of mirrors, it leaves them alone and says what to change.
 
 ## Add ShadowOS to an existing Arch install
 

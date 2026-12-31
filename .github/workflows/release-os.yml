@@ -1,0 +1,123 @@
+name: Release ShadowOS
+
+# Makes the update every ShadowOS system gets: one release of all its packages, Arch's
+# and ShadowOS's own, tested as a whole and then published (packaging/release).
+#
+# It looks every four hours whether one is due: a day after the last when anything has a
+# new version, and at once when it is something in packaging/release/urgent. Then
+# build-iso.yml puts the release together, builds the image from it, boots it, installs
+# it, and updates an older installation to it. Only if all of that passes is it
+# published. If anything fails nothing changes for anybody, and the next run tries again.
+on:
+  schedule:
+    - cron: '23 1,5,9,13,17,21 * * *'
+  workflow_dispatch:
+    inputs:
+      now:
+        description: Make a release now, whether one is due or not
+        type: boolean
+        default: true
+
+# One at a time, and never cancelled halfway.
+concurrency:
+  group: release-os
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KEY_ID: 3ACC49288AC4F3BCBE1CDE98D9F1D18F1313F083
+  DOWNLOADS: https://github.com/jakes1345/ShadowCypher/releases/download
+
+jobs:
+  look:
+    name: See whether a release is due
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: archlinux:latest
+    outputs:
+      release: ${{ steps.look.outputs.release }}
+      previous: ${{ steps.look.outputs.previous }}
+    steps:
+      - name: Bring the container up to date
+        run: pacman -Syu --noconfirm
+      - uses: actions/checkout@v4
+      - name: Look
+        id: look
+        env:
+          FORCE: ${{ inputs.now && '1' || '0' }}
+        run: |
+          packaging/release/look.sh "$DOWNLOADS/arch-repo" "$DOWNLOADS/os-releases" 2> >(tee "$RUNNER_TEMP/why" >&2) | tee -a "$GITHUB_OUTPUT"
+          { echo '```'; grep -v '^>>' "$RUNNER_TEMP/why" | tail -n 200; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Build and test
+    needs: look
+    if: needs.look.outputs.release != ''
+    # build-iso.yml attaches the image to a version's release, which this never is.
+    # GitHub starts it only where it could.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-iso.yml
+    with:
+      release: ${{ needs.look.outputs.release }}
+
+  # The first release is some 1500 files, and GitHub takes about a thousand an hour from
+  # a workflow, so that one takes hours. After it only what is new is sent.
+  publish:
+    name: Publish
+    needs: [look, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: write   # the releases that hold the packages and the lists
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE: ${{ needs.look.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the release that was tested
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowos-system
+          path: ${{ runner.temp }}/system
+
+      - name: Import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [[ -n $APT_SIGNING_KEY ]] || { echo "::error::APT_SIGNING_KEY is not set; cannot sign the release"; exit 1; }
+          base64 -d <<< "$APT_SIGNING_KEY" | gpg --batch --import
+          gpg --batch --list-secret-keys "$KEY_ID"
+
+      - name: Publish
+        run: SIGN_KEY=$KEY_ID packaging/release/publish.sh "$RUNNER_TEMP/system" github
+
+      # As a ShadowOS system does it: the address from shadowos-mirrorlist, the key from
+      # shadowos-keyring, and pacman checking the lists and every package.
+      - name: Check what people get
+        run: |
+          expected=$(wc -l < "$RUNNER_TEMP/system/contents.tsv")
+          docker run --rm --volume "$PWD:/src:ro" --env EXPECTED="$expected" --env RELEASE archlinux:latest bash -euo pipefail -c '
+            pacman-key --init
+            pacman-key --populate archlinux
+            pacman-key --add /src/packaging/arch/shadowos-keyring/shadowos.gpg
+            pacman-key --lsign-key 3ACC49288AC4F3BCBE1CDE98D9F1D18F1313F083
+            { printf "[options]\nArchitecture = x86_64\nParallelDownloads = 8\n\n[shadowos-system]\n"; cat /src/packaging/arch/shadowos-mirrorlist/shadowos-system; } > /etc/pacman.conf
+            pacman -Syy
+            has=$(pacman -Si shadowos-release | sed -n "s/^Version *: //p")
+            if [[ $has != "$RELEASE-1" ]]; then echo "::error::shadowcypher.site offers $has and not $RELEASE"; exit 1; fi
+            mapfile -t all < <(pacman -Slq shadowos-system)
+            if (( ${#all[@]} != EXPECTED )); then echo "::error::the list has ${#all[@]} packages and not $EXPECTED"; exit 1; fi
+            pacman -Swdd --noconfirm "${all[@]}"
+          '
+          echo "ShadowOS $RELEASE is published: $expected packages. A stock Arch container fetched all of them from shadowcypher.site and checked every signature." >> "$GITHUB_STEP_SUMMARY"

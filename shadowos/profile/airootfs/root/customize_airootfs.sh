@@ -77,22 +77,14 @@ if [ -f /etc/mkinitcpio.conf ] && ! grep -E '^HOOKS=.*plymouth' /etc/mkinitcpio.
 fi
 mkinitcpio -P || true
 
-# ── ShadowOS package repository ───────────────────────────────────────────────
-# ShadowOS's own packages (shadowos-*, shadowcypher) were installed from the
-# copy of the repository the build made. The running system gets their updates
-# from the published one: shadowos-mirrorlist names it, and shadowos-keyring
-# holds its key, which pacman trusts once the installer has made pacman's
-# keyring (pacman-key --populate). Without the list there is nothing to add,
-# and an image that cannot update itself is not built.
-[ -s /etc/pacman.d/shadowos-mirrorlist ] || { echo "shadowos-mirrorlist is not installed" >&2; exit 1; }
-if ! grep -q '^\[shadowos\]' /etc/pacman.conf; then
-    cat >> /etc/pacman.conf <<'PACMANCONF'
-
-[shadowos]
-SigLevel = Required DatabaseOptional
-Include = /etc/pacman.d/shadowos-mirrorlist
-PACMANCONF
-fi
+# ── Where the system's packages come from ─────────────────────────────────────
+# The image was made of one release: every package from the copy of it that the build
+# made or was given. The system updates to the next release from ShadowOS's server, and
+# programs people add come from Arch at the versions that release goes with. See
+# shadowos-releases. Its lists are signed with the key in shadowos-keyring, which pacman
+# trusts once the installer has made pacman's keyring (pacman-key --populate). An image
+# that cannot update itself is not built.
+/usr/local/bin/shadowos-releases adopt --new
 
 # ── Initial mode = normal ─────────────────────────────────────────────────────
 /etc/shadowos/modes/normal/apply.sh 2>/dev/null || true

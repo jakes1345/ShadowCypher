@@ -10,12 +10,17 @@
 #   - Arch's packages, the ones named in profile/packages.x86_64;
 #   - ShadowOS's own packages (packaging/arch), built here from this checkout.
 #     The image installs them like any other package, so a system installed
-#     from it gets their updates from the [shadowos] repository;
+#     from it gets a new version of them with its other updates;
 #   - the files in profile/airootfs that no package installs: what is the
 #     live medium's alone, and system configuration that is the image's.
 #
+# The packages go through packaging/release/assemble.sh, which makes one release of
+# them: the image holds what a system is updated to, and nothing beside it.
+#
 # Nothing is written into the checkout outside shadowos/work and shadowos/out.
 #
+#   SHADOWOS_SYSTEM=<directory>    a release that is put together already. The image is
+#                                  made of that one, and no package is built here.
 #   SHADOWOS_BUILD_USER=<user>     who builds the packages. makepkg refuses to
 #                                  run as root; the default is whoever ran sudo.
 #   SHADOWOS_PUBLISHED_URL=<url>   the published [shadowos] repository. A package
@@ -38,7 +43,9 @@ OUT="$HERE/out"
 REPO_ROOT="$(cd "$HERE/.." && pwd)"
 BUILD_DATE="$(date +%Y.%m.%d)"
 
-PKG_REPO="$WORK/shadowos-repo"        # the [shadowos] packages the image is built from
+PKG_REPO="$WORK/shadowos-repo"        # ShadowOS's own packages
+SYSTEM="${SHADOWOS_SYSTEM:-$WORK/system}"   # the release the image is made of
+KEYRING="$WORK/gnupg"                 # the keys its packages are checked with
 STAGED="$WORK/staged-profile"         # the profile mkarchiso is given
 INSTALLER_BUILD="$WORK/installer-build"
 PUBLISHED_URL="${SHADOWOS_PUBLISHED_URL-https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo}"
@@ -53,13 +60,21 @@ if ! command -v mkarchiso >/dev/null 2>&1; then
   exit 1
 fi
 
-BUILD_USER="${SHADOWOS_BUILD_USER:-${SUDO_USER:-}}"
-if [[ -z "$BUILD_USER" ]] || ! BUILD_UID="$(id -u "$BUILD_USER" 2>/dev/null)" || [[ "$BUILD_UID" -eq 0 ]]; then
-  echo "The packages are built with makepkg, which does not run as root." >&2
-  echo "Run this through sudo from a normal account, or name one: SHADOWOS_BUILD_USER=<user> $0" >&2
-  exit 1
+if [[ -n "${SHADOWOS_SYSTEM:-}" ]]; then
+  if [[ ! -r "$SYSTEM/contents.tsv" || ! -r "$SYSTEM/shadowos-system.db" ]]; then
+    echo "$SYSTEM holds no release: packaging/release/assemble.sh makes one." >&2
+    exit 1
+  fi
+  SYSTEM="$(cd "$SYSTEM" && pwd)"
+else
+  BUILD_USER="${SHADOWOS_BUILD_USER:-${SUDO_USER:-}}"
+  if [[ -z "$BUILD_USER" ]] || ! BUILD_UID="$(id -u "$BUILD_USER" 2>/dev/null)" || [[ "$BUILD_UID" -eq 0 ]]; then
+    echo "The packages are built with makepkg, which does not run as root." >&2
+    echo "Run this through sudo from a normal account, or name one: SHADOWOS_BUILD_USER=<user> $0" >&2
+    exit 1
+  fi
+  BUILD_HOME="$(getent passwd "$BUILD_USER" | cut -d: -f6)"
 fi
-BUILD_HOME="$(getent passwd "$BUILD_USER" | cut -d: -f6)"
 
 mkdir -p "$WORK" "$OUT"
 
@@ -80,12 +95,23 @@ fi
 # UNPUBLISHED: this build's packages go into an image and not into the
 # repository, so none of them may take a release number the repository has
 # yet to give out.
-echo ">> Building the ShadowOS packages (packaging/arch) as $BUILD_USER"
-install -d -o "$BUILD_USER" "$PKG_REPO"
-runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME" USER="$BUILD_USER" LOGNAME="$BUILD_USER" \
-  PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
-  ${PUBLISHED_URL:+PUBLISHED_URL="$PUBLISHED_URL"} \
-  bash "$REPO_ROOT/packaging/arch/build-repo.sh" "$PKG_REPO"
+if [[ -z "${SHADOWOS_SYSTEM:-}" ]]; then
+  echo ">> Building the ShadowOS packages (packaging/arch) as $BUILD_USER"
+  install -d -o "$BUILD_USER" "$PKG_REPO"
+  runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME" USER="$BUILD_USER" LOGNAME="$BUILD_USER" \
+    PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
+    ${PUBLISHED_URL:+PUBLISHED_URL="$PUBLISHED_URL"} \
+    bash "$REPO_ROOT/packaging/arch/build-repo.sh" "$PKG_REPO"
+
+  # ── The release ──────────────────────────────────────────────────────────
+  # Those packages and Arch's, at the versions Arch has at this moment. mkarchiso
+  # installs them all in one pacman transaction, and that transaction is given up when
+  # one download in it fails. So they are fetched before it, by a script that tries
+  # again when a mirror drops a connection (fetch-packages.sh).
+  echo ">> Putting the release together"
+  SHADOWOS_BUILD_USER="$BUILD_USER" \
+    bash "$REPO_ROOT/packaging/release/assemble.sh" "$PKG_REPO" "$(date -u +%Y.%m.%d)" "$SYSTEM"
+fi
 
 # ── The installer's window ───────────────────────────────────────────────
 # The installer is the only way the image gets onto a disk, so an image is
@@ -107,7 +133,7 @@ echo "   Built: shadowos-installer ($(du -sh "$INSTALLER_BUILD/shadowos-installe
 # A copy of profile/, without the files the packages above install: see
 # stage-profile.sh. The copy is this script's own and is made afresh.
 rm -rf "$STAGED"
-bash "$HERE/stage-profile.sh" "$PROFILE" "$PKG_REPO" "$STAGED" \
+bash "$HERE/stage-profile.sh" "$PROFILE" "$SYSTEM" "$STAGED" \
   "$INSTALLER_BUILD/shadowos-installer=/usr/local/bin/shadowos-installer"
 
 # The ISO used to carry a snapshot of the old Python/GTK app in
@@ -125,22 +151,14 @@ if [[ -d "$GRUB_THEME_SRC" ]]; then
   echo ">> GRUB theme staged for the ISO's boot menu"
 fi
 
-# ── The image's packages ─────────────────────────────────────────────────
-# pacman takes a package from its cache when a file of that name is there.
-# A ShadowOS package built from another checkout can have the name of one
-# built here and not be the same file, and pacman would stop over it. So the
-# cache gives up its copies, and gets these.
-CACHE_DIR="$(pacman-conf --config "$STAGED/pacman.conf" CacheDir | head -n 1)"
-for package in "$PKG_REPO"/*.pkg.tar.zst; do
-  rm -f -- "${CACHE_DIR%/}/${package##*/}" "${CACHE_DIR%/}/${package##*/}.sig"
-done
-
-# mkarchiso installs them all in one pacman transaction, and that transaction
-# is given up when one download in it fails. So they are fetched into pacman's
-# cache first, by a script that tries again when a mirror drops a connection.
-# mkarchiso then finds them there. The fetch checks every signature, as the
-# install does, against the keys of Arch's packagers in pacman's keyring.
-bash "$HERE/fetch-packages.sh" "$STAGED"
+# ── The keys ─────────────────────────────────────────────────────────────
+# pacman checks each package again as it goes into the image: Arch's against the keys
+# of Arch's packagers, ShadowOS's own, where they come signed, against ours. The
+# machine's own keyring does not know ours, so there is one for this.
+# shellcheck source=../packaging/release/keyring.sh
+. "$REPO_ROOT/packaging/release/keyring.sh"
+make_keyring "$KEYRING"
+sed -i "/^\[options\]/a GPGDir = $KEYRING" "$STAGED/pacman.conf"
 
 echo ">> Building ShadowOS ISO (mkarchiso)"
 mkarchiso -v -w "$WORK" -o "$OUT" "$STAGED"

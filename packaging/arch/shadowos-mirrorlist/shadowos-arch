@@ -1,0 +1,7 @@
+# Where the programs you add to ShadowOS come from: Arch, at the versions it had when
+# the release this system is on was made, so that they fit it. The lists come from
+# ShadowOS's server (shadowos-system). The packages come from Arch's own servers: the
+# one for current versions, then the archive, which keeps every version there was.
+CacheServer = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+CacheServer = https://archive.archlinux.org/packages/.all
+Include = /etc/pacman.d/shadowos-system

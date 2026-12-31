@@ -39,11 +39,16 @@
 #   INSTALL_TEST_UPDATE=<directory>   the ISO is an older one, and the directory holds
 #                                     the [shadowos] repository as it is to be published
 #                                     now (packaging/arch/build-repo.sh). Before the
-#                                     second machine, one more starts from the disk and
-#                                     updates it, and all that follows is checked on the
-#                                     updated system: it has to be what a fresh
-#                                     installation is. See install-test-update.sh. This
-#                                     machine is let out to Arch's mirrors.
+#                                     second machine, two more start from the disk, and
+#                                     update it, go back, and update it again. All that
+#                                     follows is checked on the updated system: it has to
+#                                     be what a fresh installation is. See
+#                                     install-test-update.sh. These two machines are let
+#                                     out to Arch's servers.
+#   INSTALL_TEST_RELEASES="<directory> <directory>"
+#                                     for the same: two releases of ShadowOS as
+#                                     packaging/release/assemble.sh wrote them. An older
+#                                     one, and the one to be tested.
 #   INSTALL_TEST_MEDIUM=<script>      what is checked on the installation medium, for an
 #                                     older ISO the install-test-medium.sh it came with
 #
@@ -51,7 +56,7 @@
 # BIOS one, so each way of naming partitions gets a run.
 #
 # Needs qemu-system-x86_64, with UEFI also swtpm, and 12 GB free where temporary
-# files go (TMPDIR). An update also needs gpg and mke2fs, and 6 GB more.
+# files go (TMPDIR). An update also needs gpg and mke2fs, and 18 GB more.
 # With KVM a run takes some fifteen minutes. Without it the machines are
 # emulated, and it takes three hours or more.
 set -euo pipefail
@@ -74,9 +79,13 @@ packages=${INSTALL_TEST_UPDATE:-}
 command -v qemu-system-x86_64 > /dev/null || { echo "qemu-system-x86_64 is not installed" >&2; exit 2; }
 need=12
 if [[ -n $packages ]]; then
-    need=18
+    need=30
     [[ -r $in_update ]] || { echo "$in_update is missing" >&2; exit 2; }
     [[ -r $packages/shadowos.db ]] || { echo "$packages holds no [shadowos] repository" >&2; exit 2; }
+    read -r older_dir newer_dir <<< "${INSTALL_TEST_RELEASES:-}"
+    for dir in "$older_dir" "$newer_dir"; do
+        [[ -r $dir/shadowos-system.db && -r $dir/contents.tsv ]] || { echo "INSTALL_TEST_RELEASES names two releases that assemble.sh wrote, the older one first; [$dir] is none" >&2; exit 2; }
+    done
     for tool in gpg mke2fs; do
         command -v "$tool" > /dev/null || { echo "$tool is not installed" >&2; exit 2; }
     done
@@ -407,31 +416,46 @@ machine medium "ShadowOS install test, on the installation medium" 30 240 \
 usb=(-device qemu-xhci -device usb-kbd)
 
 # ── The update, for an older ISO ─────────────────────────────────────────────
-# ShadowOS's packages go in on a disk, signed with a key that exists for this run
-# only: pacman takes no package from [shadowos] without a signature it trusts, nor a
-# list without one where it has had a signed list before. That stays as it is.
+# ShadowOS's packages and the two releases go in on a disk, signed with a key that
+# exists for this run only: pacman takes no package of ours without a signature it trusts,
+# and no list of a release. That stays as it is.
 if [[ -n $packages ]]; then
     mkdir -m 700 "$work/key"
-    mkdir "$work/packages"
-    cp -L "$packages"/shadowos.db "$packages"/*.pkg.tar.zst "$work/packages/"
+    name_of() { awk -F'\t' '$2 == "shadowos-release" { sub(/-[^-]*$/, "", $3); print $3 }' "$1/contents.tsv"; }
+    older=$(name_of "$older_dir") newer=$(name_of "$newer_dir")
+    [[ -n $older && $older != "$newer" ]] || { echo "The two releases are [$older] and [$newer]" >&2; exit 2; }
+    disk=$work/packages
+    mkdir -p "$disk/shadowos" "$disk/os/$older/x86_64" "$disk/os/$newer/x86_64"
+    # As links, where that can be: the two releases are 4 GB, and most of it is in both.
+    take() { cp -lL "$@" 2> /dev/null || cp -L "$@"; }
+    take "$packages"/shadowos.db "$packages"/*.pkg.tar.zst "$disk/shadowos/"
+    take "$older_dir"/* "$disk/os/$older/x86_64/"
+    take "$newer_dir"/* "$disk/os/$newer/x86_64/"
+    for file in "$disk/os/$newer/x86_64"/*.pkg.tar.zst{,.sig}; do
+        if cmp -s "$file" "$disk/os/$older/x86_64/${file##*/}"; then ln -f "$disk/os/$older/x86_64/${file##*/}" "$file"; fi
+    done
     key=(gpg --homedir "$work/key" --batch --quiet --yes --pinentry-mode loopback --passphrase "")
     "${key[@]}" --quick-generate-key "ShadowOS install test, this run only" ed25519 sign 2d
-    "${key[@]}" --armor --export > "$work/packages/test-key.asc"
-    for file in "$work"/packages/shadowos.db "$work"/packages/*.pkg.tar.zst; do
-        "${key[@]}" --detach-sign "$file"
+    "${key[@]}" --armor --export > "$disk/test-key.asc"
+    for file in "$disk"/shadowos/*.pkg.tar.zst "$disk"/os/*/x86_64/*.pkg.tar.zst "$disk"/shadowos/shadowos.db "$disk"/os/*/x86_64/*.db; do
+        [[ -e $file.sig && $file != *.db ]] || "${key[@]}" --detach-sign "$file"
     done
-    chmod -R a+rX "$work/packages"
-    mke2fs -q -t ext4 -d "$work/packages" "$work/packages.img" "$(( $(du -sm "$work/packages" | cut -f1) + 64 ))M"
-    hand "$in_update"
-    [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+    chmod -R a+rX "$disk"
+    mke2fs -q -t ext4 -m 0 -d "$disk" "$work/packages.img" "$(( $(du -sm "$disk" | cut -f1) * 21 / 20 + 128 ))M"
+    printf 'older=%s\nnewer=%s\n' "$older" "$newer" >> "$work/settings"
     network=restrict=off
-    machine update "ShadowOS install test, updating" 45 300 \
-        "${usb[@]}" \
-        -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
-        -device "$(own_disk 0)" \
-        -drive "if=none,id=packages,format=raw,readonly=on,file=$work/packages.img" \
-        -device virtio-blk-pci,drive=packages,serial=shadowos-repo \
-        || failed
+    for turn in "" back; do
+        echo "turn=$turn" >> "$work/settings"
+        hand "$in_update"
+        [[ $encrypt == no ]] || credential cryptsetup.passphrase "$work/passphrase"
+        machine "update${turn:+-$turn}" "ShadowOS install test, updating${turn:+ again}" 75 600 \
+            "${usb[@]}" \
+            -drive "if=none,id=disk,format=raw,discard=unmap,file=$work/disk.img" \
+            -device "$(own_disk 0)" \
+            -drive "if=none,id=packages,format=raw,readonly=on,file=$work/packages.img" \
+            -device virtio-blk-pci,drive=packages,serial=shadowos-repo \
+            || failed
+    done
     network=restrict=on
     updated=", updated"
 fi

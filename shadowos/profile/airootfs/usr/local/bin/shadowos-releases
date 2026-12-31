@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# shadowos-releases — which release of ShadowOS this system has, and moving between
+# them. shadow-update does this for you; on its own this says where things stand.
+#
+# A release is every package a ShadowOS system is made of, at the versions that were
+# started, installed and updated together before anybody was given them. They come
+# from ShadowOS's own server, as the repository [shadowos-system]. Programs you add
+# yourself come from Arch, at the versions Arch had when the release was made, so
+# that they fit it. /etc/pacman.d/shadowos-system says which release that is:
+# "stable" is the newest one there is.
+#
+#   shadowos-releases          the release this system has, and the one before it
+#
+# For shadow-update and pacman, as root:
+#
+#   shadowos-releases lists [--look]   fetch the package lists of the release this
+#                                      system is to have next. --look: change nothing
+#                                      about which one that is
+#   shadowos-releases undo             go back to the release before the last update
+#   shadowos-releases redo             and take the one that was left after all
+#   shadowos-releases adopt [--new]    take the system from releases from now on, on a
+#                                      system that has been updating from Arch
+#   shadowos-releases before|after     pacman's hook: what was there before an update
+set -uo pipefail
+export LC_ALL=C
+
+CONF=/etc/pacman.conf
+SOURCE=/etc/pacman.d/shadowos-system      # which release, for all of pacman's lists
+ARCH=/etc/pacman.d/shadowos-arch          # where the programs you add come from
+RELEASE=/usr/share/shadowos/release       # what the package shadowos-release says
+STATE=/var/lib/shadowos/releases
+#   before/release, before/packages   what the last update replaced
+#   left                              the release that undo went back from
+
+say() { echo "$*"; }
+die() { echo "$*" >&2; exit 1; }
+
+# The release this system has. Nothing, where it never took one.
+have() { sed -n 's/^RELEASE=//p' "$RELEASE" 2> /dev/null; }
+# The one pacman's lists are to be of: stable, or a release by its name.
+source_now() { sed -n 's|^Server *= *.*/os/\([^/]*\)/\$arch *$|\1|p' "$SOURCE" 2> /dev/null | head -n 1; }
+adopted() { [[ $(pacman-conf --repo-list 2> /dev/null | head -n 1) == shadowos-system ]]; }
+newer() { (( $(vercmp "$1" "$2") > 0 )); }
+# Was this system installed from the ShadowOS image? The image has the configuration of
+# the desktop there. An Arch system with some of our packages on it goes on with Arch.
+from_image() { [[ -e /etc/shadowos/desktop/hyprland.lua || -L /etc/shadowos/desktop/hyprland.lua ]]; }
+
+need_root() { (( EUID == 0 )) || die "Run this with sudo."; }
+
+# take_from <release or stable>: from now on, pacman's lists are that one's.
+take_from() {
+    sed -i "s|^\(Server *= *.*/os/\)[^/]*\(/\$arch *\)\$|\1$1\2|" "$SOURCE"
+    [[ $(source_now) == "$1" ]] || die "$SOURCE has no line this can change. As it comes, it says: Server = https://shadowcypher.site/os/stable/\$arch"
+}
+
+# newest_of <release or stable>: the name of that release, from the server. Its list is
+# fetched into a place of its own, and pacman checks that ShadowOS's key signed it.
+newest_of() {
+    local look=$STATE/look
+    install -d -m 755 "$STATE" "$look"
+    {
+        awk '/^\[/ && $0 != "[options]" { exit } { print }' "$CONF"
+        printf '[shadowos-system]\nSigLevel = Required\n'
+        sed -n "s|^\(Server *= *.*/os/\)[^/]*\(/\$arch *\)\$|\1$1\2|p" "$SOURCE"
+    } > "$STATE/look.conf"
+    pacman --config "$STATE/look.conf" --dbpath "$look" --logfile /dev/null -Syy > "$STATE/look.log" 2>&1 || return 1
+    pacman --config "$STATE/look.conf" --dbpath "$look" -Sl shadowos-system |
+        awk '$2 == "shadowos-release" { sub(/-[^-]*$/, "", $3); print $3; found = 1 } END { exit !found }'
+}
+why_not() { grep -E '^(error|warning): ' "$STATE/look.log" 2> /dev/null | tail -n 3 | sed 's/^/    /'; }
+
+# ── From Arch's mirrors to releases ──────────────────────────────────────────
+# A system from an image made before there were releases takes every package from
+# Arch's mirrors, and ShadowOS's own few from a repository listed after them. What is
+# written instead is what a new image has. /etc/pacman.conf stays yours: if the parts
+# this would change are not as the image had them, it says so and leaves them.
+settings_for_releases() {
+    awk '
+        # A section is read to its end first, and then written, changed or left out.
+        function flush(    i) {
+            if (name == "[shadowos]" && !other) { count = 0 }
+            if (count && name != "" && name != "[options]" && !added) {
+                print "# ShadowOS itself: every package of the system, at the versions of one release."
+                print "# Listed first, so that its packages come before others of the same name."
+                print "[shadowos-system]"
+                print "Include = /etc/pacman.d/shadowos-system"
+                print ""
+                added = 1
+            }
+            for (i = 1; i <= count; i++) print line[i]
+            count = 0; other = 0
+        }
+        /^\[/ { flush(); name = $1 }
+        {
+            if (commented || ($0 ~ /^Include/ && name ~ /^\[(core|extra|multilib)\]$/))
+                sub(/Include = \/etc\/pacman\.d\/mirrorlist/, "Include = /etc/pacman.d/shadowos-arch")
+            commented = ($0 ~ /^#\[multilib\]/)
+            if (name == "[shadowos]" && $0 !~ /^(\[shadowos\]|SigLevel = .*|Include = \/etc\/pacman\.d\/shadowos-mirrorlist|[ \t]*)$/) other = 1
+            line[++count] = $0
+        }
+        END { flush() }
+    ' "$CONF"
+}
+
+adopt() {
+    local new repo servers
+    adopted && return 0
+    [[ -s $SOURCE && -s $ARCH ]] || die "$SOURCE and $ARCH are missing: they come with the package shadowos-mirrorlist."
+    new=$(mktemp /etc/pacman.conf.XXXXXX) || exit 1
+    settings_for_releases > "$new"
+    chmod 644 "$new"
+    servers=""
+    for repo in core extra; do servers+=$(pacman-conf --config "$new" --repo "$repo" Server 2> /dev/null | grep -v "/os/$(source_now)/"); done
+    if [[ $(pacman-conf --config "$new" --repo-list 2> /dev/null | head -n 1) != shadowos-system || -n $servers ||
+          -z $(pacman-conf --config "$new" --repo core Server 2> /dev/null) ]]; then
+        rm -f "$new"
+        die "This system goes on updating from Arch: [core] and [extra] in $CONF are not as ShadowOS had them, so they were left alone. For ShadowOS's releases, put \"Include = $ARCH\" in both in place of what they have, and [shadowos-system] with \"Include = $SOURCE\" before them."
+    fi
+    [[ ${1:-} == --new ]] || cp -p "$CONF" "$CONF.before-releases"
+    mv "$new" "$CONF"
+}
+
+# ── The package lists ────────────────────────────────────────────────────────
+# pacman asks the server for a list only if it is newer than the one it has. A list of
+# another release can be older than that and still be the one to take. So wherever the
+# source changes, the lists are fetched whatever their date: -Syy.
+fetch() {
+    local said
+    said=$(pacman "$1" 2>&1) && return 0
+    # A release becomes the newest one by replacing its lists on the server, each and
+    # its signature one after the other. Somebody who asks in between gets two that do
+    # not belong together.
+    if grep -q "PGP signature" <<< "$said"; then
+        sleep 45
+        said=$(pacman -Syy 2>&1) && return 0
+    fi
+    tail -n 5 <<< "$said" >&2
+    return 1
+}
+
+lists() {
+    local look=0 left offered
+    [[ ${1:-} == --look ]] && look=1
+    if ! adopted; then
+        if ! from_image || ! offered=$(newest_of stable); then
+            # Also before the first release, and where the server cannot be reached.
+            fetch -Sy
+            return
+        fi
+        if (( look )); then
+            say "ShadowOS has releases of its own now: every package of the system from ShadowOS's server, tested together. shadow-update moves this system to them."
+            fetch -Sy
+            return
+        fi
+        if ! adopt; then
+            fetch -Sy
+            return
+        fi
+        say "From now on this system is updated from ShadowOS's own releases, and no longer straight from Arch. The newest is $offered."
+        say "What was in $CONF is in $CONF.before-releases."
+        fetch -Syy
+        return
+    fi
+    left=$(cat "$STATE/left" 2> /dev/null)
+    if [[ -n $left ]]; then
+        if ! offered=$(newest_of stable); then
+            echo "ShadowOS's server could not be asked for the newest release:" >&2
+            why_not >&2
+            return 1
+        fi
+        if ! newer "$offered" "$left"; then
+            say "This system stays at $(have): you went back to it from $left, and there is no newer release yet."
+            say "To take $left after all: shadow-update --redo"
+            fetch -Sy
+            return
+        fi
+        if (( look )); then
+            say "You went back from $left. There is a newer release now, $offered: shadow-update takes it."
+            fetch -Sy
+            return
+        fi
+        say "You went back from $left. There is a newer release now: $offered."
+        take_from stable
+        rm -f "$STATE/left"
+        fetch -Syy
+        return
+    fi
+    fetch -Sy
+}
+
+# An update makes a system what the release is, older versions included. So whoever got
+# into the server could hand out an old release, with our signature on it, to bring back
+# holes that have been closed. A system only goes to an older one when it is told to.
+not_older() {
+    local offered
+    adopted && [[ -n $(have) ]] || return 0
+    offered=$(pacman -Sl shadowos-system 2> /dev/null | awk '$2 == "shadowos-release" { sub(/-[^-]*$/, "", $3); print $3 }')
+    newer "$(have)" "${offered:-0}" || return 0
+    echo "The server offers ShadowOS ${offered:-(without a name)}, and this system has $(have), which is newer. Something is wrong with the server or with the way to it, so nothing is installed from there." >&2
+    return 1
+}
+
+# ── Going back ───────────────────────────────────────────────────────────────
+# pacman's hook runs "before" when an update to another release is about to replace
+# files, and "after" when it is done. That way what was there is known however the
+# update was started.
+before() {
+    rm -rf "$STATE/pending"
+    install -d -m 755 "$STATE/pending"
+    have > "$STATE/pending/release"
+    { pacman -Qe | sed 's/^/explicit /'; pacman -Qd | sed 's/^/dependency /'; } > "$STATE/pending/packages"
+}
+after() {
+    local was now
+    was=$(cat "$STATE/pending/release" 2> /dev/null)
+    now=$(have)
+    if [[ -n $was ]] && newer "$now" "$was"; then
+        rm -rf "$STATE/before"
+        mv "$STATE/pending" "$STATE/before"
+        return 0
+    fi
+    # The first release a system takes has none before it. And after going back, the
+    # one before that is not on record.
+    [[ $was == "$now" ]] || rm -rf "$STATE/before"
+    rm -rf "$STATE/pending"
+}
+
+undo() {
+    local to now was missing=() kept=() brought=() reason name version there
+    adopted || die "This system has no release yet to go back from: shadow-update moves it to the first."
+    now=$(have)
+    to=$(cat "$STATE/before/release" 2> /dev/null)
+    if [[ -z $to ]]; then
+        [[ ! -s $STATE/left ]] || die "This system went back from $(cat "$STATE/left") already, to $now. What it had before that is not on record."
+        die "There is nothing to go back to: $now is the first release this system has had."
+    fi
+    # The hook takes the record away when the older release is there.
+    cp "$STATE/before/packages" "$STATE/before.undone"
+    say "Looking for ShadowOS $to on the server…"
+    if [[ $(newest_of "$to") != "$to" ]]; then
+        why_not >&2
+        die "ShadowOS $to could not be fetched. The server keeps a release for a month; if that has passed, this system cannot go back to it."
+    fi
+
+    was=$(source_now)
+    take_from "$to"
+    # What the release being left is made of, before its lists go.
+    pacman -Slq shadowos-system 2> /dev/null | sort > "$STATE/leaving"
+    if fetch -Syy; then
+        # What the update took away. pacman puts back older versions by itself, but not
+        # a package that another one had replaced. Names are compared as they are: asked
+        # for the old one, pacman -Q answers with the new one that stands in for it.
+        there=$(pacman -Qq)
+        while read -r reason name version; do
+            grep -qxF "$name" <<< "$there" && continue
+            if pacman -Si "$name" > /dev/null 2>&1; then
+                missing+=("$name")
+                [[ $reason == dependency ]] && kept+=("$name")
+            else
+                say "$name $version is in no repository; it stays away."
+            fi
+        done < "$STATE/before/packages"
+        say
+        say "Going back from ShadowOS $now to $to."
+        say "This puts back the programs, not what they have written since: files, settings"
+        say "and accounts stay as they are now."
+        say
+        # --ask 4: where a package that comes back and the one that had replaced it
+        # exclude each other, the one that comes back stays. pacman still asks before
+        # it changes anything.
+        # --nodeps, once: a package the update brought may need the newer version of
+        # another, and pacman would refuse to take that away. Those packages go below.
+        # That every package has what it needs, by name, is still checked.
+        pacman -Suu --nodeps --ask 4 "${missing[@]}"
+    fi
+    if [[ $(have) != "$to" ]]; then
+        take_from "$was"
+        fetch -Syy
+        die "This system still has ShadowOS $now."
+    fi
+    (( ${#kept[@]} == 0 )) || pacman -D --asdeps "${kept[@]}" > /dev/null
+    # What the update brought and this release does not have. What somebody added in the
+    # meantime stays, and so does all that something still needs.
+    mapfile -t brought < <(pacman -Qq | grep -vxFf <(awk '{ print $2 }' "$STATE/before.undone") |
+        grep -xFf <({ comm -23 "$STATE/leaving" <(pacman -Slq shadowos-system | sort); pacman -Qdtq; } 2> /dev/null))
+    (( ${#brought[@]} == 0 )) || pacman -Rsu --noconfirm "${brought[@]}"
+    rm -f "$STATE/leaving" "$STATE/before.undone"
+    echo "$now" > "$STATE/left"
+    say
+    say "This system has ShadowOS $to again. Restart it to run what it had: sudo reboot"
+    say "It stays at $to until there is a newer release than $now. Look for one now and"
+    say "then with shadow-update: until then no security fixes come in either."
+}
+
+redo() {
+    local left
+    left=$(cat "$STATE/left" 2> /dev/null)
+    [[ -n $left ]] || die "This system has not gone back from any release."
+    take_from stable
+    rm -f "$STATE/left"
+    fetch -Syy
+}
+
+case ${1:-} in
+    "")
+        if ! adopted; then
+            say "This system takes its packages straight from Arch, and not from ShadowOS's releases."
+            exit 0
+        fi
+        [[ -n $(have) ]] || die "This system has not taken a release yet: shadow-update"
+        say "ShadowOS $(have), with Arch's packages as they were on $(sed -n 's/^ARCH_AS_OF=\(.*\)T.*/\1/p' "$RELEASE")."
+        if [[ -s $STATE/left ]]; then
+            say "You went back to it from $(cat "$STATE/left"), and it stays until there is a newer one."
+        elif [[ -s $STATE/before/release ]]; then
+            say "Before the last update it was $(cat "$STATE/before/release"): shadow-update --undo goes back to that."
+        fi
+        ;;
+    lists)  need_root; lists "${2:-}" && not_older ;;
+    undo)   need_root; undo ;;
+    redo)   need_root; redo ;;
+    adopt)  need_root; adopt "${2:-}" ;;
+    before) need_root; before ;;
+    after)  need_root; after ;;
+    -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//p}' "$0" ;;
+    *)      echo "Not something shadowos-releases knows: $1 (shadowos-releases --help)" >&2; exit 2 ;;
+esac
