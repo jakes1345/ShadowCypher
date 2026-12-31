@@ -22,7 +22,7 @@
 #                        the one it would be published with, as in build-repo.sh.
 #
 # Runs on Arch, as a user who can `sudo pacman`, with base-devel. Building needs some
-# 40 GB.
+# 25 GB.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

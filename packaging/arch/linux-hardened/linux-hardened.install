@@ -5,7 +5,7 @@ post_install() {
     if [ -n "$(find /usr/src -maxdepth 1 -name 'nvidia-*' -print -quit 2> /dev/null)" ]; then
         echo ">>> NVIDIA's own driver is installed, and it does not run on ShadowOS's kernel."
         echo ">>> Start the kernel called \"linux\" in the boot menu to use it (with linux-headers"
-        echo ">>> installed), or remove it: the driver ShadowOS comes with runs on both."
+        echo ">>> installed), or remove it: the driver ShadowOS comes with is part of both."
     fi
 }
 post_upgrade() { post_install; }

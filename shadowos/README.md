@@ -52,7 +52,7 @@ It is not a guarantee. Linux has holes nobody has found yet, in any version. New
 
 What does not work with it:
 
-- **NVIDIA's own driver**, which holds code the checks cannot vouch for. The driver ShadowOS comes with does work.
+- **NVIDIA's own driver**, which holds code the checks cannot vouch for. The driver ShadowOS comes with, nouveau, is part of the kernel and not affected.
 - Television and radio sticks as such (radio tools that talk to the stick themselves work, and better), infrared remote controls, FireWire, PC cards, floppy disks, and NFC readers through the kernel.
 - Disks in the format of a Mac (HFS+), and video DVDs and Blu-rays that have only UDF on them.
 - VPNs of the kinds L2TP and PPTP. WireGuard and OpenVPN work.

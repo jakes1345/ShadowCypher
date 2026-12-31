@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Does ShadowOS's kernel start, and is it what it is meant to be?
 #
-#   packaging/arch/kernel-test.sh <directory with the linux-hardened package>
+#   packaging/arch/kernel-test.sh <directory with the packages>
 #
 # Starts the packaged kernel in a virtual machine that consists of the kernel, its
 # modules and a handful of programs from this system, and looks from inside:
@@ -10,22 +10,25 @@
 #     what was taken out is not;
 #   - its protections are at work: a module without this kernel's signature is refused
 #     once the kernel is locked, and the kernel reports no trouble of its own;
+#   - a module somebody builds with the headers package, with nothing but `make`, loads;
 #   - a service that runs as root without its rights cannot loosen any of them (patch 0002);
 #   - the first numbers of connections do not follow the clock (patch 0001).
 #
 # This is the quick look before a kernel is published. The image with it is started,
 # installed and used by the tests in shadowos/tests.
 #
-# Needs qemu-system-x86_64, bsdtar, cpio, kmod, iproute2, tcpdump and nc (openbsd). Uses
-# KVM where it can. Takes a minute with it and some five without.
+# Needs qemu-system-x86_64, bsdtar, cpio, kmod, iproute2, tcpdump, nc (openbsd), and
+# make, clang, lld, llvm and pahole for the module. Uses KVM where it can. Takes a minute with it and some five without.
 set -euo pipefail
 
-[[ $# -eq 1 && -d $1 ]] || { echo "usage: ${0##*/} <directory with the package>" >&2; exit 2; }
-for tool in qemu-system-x86_64 bsdtar cpio kmod depmod ip tcpdump nc setpriv zstd; do
+[[ $# -eq 1 && -d $1 ]] || { echo "usage: ${0##*/} <directory with the packages>" >&2; exit 2; }
+for tool in qemu-system-x86_64 bsdtar cpio kmod depmod ip tcpdump nc setpriv zstd make clang ld.lld llvm-ar pahole; do
     command -v "$tool" > /dev/null || { echo "Missing: $tool" >&2; exit 2; }
 done
 package=("$1"/linux-hardened-[0-9]*.pkg.tar.zst)
 [[ ${#package[@]} -eq 1 && -e ${package[0]} ]] || { echo "$1 has to hold one linux-hardened package" >&2; exit 2; }
+headers=("$1"/linux-hardened-headers-[0-9]*.pkg.tar.zst)
+[[ ${#headers[@]} -eq 1 && -e ${headers[0]} ]] || { echo "$1 has to hold one linux-hardened-headers package" >&2; exit 2; }
 
 work="$(mktemp -d)"
 trap 'rm -rf -- "${work:?}"' EXIT
@@ -73,6 +76,25 @@ sort -u <(tr -s ' \n' '\n' <<< "$GONE" | sed '/^$/d') > "$work/gone"
 check "What a ShadowOS computer needs is there" "$(comm -23 "$work/needed" "$work/there" | paste -sd' ')" ""
 check "What was taken out is not" "$(comm -12 "$work/gone" "$work/there" | paste -sd' ')" ""
 
+# Built as a person would, who does not know that this kernel is made with Clang.
+mkdir "$work/headers" "$work/own"
+bsdtar -xf "${headers[0]}" -C "$work/headers" usr
+echo 'obj-m := own.o' > "$work/own/Makefile"
+cat > "$work/own/own.c" << 'OWN'
+#include <linux/module.h>
+static int __init own_init(void) { return 0; }
+static void __exit own_exit(void) { }
+module_init(own_init);
+module_exit(own_exit);
+MODULE_DESCRIPTION("a module of one's own");
+MODULE_LICENSE("GPL");
+OWN
+if make -C "$work/headers/usr/lib/modules/$release/build" M="$work/own" modules > "$work/own/log" 2>&1; then
+    ok "A module can be built for it"
+else
+    bad "A module can be built for it" "$(grep -E 'error|Error' "$work/own/log" | head -n 3)"
+fi
+
 # ── The machine ──────────────────────────────────────────────────────────────
 machine=$work/machine
 mkdir -p "$machine"/{proc,sys,dev,tmp,etc,run,usr/{bin,lib/modules}} "$machine/dev"
@@ -93,6 +115,7 @@ cp -a "$modules" "$machine/usr/lib/modules/"
 rm -f "$machine/usr/lib/modules/$release/vmlinuz"
 depmod -b "$machine/usr" "$release" 2> /dev/null || depmod -b "$machine" "$release"
 cp "$work/needed" "$machine/needed"
+[[ ! -e $work/own/own.ko ]] || cp "$work/own/own.ko" "$machine/own.ko"
 
 cat > "$machine/init" << 'INSIDE'
 #!/usr/bin/bash
@@ -143,6 +166,7 @@ done
 say opened "$held"
 say lsm "$(cat /sys/kernel/security/lsm)"
 say guard "$(dmesg | grep -oE 'Using (kCFI|FineIBT)[^ ]*|CFI: Using .*CFI' | head -n 1)"
+say own "$(insmod /own.ko 2>&1 && rmmod own 2>&1 && echo loaded)"
 echo integrity > /sys/kernel/security/lockdown
 # dummy needs no other module, so there is only one reason to refuse it. The signature is
 # at the end of the file, and the last thing in it is the word for that.
@@ -181,6 +205,7 @@ check "Every jump through a pointer is checked" "$(got guard | grep -cE 'kCFI|Fi
 check "AppArmor, Landlock, Yama and lockdown are at work" \
     "$(for m in landlock lockdown yama apparmor; do [[ ,$(got lsm), == *",$m,"* ]] || echo "no $m"; done)" ""
 check "Root without its rights opens none of the locks" "$(got opened)" ""
+check "A module built for it runs" "$(got own)" loaded
 check "Locked, it refuses a module without its signature" "$(got unsigned | grep -cE 'not permitted|Key was rejected')" 1
 check "and takes one with it" "$(got signed)" loaded
 check "The first numbers of $(got connections) connections do not follow the clock" "$(got connections) $(got clocked)" "8 0"

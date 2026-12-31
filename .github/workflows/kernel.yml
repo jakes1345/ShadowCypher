@@ -80,7 +80,8 @@ jobs:
           [[ ! -e /dev/kvm ]] || sudo chmod 666 /dev/kvm
           docker run --rm $([[ ! -e /dev/kvm ]] || echo --device /dev/kvm) \
             --volume "$PWD:/src:ro" --volume "$RUNNER_TEMP/kernel:/kernel:ro" builder bash -ec '
-              pacman -S --noconfirm --needed qemu-system-x86 cpio kmod iproute2 tcpdump openbsd-netcat > /dev/null
+              pacman -S --noconfirm --needed qemu-system-x86 cpio kmod iproute2 tcpdump openbsd-netcat \
+                clang lld llvm pahole > /dev/null
               /src/packaging/arch/kernel-test.sh /kernel'
 
       - name: Keep it for the next run

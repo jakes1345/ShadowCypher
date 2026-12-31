@@ -133,6 +133,8 @@ package_linux-hardened-headers() {
     to="$pkgdir/usr/lib/modules/$(< version)/build"
     install -Dt "$to" -m644 .config Makefile Module.symvers System.map localversion.* version \
         vmlinux tools/bpf/bpftool/vmlinux.h
+    # A module has to be built with the compiler the kernel was. This way `make` alone does.
+    sed -i '2i LLVM ?= 1' "$to/Makefile"
     install -Dt "$to/kernel" -m644 kernel/Makefile
     install -Dt "$to/arch/x86" -m644 arch/x86/Makefile
     install -Dt "$to/tools/objtool" tools/objtool/objtool
