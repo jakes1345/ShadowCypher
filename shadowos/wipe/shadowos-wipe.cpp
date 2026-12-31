@@ -18,6 +18,9 @@
 // every file system that is in memory, let go of the swap that is in memory, close encrypted
 // disks so that their keys are dropped, and drop what is cached. Then the power goes.
 //
+// zswap has to be off (/etc/tmpfiles.d/shadowos-zswap.conf): it unpacks swapped pages in
+// a buffer that it keeps, and nothing outside of the kernel can empty that.
+//
 // File systems on disks are never emptied, only unmounted: see is_in_memory().
 #include <dirent.h>
 #include <errno.h>

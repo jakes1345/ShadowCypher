@@ -229,6 +229,8 @@ expect "nothing listens for connections from other machines" "$listening" ""
 # only when told, so the boot loader tells both.
 expect "freed memory is wiped: the boot loader asks for it" "$(grep -cw 'init_on_free=1' /proc/cmdline)" 1
 expect "and the kernel says it does"                       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap free:(on|off)')" "heap free:on"
+# It unpacks pages of swap in a buffer that is never given back.
+expect "and zswap keeps none of it"                        "$(cat /sys/module/zswap/parameters/enabled 2>&1)" N
 expect "for the stock kernel too"                          "$(grep -E '^[[:space:]]*linux[[:space:]].*vmlinuz-linux ' /boot/grub/grub.cfg 2> /dev/null | grep -vcw 'init_on_free=1')" 0
 
 # ── Updates ──────────────────────────────────────────────────────────────────
