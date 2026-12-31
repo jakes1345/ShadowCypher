@@ -278,7 +278,7 @@ jobs:
             --volume "${{ github.workspace }}:/src:ro" \
             archlinux:latest \
             bash -e -c '
-              pacman -Syu --noconfirm --needed socat darkhttpd sudo curl gnupg util-linux
+              pacman -Syu --noconfirm --needed diffutils socat darkhttpd sudo curl gnupg util-linux
               bash /src/shadowos/tests/release-test.sh
             '
 

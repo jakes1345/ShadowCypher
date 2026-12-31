@@ -34,7 +34,7 @@
 # directory, in memory and on two ports of 127.0.0.1.
 #
 # Needs root and a kernel with overlayfs, and: pacman, pacman-key, repo-add, gpg, bsdtar,
-# zstd, curl, socat, darkhttpd, sudo and unshare.
+# zstd, curl, cmp, socat, darkhttpd, sudo and unshare.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,7 +44,7 @@ SITE=${RELEASE_TEST_PORT:-8471}    # stands for shadowcypher.site
 STORE=$((SITE + 1))                # stands for GitHub and for Arch
 
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo $0" >&2; exit 2; }
-for tool in pacman pacman-key repo-add gpg bsdtar zstd curl socat darkhttpd sudo unshare; do
+for tool in pacman pacman-key repo-add gpg bsdtar zstd curl cmp socat darkhttpd sudo unshare; do
     command -v "$tool" > /dev/null || { echo "Missing: $tool" >&2; exit 2; }
 done
 # The test talks to 127.0.0.1 only, and not through a proxy.

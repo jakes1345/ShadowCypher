@@ -35,6 +35,9 @@ die() { echo "${GITHUB_ACTIONS:+::error::}publish: $*" >&2; exit 1; }
 say() { echo ">> $*"; }
 
 [[ $# -eq 2 ]] || { echo "usage: SIGN_KEY=<fingerprint> ${0##*/} <release directory> github|<directory>" >&2; exit 2; }
+for tool in cmp curl gpg sha256sum tar; do
+    command -v "$tool" > /dev/null || die "$tool is needed and is not installed"
+done
 [[ -r $1/contents.tsv ]] || die "$1 holds no release"
 dir=$(cd "$1" && pwd)
 to=$2
