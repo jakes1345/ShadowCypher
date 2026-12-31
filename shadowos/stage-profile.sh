@@ -76,10 +76,10 @@ startdir="$recipes/shadowos-tools"
 . "$recipes/airootfs.sh"
 
 # ── The repository, and which of its packages the image installs ─────────────
-dbs=("$repo"/*.db)
-[[ ${#dbs[@]} -eq 1 && -e ${dbs[0]} ]] || die "$repo is not a pacman repository: it needs exactly one .db"
-repo_name=${dbs[0]##*/}
-repo_name=${repo_name%.db}
+# A release has Arch's lists beside its own. The image is made from its own, which names
+# every package it installs.
+repo_name=shadowos-system
+[[ -e $repo/$repo_name.db ]] || die "$repo is not a release: it has no $repo_name.db"
 
 # contents.tsv says which packages are ShadowOS's own. Only those are made from the
 # profile. A file that one of Arch's installs and the profile has as well is the

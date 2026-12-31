@@ -1,6 +1,6 @@
 # ShadowOS pacman repository
 
-A signed pacman repository for installing ShadowOS packages on an existing Arch system. The packages are built from the PKGBUILDs in this directory by the `publish-arch.yml` workflow. The ShadowOS ISO is built from the same packages (`shadowos/build.sh`), and a system installed from it has this repository and its key set up, so it gets its ShadowOS updates from here.
+A signed pacman repository for installing ShadowOS packages on an existing Arch system. The packages are built from the PKGBUILDs in this directory by the `publish-arch.yml` workflow. The ShadowOS ISO is built from the same packages (`shadowos/build.sh`). A system installed from it is not updated from this repository, but from releases that hold these packages and Arch's together (`packaging/release/README.md`).
 
 ## Setup
 
@@ -36,7 +36,7 @@ sudo pacman -Sy
 | Package | Contents |
 |---|---|
 | `shadowos-keyring` | The repo signing key |
-| `shadowos-mirrorlist` | Server list for the repo |
+| `shadowos-mirrorlist` | Server list for the repo, and the addresses of ShadowOS's releases for systems installed from the ISO |
 | `shadowos-meta` | Depends on the packages below and on the programs from Arch's repositories they are set up around (the hardened kernel, Hyprland, Tor, LibreWolf and so on). Everything it names is also on the ISO |
 | `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`), `shadowos-harden`, and the image's own settings, for systems that were installed from it |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |

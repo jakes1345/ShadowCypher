@@ -186,8 +186,12 @@ make_repository() {
     pack mini-extra "$x"
     printf '%s\t%s\t1.0-1\t%s-1.0-1-any.pkg.tar.zst\n' core base base shadowos shadowos-base shadowos-base \
         shadowos mini-tools mini-tools shadowos mini-desktop mini-desktop shadowos mini-extra mini-extra > "$work/repo/contents.tsv"
-    (cd "$work/repo" && repo-add -q mini.db.tar.gz ./*.pkg.tar.zst > "$work/repo-add.log" 2>&1 &&
-        rm -f mini.db mini.files && mv mini.db.tar.gz mini.db && mv mini.files.tar.gz mini.files)
+    # Arch's lists are in a release too, and are not what the image is made from.
+    local name
+    for name in shadowos-system core; do
+        (cd "$work/repo" && repo-add -q "$name.db.tar.gz" ./*.pkg.tar.zst > "$work/repo-add.log" 2>&1 &&
+            rm -f "$name.db" "$name.files" && mv "$name.db.tar.gz" "$name.db" && mv "$name.files.tar.gz" "$name.files")
+    done
 }
 
 # What a tree holds: every file and link, with what is in it.
@@ -201,7 +205,7 @@ state() {
 make_profile "$work/profile"
 make_recipes
 make_repository "$work/profile"
-[[ -e $work/repo/mini.db ]] || { echo "Could not make the test's repository:" >&2; cat "$work/repo-add.log" >&2; exit 2; }
+[[ -e $work/repo/shadowos-system.db && -e $work/repo/core.db ]] || { echo "Could not make the test's repository:" >&2; cat "$work/repo-add.log" >&2; exit 2; }
 printf 'built' > "$work/installer-window"
 before=$(state "$work/profile")
 
@@ -262,9 +266,9 @@ check "profiledef.sh sets modes only for what is still copied" \
     '["/etc/shadow"] ["/usr/local/bin/shadowos-install"] ["/usr/local/bin/shadow-one-live"] ["/usr/local/bin/shadowos-installer"]'
 check "and says everything else it said" "$(grep -c 'iso_name="mini"' "$copy/profiledef.sh" 2> /dev/null)" 1
 check "pacman.conf has the release, and no other repository" \
-    "$(grep '^\[' "$copy/pacman.conf" 2> /dev/null | paste -sd' ')" "[options] [mini]"
+    "$(grep '^\[' "$copy/pacman.conf" 2> /dev/null | paste -sd' ')" "[options] [shadowos-system]"
 check "read from where it was put together" \
-    "$(sed -n '/^\[mini\]/,$p' "$copy/pacman.conf" 2> /dev/null | paste -sd'|')" "[mini]|Server = file://$work/repo"
+    "$(sed -n '/^\[shadowos-system\]/,$p' "$copy/pacman.conf" 2> /dev/null | paste -sd'|')" "[shadowos-system]|Server = file://$work/repo"
 check "which is where its packages are kept already" \
     "$(sed -n 's/^CacheDir = //p' "$copy/pacman.conf" 2> /dev/null)" "$work/repo"
 check "a signature is checked where there is one" \
