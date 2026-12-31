@@ -38,6 +38,7 @@ sudo pacman -Sy
 | `shadowos-keyring` | The repo signing key |
 | `shadowos-mirrorlist` | Server list for the repo, and the addresses of ShadowOS's releases for systems installed from the ISO |
 | `shadowos-meta` | Depends on the packages below and on the programs from Arch's repositories they are set up around (the hardened kernel, Hyprland, Tor, LibreWolf and so on). Everything it names is also on the ISO |
+| `linux-hardened`, `linux-hardened-headers` | ShadowOS's kernel. It has the name of Arch's, and on an Arch system pacman takes the one whose repository comes first in `/etc/pacman.conf`; for this one: `sudo pacman -S shadowos/linux-hardened` |
 | `shadowos-base` | sysctl hardening, a kernel module blacklist, polkit rules, the mode scripts, the ShadowOS identity (`/etc/os-release`), `shadowos-harden`, and the image's own settings, for systems that were installed from it |
 | `shadowos-branding` | Wallpapers and the Plymouth, GRUB and SDDM themes |
 | `shadowos-tools` | The scripts from the ISO's `/usr/local/bin`, in `/usr/bin`: `shadow-mode`, `shadow-update`, `shadow-settings`, `shadow-term`, `shadow-leak-test`, `shadowos-diag`, `shadow-torbrowser`, `shadow-bridges`, `shadow-vpn` and the rest, with their systemd units and polkit actions, and the record of VPN providers `shadow-vpn` reads |

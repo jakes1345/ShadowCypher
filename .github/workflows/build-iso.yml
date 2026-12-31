@@ -18,6 +18,7 @@ on:
       # Where a release is kept: packaging/release/place.sh reads it from there.
       - 'www/_redirects'
       - '.github/workflows/build-iso.yml'
+      - '.github/workflows/kernel.yml'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -34,11 +35,21 @@ env:
   PUBLISHED_URL: https://github.com/jakes1345/ShadowCypher/releases/download/arch-repo
 
 jobs:
+  # A release has the kernel that is published.
+  kernel:
+    name: Kernel
+    if: ${{ !inputs.release }}
+    uses: ./.github/workflows/kernel.yml
+    permissions:
+      contents: read
+
   # Everything a ShadowOS system is made of, once, at one version each: the image is
   # made of it, the older installation is updated to it, and if this run is for a
   # release it is what gets published, file for file (packaging/release).
   assemble:
     name: Put the release together
+    needs: kernel
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -66,6 +77,13 @@ jobs:
             xargs -n 1 -P 4 -I {} curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -O "$PUBLISHED_URL/{}"
           ls -l
 
+      - name: Fetch the kernel
+        if: ${{ !inputs.release }}
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowos-kernel
+          path: /tmp/kernel
+
       # Any other run is about this checkout, so they are built from it: as
       # publish-arch.yml does it, and numbered as build.sh does.
       - name: Build ShadowOS's own packages
@@ -74,6 +92,7 @@ jobs:
           docker run --rm \
             --volume "${{ github.workspace }}:/src:ro" \
             --volume /tmp/packages:/packages \
+            --volume /tmp/kernel:/kernel:ro \
             --env PUBLISHED_URL \
             archlinux:latest \
             bash -ex -c '
@@ -82,7 +101,7 @@ jobs:
               echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
               chown builder /packages
               runuser -u builder -- env HOME=/home/builder PACKAGER="ShadowCypher <admin@shadowcypher.site>" UNPUBLISHED=1 \
-                PUBLISHED_URL="$PUBLISHED_URL" \
+                PUBLISHED_URL="$PUBLISHED_URL" PREBUILT=/kernel \
                 bash /src/packaging/arch/build-repo.sh /packages
             '
 
@@ -128,6 +147,8 @@ jobs:
   build-iso:
     name: Build ShadowOS ISO
     needs: assemble
+    # Said outright: without it GitHub also skips this when the kernel was skipped.
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -462,6 +483,7 @@ jobs:
   update-older:
     name: Update an older installation
     needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:

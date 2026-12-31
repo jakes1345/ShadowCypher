@@ -18,8 +18,8 @@
 #
 #   [shadowos-system]   everything the image installs, and all of ShadowOS's own
 #                       packages. A package of our own comes before Arch's of the same
-#                       name, whatever their versions, so putting one into
-#                       packaging/arch is all it takes to have our own kernel.
+#                       name, unless Arch has had a newer version for half a day and
+#                       ours has not followed (behind.sh). The kernel is one of those.
 #   [core] [extra] [multilib]
 #                       Arch's lists as they were at that moment, for the programs
 #                       people add themselves. Those are fetched from Arch (it keeps
@@ -56,6 +56,8 @@ ARCHIVE=https://archive.archlinux.org/packages/.all
 . "$here/place.sh"
 # shellcheck source=packaging/release/keyring.sh
 . "$here/keyring.sh"
+# shellcheck source=packaging/release/behind.sh
+. "$here/behind.sh"
 
 usage() { echo "usage: ${0##*/} <own packages> <release> <output directory> | --list <own packages>" >&2; exit 2; }
 die()   { echo "assemble: $*" >&2; exit 1; }
@@ -166,6 +168,13 @@ mapfile -t named < <(sed 's/#.*//;s/^[[:blank:]]*//;s/[[:blank:]]*$//;/^$/d' "$p
     grep -vx shadowos-release)
 (( ${#named[@]} )) || die "$profile/packages.x86_64 names no packages"
 often with "$work/all.conf" -Syy >&2 || die "our own packages could not be listed"
+mapfile -t late < <(behind "$work/db/sync/shadowos.db" "$work/arch/core.db" "$work/arch/extra.db")
+if (( ${#late[@]} )); then
+    say "Ours did not follow Arch's newer version, so the release has Arch's: ${late[*]}"
+    [[ -z ${GITHUB_ACTIONS:-} ]] || echo "::warning title=Our own package is behind Arch's::${late[*]}" >&2
+    without "$work/db/sync/shadowos.db" "${late[@]}" || die "they could not be left out"
+    rm -f "$work/db/sync/shadowos.db.sig"
+fi
 # pacman's answer comes with lines about the lists, so only rows are taken.
 rows() { grep -P '^(shadowos|core|extra)\t[^\t]+\t[^\t]+\t[^\t]+$'; }
 format=$'%r\t%n\t%v\t%f'

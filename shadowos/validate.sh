@@ -231,7 +231,9 @@ declare -A NOT_IN_IMAGE=(
 )
 for recipe in "$RECIPES"/*/PKGBUILD; do
     name=$(basename "$(dirname "$recipe")")
+    # The kernel takes hours, and has a script of its own.
     grep -qE "^[[:space:]]+$name\$" "$RECIPES/build-repo.sh" \
+        || grep -qE "^recipe=.*/$name\$" "$RECIPES/build-kernel.sh" \
         || err "packaging/arch/$name is not in build-repo.sh's PACKAGES, so it is never built"
     if grep -qx "$name" "$PKGS"; then
         [[ -z ${NOT_IN_IMAGE[$name]:-} ]] || err "$name is in packages.x86_64, and validate.sh says it is not for the image"

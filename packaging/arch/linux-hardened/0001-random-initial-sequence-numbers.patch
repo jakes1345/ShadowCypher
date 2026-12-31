@@ -1,0 +1,70 @@
+Do not show the clock of the machine in the first number of a connection
+
+Linux makes the initial sequence number of a TCP connection from the clock, so
+anybody who can reach an open port can measure how this machine's clock drifts and
+recognise the machine by it. Take a random number instead, as OpenBSD does.
+
+--- a/net/core/secure_seq.c
++++ b/net/core/secure_seq.c
+@@ -8,8 +8,6 @@
+ #include <linux/module.h>
+ #include <linux/cache.h>
+ #include <linux/random.h>
+-#include <linux/hrtimer.h>
+-#include <linux/ktime.h>
+ #include <linux/string.h>
+ #include <linux/net.h>
+ #include <linux/siphash.h>
+@@ -30,19 +28,22 @@
+ #endif
+ 
+ #ifdef CONFIG_INET
+-static u32 seq_scale(u32 seq)
++/*
++ * The number a connection starts counting from. It used to be a secret value for
++ * the two addresses and ports, plus the clock of this machine in steps of 64 ns.
++ * Whoever connected twice from the same port could subtract one from the other
++ * and read how that clock runs, which is a fingerprint of the machine: it stays
++ * the same through a change of address, a VPN or Tor.
++ *
++ * The clock was there so that a new connection does not take in packets that are
++ * left of an old one between the same ports. A random number does that too, but for
++ * one case in tens of thousands. If the other side still
++ * remembers the old connection it may answer the first packet with an
++ * acknowledgement of that one, and connecting takes a second longer.
++ */
++static u32 random_isn(void)
+ {
+-	/*
+-	 *	As close as possible to RFC 793, which
+-	 *	suggests using a 250 kHz clock.
+-	 *	Further reading shows this assumes 2 Mb/s networks.
+-	 *	For 10 Mb/s Ethernet, a 1 MHz clock is appropriate.
+-	 *	For 10 Gb/s Ethernet, a 1 GHz clock should be ok, but
+-	 *	we also need to limit the resolution so that the u32 seq
+-	 *	overlaps less than one time per MSL (2 minutes).
+-	 *	Choosing a clock of 64 ns period is OK. (period of 274 s)
+-	 */
+-	return seq + (ktime_get_real_ns() >> 6);
++	return get_random_u32();
+ }
+ #endif
+ 
+@@ -72,7 +73,7 @@
+ 	if (READ_ONCE(net->ipv4.sysctl_tcp_timestamps) != 1)
+ 		st.ts_off = 0;
+ 
+-	st.seq = seq_scale(st.seq);
++	st.seq = random_isn();
+ 	return st;
+ }
+ EXPORT_SYMBOL(secure_tcpv6_seq_and_ts_off);
+@@ -119,7 +120,7 @@
+ 	if (READ_ONCE(net->ipv4.sysctl_tcp_timestamps) != 1)
+ 		st.ts_off = 0;
+ 
+-	st.seq = seq_scale(st.seq);
++	st.seq = random_isn();
+ 	return st;
+ }
+ EXPORT_SYMBOL_GPL(secure_tcp_seq_and_ts_off);

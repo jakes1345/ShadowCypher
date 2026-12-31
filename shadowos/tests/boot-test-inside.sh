@@ -115,6 +115,11 @@ else
 fi
 nothing_failed "nothing it started has failed"
 expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
+# ShadowOS has its own kernel. Arch's hardened one takes its place in a release when it
+# has a newer version and ours has not followed; the package's version tells which it is.
+if [[ $(pacman -Q linux-hardened) == *hardened[0-9]*.[0-9]*-* ]]; then
+    expect "and it is ShadowOS's own" "$(uname -r | grep -c shadowos)" 1
+fi
 
 # ── Its own packages ─────────────────────────────────────────────────────────
 # ShadowOS's own programs and settings are in the image as packages, the ones
