@@ -166,7 +166,7 @@ expect "the build's own copy of the release is not in the settings" "$(cat /etc/
 # what was kept off it has not come back as something else's dependency.
 echo
 echo "Everything else on it is accounted for:"
-unsigned=$(LC_ALL=C pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 != "Signature" { print name }' | grep -vxFf <(echo "$ours") | paste -sd' ')
+unsigned=$(LC_ALL=C pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 !~ /(^| )Signature$/ { print name }' | grep -vxFf <(echo "$ours") | paste -sd' ')
 expect "every package was installed on a packager's signature, but ShadowOS's own" "$unsigned" ""
 expect "pacman takes packages from ShadowOS's releases and Arch's repositories, and no other" \
     "$(pacman-conf --repo-list 2> /dev/null | paste -sd' ')" "shadowos-system core extra"
