@@ -222,10 +222,14 @@ cp -p /etc/pacman.conf "$here/pacman.conf"
 sed -i "/^\[shadowos\]/a Server = file://$disk/shadowos" /etc/pacman.conf
 person "shadow-update" shadow-update
 cp -p "$here/pacman.conf" /etc/pacman.conf
+# This installation has Arch's repositories before ShadowOS's, so of what both have under
+# one name, which is the kernel, it takes Arch's. The next step brings ShadowOS's.
+theirs=$(pacman -Sl core 2> /dev/null; pacman -Sl extra 2> /dev/null)
 older_ones=""
 while read -r name version; do
     has=$(pacman -Q "$name" 2> /dev/null | cut -d' ' -f2)
-    [[ -z $has || $has == "$version" ]] || older_ones+=" $name ($has, not $version)"
+    arch=$(awk -v n="$name" '$2 == n { print $3; exit }' <<< "$theirs")
+    [[ -z $has || $has == "${arch:-$version}" ]] || older_ones+=" $name ($has, not ${arch:-$version})"
 done < <(bsdtar -xOf "$disk/shadowos/shadowos.db" '*/desc' | awk '/^%NAME%$/ { getline n } /^%VERSION%$/ { getline v; print n, v }')
 expect "ShadowOS's own packages are the ones built here"   "${older_ones# }" ""
 in_order
