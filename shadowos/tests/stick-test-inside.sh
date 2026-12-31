@@ -7,7 +7,8 @@
 # is the SHA-256 of a word, which stick-test.sh works out again for itself.
 set -uo pipefail
 export PAGER=cat SYSTEMD_PAGER=cat LC_ALL=C
-echo "ShadowOS stick test, inside the machine"
+# The firmware may have left the line unfinished.
+echo; echo "ShadowOS stick test, inside the machine"
 patience=$(cat "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.stick-test.patience" 2> /dev/null || echo 1)
 user=shadow id=$(id -u shadow) here=/run/stick-test
 mkdir -p "$here"; chmod 755 "$here"
