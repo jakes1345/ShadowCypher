@@ -49,8 +49,9 @@ sudo pacman -Sy
 | `shadowcypher` | The Qt6 desktop app, its daemon and runtime |
 | `rnp` | RNP, the OpenPGP library Thunderbird uses, which the desktop app needs for end-to-end encrypted chat, mail and Drive. Arch has no package of it, so it is built from RNP's release here, before `shadowcypher`, and installed on the build machine so `shadowcypher` can compile against it (`BUILD_DEPENDENCIES` in `build-repo.sh`) |
 | `shadowos-sky` | The living desktop background: draws what the machine is connected to, as it happens. `shadowos-wallpaper` starts it, and `shadowos-wallpaper still` turns it off |
+| `shadowos-wipe` | For the live system: when the stick is pulled out, and at every shutdown, it empties memory and cuts the power. On an installed system it does nothing |
 
-The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`). The ISO installs the packages instead of copying those files in. Two it leaves out: `shadowos-meta`, because the image names its own packages, and `shadowos-firefox-config`, because its browser is LibreWolf.
+The packages take their files from `shadowos/profile/airootfs`, `shadowos/sky/`, `shadowos/wipe/` and `shadowcypher-qt/`, so they carry what the ISO carries. `shadowos-tools` packages every script in the ISO's `/usr/local/bin`, so a script added there reaches installed systems without a packaging change. They are installed in `/usr/bin`, and the build rewrites the paths in the configuration, the units and the scripts to match (`airootfs.sh`). The ISO installs the packages instead of copying those files in. Two it leaves out: `shadowos-meta`, because the image names its own packages, and `shadowos-firefox-config`, because its browser is LibreWolf.
 
 No package enables a service. The units are there to turn on:
 

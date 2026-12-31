@@ -1,0 +1,21 @@
+# On the live system only: an installed one keeps its files on a disk, and what it has in
+# memory is given back when systemd ends every program and unmounts the rest.
+[Unit]
+Description=Wipe memory and switch off when the ShadowOS stick is pulled out, and at shutdown
+ConditionPathExists=/etc/shadowos/live-iso
+# From the start of the session to its very end: without these dependencies a shutdown
+# would stop it with everything else.
+DefaultDependencies=no
+Before=sysinit.target
+# systemd-shutdown ends every other program, and then calls this one through
+# /usr/lib/systemd/system-shutdown.
+SurviveFinalKillSignal=yes
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/shadowos/shadowos-wipe --watch
+Restart=always
+OOMScoreAdjust=-1000
+
+[Install]
+WantedBy=sysinit.target

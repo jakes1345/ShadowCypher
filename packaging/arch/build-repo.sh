@@ -48,6 +48,7 @@ PACKAGES=(
     rnp
     shadowcypher
     shadowos-sky
+    shadowos-wipe
 )
 # Packages that a later package in PACKAGES needs to build. pacman cannot
 # fetch them from any repository yet (they are not in Arch's, and this run's

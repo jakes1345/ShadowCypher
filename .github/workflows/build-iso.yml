@@ -381,6 +381,18 @@ jobs:
             echo "::warning title=BIOS boot not tested::This runner has no KVM, so the ISO was only booted from UEFI."
           fi
 
+      # What a live session leaves in the computer when it ends: the ISO is booted from a USB
+      # stick, and the stick is pulled out, or the power button pressed. An ISO that leaves
+      # anything in memory is not uploaded or released.
+      - name: Pull the stick out, and look for what is left in memory
+        run: |
+          iso=$(ls /tmp/iso-out/*.iso)
+          if [[ -e /dev/kvm ]]; then
+            sudo bash shadowos/tests/stick-test.sh "$iso" /tmp/stick-test
+          else
+            echo "::warning title=Pulling the stick not tested::This runner has no KVM, so what a session leaves in memory was not looked for."
+          fi
+
       # The boot test shows that the ISO starts. This shows that what it puts
       # on a disk starts too. The ISO is booted from a USB stick with a blank
       # drive beside it, the installer is run the way its window runs it, and
@@ -412,6 +424,7 @@ jobs:
           name: boot-test-logs
           path: |
             /tmp/boot-test
+            /tmp/stick-test
             /tmp/install-test
           if-no-files-found: ignore
           retention-days: 14
