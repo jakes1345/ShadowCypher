@@ -460,11 +460,13 @@ build_database() {
     while read -r f; do
         cp "$f" "$repo/" || return 1
         [[ -n ${SIGN_KEY:-} ]] || continue
-        # A kept package keeps the signature it was published with.
-        if [[ ! -f $f.sig ]]; then
-            gpg --batch --detach-sign --use-agent --local-user "$SIGN_KEY" --no-armor "$f" || return 1
+        # A kept package keeps the signature it was published with. A new one goes straight
+        # into the repository: the directory the kernel comes in belongs to somebody else.
+        if [[ -f $f.sig ]]; then
+            cp "$f.sig" "$repo/" || return 1
+        else
+            gpg --batch --use-agent --local-user "$SIGN_KEY" --no-armor --output "$repo/${f##*/}.sig" --detach-sign "$f" || return 1
         fi
-        cp "$f.sig" "$repo/" || return 1
     done < "$work/final.list"
 
     cd "$repo" || return 1
