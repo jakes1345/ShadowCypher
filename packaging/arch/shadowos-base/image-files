@@ -49,6 +49,7 @@ carry etc/systemd/system/systemd-udev-settle.service
 carry etc/systemd/system/usbguard.service.d/condition.conf
 carry etc/systemd/user/graphical-session.target.wants/shadowcypher-daemon.service
 carry etc/systemd/zram-generator.conf
+carry etc/tmpfiles.d/shadowos-zswap.conf
 carry etc/usbguard/usbguard-daemon.conf
 
 # ── The browser, for every account ──
@@ -77,6 +78,7 @@ image etc/shadowos/desktop/waybar/style.css
 # ── Only the live medium has these ──
 image etc/polkit-1/rules.d/48-shadowos-live.rules
 image etc/sddm.conf.d/live-autologin.conf
+image etc/systemd/system/sysinit.target.wants/shadowos-wipe.service
 image etc/systemd/system/multi-user.target.wants/shadowos-live-password.service
 image etc/systemd/system/shadowos-live-password.service
 image root/customize_airootfs.sh

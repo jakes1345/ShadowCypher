@@ -1,0 +1,31 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+# Leaves nothing of a live session in memory (C++), built from shadowos/wipe/ in this
+# checkout. It is one file without libraries: it has to run when the stick is gone and
+# nothing can be read any more.
+pkgname=shadowos-wipe
+pkgver=1.0.0
+pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
+pkgdesc="ShadowOS live system — wipes memory and switches off when the stick is pulled out, and at shutdown"
+arch=('x86_64')
+url="https://shadowcypher.site"
+license=('MIT')
+depends=('systemd>=255')       # SurviveFinalKillSignal=
+options=('!debug')
+source=()
+
+build() {
+    # Not makepkg's flags: they are for programs with libraries.
+    g++ -std=c++20 -O2 -Wall -Wextra -Wconversion -Wshadow -Werror -fno-exceptions -fno-rtti \
+        -fstack-protector-strong -fstack-clash-protection -fcf-protection -D_FORTIFY_SOURCE=3 \
+        -static-pie -fPIE -Wl,-z,relro,-z,now \
+        -o "$srcdir/shadowos-wipe" "$startdir/../../../shadowos/wipe/shadowos-wipe.cpp"
+}
+
+package() {
+    install -Dm755 "$srcdir/shadowos-wipe" "$pkgdir/usr/lib/shadowos/shadowos-wipe"
+    install -Dm644 "$startdir/../../../shadowos/wipe/shadowos-wipe.service" \
+        "$pkgdir/usr/lib/systemd/system/shadowos-wipe.service"
+    # systemd-shutdown runs what is in here last, with poweroff, reboot or halt.
+    install -d "$pkgdir/usr/lib/systemd/system-shutdown"
+    ln -s ../../shadowos/shadowos-wipe "$pkgdir/usr/lib/systemd/system-shutdown/shadowos-wipe"
+}

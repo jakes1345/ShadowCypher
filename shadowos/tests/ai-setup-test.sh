@@ -204,6 +204,17 @@ else fail "SUPER+Space gets an answer from it" "it said: $told"; fi
 said=$("$SETUP" "$SMALL" 2>&1)
 hasnt "a model that is here is not downloaded again" "pulling" "$said"
 
+# Ollama counts the memory that AMX uses, in server processors from Intel, as a graphics card's.
+mkdir -p "$work/amx"
+cat > "$work/amx/curl" << EOF
+#!/usr/bin/env bash
+$(command -v curl) "\$@" | if [[ \$* == */api/ps* ]]; then jq '.models[] |= (.size_vram = (.size * 0.38 | floor))'; else cat; fi
+exit "\${PIPESTATUS[0]}"
+EOF
+chmod 755 "$work/amx/curl"
+has "what an AMX processor uses is not taken for a graphics card" "words a second, on the processor" \
+    "$(PATH=$work/amx:$PATH "$SETUP" "$SMALL" 2>&1)"
+
 # Loaded, not asked: the software card needs minutes for one sentence.
 GGML_VK_VISIBLE_DEVICES=0 systemctl restart ollama.service
 for _ in $(seq 1 50); do curl -fsS -m 2 http://127.0.0.1:11434/api/version > /dev/null 2>&1 && break; sleep 0.2; done

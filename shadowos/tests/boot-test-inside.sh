@@ -258,6 +258,8 @@ expect "nothing listens for connections from other machines" "$listening" ""
 # asks. The kernel says at its start what it will do.
 expect "freed memory is wiped: the boot entry asks for it"  "$(grep -cw 'init_on_free=1' /proc/cmdline)" 1
 expect "and the kernel says it does"                       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap free:(on|off)')" "heap free:on"
+# It unpacks pages of swap in a buffer that is never given back.
+expect "and zswap keeps none of it"                        "$(cat /sys/module/zswap/parameters/enabled 2>&1)" N
 expect "memory is zeroed when it is handed out, too"       "$({ journalctl -k -b -o cat; dmesg; } 2> /dev/null | grep -m 1 -oE 'heap alloc:(on|off)')" "heap alloc:on"
 # systemd switches these two on by itself on a first boot, which every start
 # of a live system is, unless the image says otherwise. systemd-resolved

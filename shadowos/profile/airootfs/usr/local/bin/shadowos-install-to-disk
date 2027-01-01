@@ -60,6 +60,7 @@ LIVE_ONLY=(
     /etc/shadowos/live-password
     /etc/systemd/system/shadowos-live-password.service
     /etc/systemd/system/multi-user.target.wants/shadowos-live-password.service
+    /etc/systemd/system/sysinit.target.wants/shadowos-wipe.service
     /usr/local/bin/shadowos-live-password
     /etc/sddm.conf.d/live-autologin.conf
     /etc/polkit-1/rules.d/48-shadowos-live.rules
