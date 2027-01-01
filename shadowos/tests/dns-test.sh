@@ -295,22 +295,24 @@ EOF
     for entry in "${entries[@]}"; do
         if one_answers "$entry" 2; then ok "$entry answers ($answer)"; else silent+=("$entry"); fi
     done
-    # A resolver can be out for a moment, or have had enough of the address
+    # A resolver can be out for some minutes, or have had enough of the address
     # this is asked from, without being gone. One that is gone, or has another
-    # key now, is still that a minute later.
-    if (( ${#silent[@]} )); then
-        echo "  ...   no answer in half a minute from ${silent[*]}; asking again in a minute"
-        sleep 60
-    fi
+    # key now, is still that after all of these.
+    for minutes in 1 5; do
+        (( ${#silent[@]} )) || break
+        echo "  ...   no answer in half a minute from ${silent[*]}; asking again in $minutes min"
+        sleep $((minutes * 60))
+        still=()
+        for entry in "${silent[@]}"; do
+            if one_answers "$entry" 0; then ok "$entry answers ($answer), asked again"; else still+=("$entry"); fi
+        done
+        silent=("${still[@]}")
+    done
     for entry in "${silent[@]}"; do
-        if one_answers "$entry" 0; then
-            ok "$entry answers ($answer), asked a second time"
-        else
-            bad "$entry answers" "no answer in half a minute, twice. dnscrypt-proxy said:" \
-                "$(grep -vE 'Now listening|Hot reload|Firefox workaround|load balancing' "$work/$entry.log" | tail -n 12 | cut -c1-200)" \
-                "If this resolver is gone or has changed its key or certificate, copy its entry in" \
-                "dnscrypt-proxy.toml again from the list named there, or take it out."
-        fi
+        bad "$entry answers" "no answer in half a minute, three times. dnscrypt-proxy said:" \
+            "$(grep -vE 'Now listening|Hot reload|Firefox workaround|load balancing' "$work/$entry.log" | tail -n 12 | cut -c1-200)" \
+            "If this resolver is gone or has changed its key or certificate, copy its entry in" \
+            "dnscrypt-proxy.toml again from the list named there, or take it out."
     done
 
     port=$((port + 1))
