@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Makes up system calls and sets them on ShadowOS's kernel, to find what breaks it.
 #
-#   packaging/arch/kernel-fuzz/fuzz.sh <what build.sh made> <work directory> <minutes>
+#   packaging/arch/kernel-fuzz/fuzz.sh <kernel> <syzkaller> <work directory> <minutes>
 #
-# Two virtual machines start the bug-catching build with the settings a ShadowOS system
-# has (sysctl.d), and run what syzkaller makes up, as an account without rights. So it
-# looks for what somebody can do to the kernel who has got into a program, which is the
-# way in that the kernel has to hold. The work directory keeps what it has learned
-# (corpus.db); give it to the next run.
+# <kernel> is what build.sh made, and <syzkaller> what syzkaller.sh made. Two virtual
+# machines start the kernel with the settings a ShadowOS system has (sysctl.d), and run
+# what syzkaller makes up, as an account without rights. So it looks for what somebody
+# can do to the kernel who has got into a program, which is the way in that the kernel
+# has to hold. The work directory keeps what it has learned (corpus.db); give it to the
+# next run.
 #
 # Exits with 1 when something was found. The reports are in <work directory>/found.
 #
@@ -18,13 +19,15 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 settings=$here/../../../shadowos/profile/airootfs/etc/sysctl.d/99-shadowos.conf
 die() { echo "kernel-fuzz: $*" >&2; exit 2; }
-[[ $# -eq 3 && $3 =~ ^[1-9][0-9]*$ ]] || { echo "usage: ${0##*/} <what build.sh made> <work directory> <minutes>" >&2; exit 2; }
-[[ -s $1/bzImage && -s $1/vmlinux && -x $1/syzkaller/bin/syz-manager ]] || die "$1 does not hold what build.sh makes"
+[[ $# -eq 4 && $4 =~ ^[1-9][0-9]*$ ]] || { echo "usage: ${0##*/} <kernel> <syzkaller> <work directory> <minutes>" >&2; exit 2; }
+[[ -s $1/bzImage && -s $1/vmlinux ]] || die "$1 does not hold what build.sh makes"
+[[ -x $2/bin/syz-manager ]] || die "$2 does not hold what syzkaller.sh makes"
 [[ -s $settings ]] || die "there is no $settings"
 kernel="$(cd "$1" && pwd)"
-mkdir -p "$2"
-work="$(cd "$2" && pwd)"
-minutes=$3
+syzkaller="$(cd "$2" && pwd)"
+mkdir -p "$3"
+work="$(cd "$3" && pwd)"
+minutes=$4
 temporary="$(mktemp -d)"
 trap 'rm -rf -- "${temporary:?}"' EXIT
 
@@ -102,7 +105,7 @@ cat > "$temporary/config" << CONFIG
     "image": "$temporary/disk",
     "sshkey": "$temporary/key",
     "ssh_user": "root",
-    "syzkaller": "$kernel/syzkaller",
+    "syzkaller": "$syzkaller",
     "procs": 4,
     "sandbox": "setuid",
     "reproduce": false,
@@ -121,7 +124,7 @@ CONFIG
 rm -rf -- "${work:?}/crashes" "${work:?}/found"
 echo "Fuzzing for $minutes minutes"
 status=0
-timeout --signal=INT --kill-after=120 "$((minutes * 60))" "$kernel/syzkaller/bin/syz-manager" -config "$temporary/config" > "$temporary/log" 2>&1 || status=$?
+timeout --signal=INT --kill-after=120 "$((minutes * 60))" "$syzkaller/bin/syz-manager" -config "$temporary/config" > "$temporary/log" 2>&1 || status=$?
 grep -E '^(Sandbox|Coverage|KcovResetIoctl|syscalls) ' "$temporary/log" | grep -E 'Setuid|Coverage|syscalls' || true
 last=$(grep -oE 'corpus=[0-9]+ coverage=[0-9]+ exec total=[0-9]+' "$temporary/log" | tail -n 1 || true)
 echo "${last:-It ran nothing}"
@@ -132,8 +135,9 @@ if [[ $status -ne 124 || -z $last || ${last##*=} -lt 1000 ]]; then
 fi
 
 # ── what it found ──
-# Not bugs of the kernel: the machine or the connection to it gave out.
-trouble='^(no output from test machine|lost connection to test machine|test machine is not executing programs|suppressed report|SYZFAIL.*|SYZFATAL.*|timed out)$'
+# Not bugs of the kernel: the machine or the connection to it gave out, or the check of
+# locks ran out of room.
+trouble='^(no output from test machine|lost connection to test machine|test machine is not executing programs|suppressed report|SYZFAIL.*|SYZFATAL.*|timed out|BUG: MAX_LOCKDEP_.* too low!)$'
 mkdir "$work/found"
 found=0
 for crash in "$work"/crashes/*/; do

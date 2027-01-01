@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 240
     outputs:
       key: ${{ steps.look.outputs.key }}
+      syzkaller: ${{ steps.look.outputs.syzkaller }}
     steps:
       - uses: actions/checkout@v4
 
@@ -56,8 +57,33 @@ jobs:
             /src/packaging/arch/build-kernel.sh --look | sed -n 's/^inputs=//p')
           [[ -n $inputs ]]
           echo "key=kernel-fuzz-$inputs-${{ hashFiles('packaging/arch/kernel-fuzz/build.sh', 'packaging/arch/kernel-fuzz/config.*', 'packaging/arch/kernel-fuzz/*.patch') }}" >> "$GITHUB_OUTPUT"
+          echo "syzkaller=syzkaller-${{ hashFiles('packaging/arch/kernel-fuzz/syzkaller.sh') }}" >> "$GITHUB_OUTPUT"
 
-      - name: See whether an earlier run built it
+      - name: See whether an earlier run built syzkaller
+        id: syzkaller
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/syzkaller
+          key: ${{ steps.look.outputs.syzkaller }}
+          lookup-only: true
+
+      - name: Build syzkaller
+        if: steps.syzkaller.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/syzkaller"
+          sudo chmod 777 "$RUNNER_TEMP/syzkaller"
+          docker run --rm --user builder --volume "$PWD:/src:ro" \
+            --volume "$RUNNER_TEMP/syzkaller:/syzkaller" --volume "$RUNNER_TEMP/work:/work" --env TMPDIR=/work builder \
+            /src/packaging/arch/kernel-fuzz/syzkaller.sh /syzkaller
+
+      - name: Keep syzkaller
+        if: steps.syzkaller.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/syzkaller
+          key: ${{ steps.look.outputs.syzkaller }}
+
+      - name: See whether an earlier run built the kernel
         id: earlier
         uses: actions/cache/restore@v4
         with:
@@ -65,7 +91,7 @@ jobs:
           key: ${{ steps.look.outputs.key }}
           lookup-only: true
 
-      - name: Build it
+      - name: Build the kernel
         if: steps.earlier.outputs.cache-hit != 'true'
         run: |
           # What GitHub installs for other languages takes the room a kernel needs.
@@ -76,7 +102,7 @@ jobs:
             --volume "$RUNNER_TEMP/fuzz:/fuzz" --volume "$RUNNER_TEMP/work:/work" --env TMPDIR=/work builder \
             /src/packaging/arch/kernel-fuzz/build.sh /fuzz
 
-      - name: Keep it
+      - name: Keep the kernel
         if: steps.earlier.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
@@ -98,6 +124,13 @@ jobs:
           key: ${{ needs.build.outputs.key }}
           fail-on-cache-miss: true
 
+      - name: Fetch syzkaller
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/syzkaller
+          key: ${{ needs.build.outputs.syzkaller }}
+          fail-on-cache-miss: true
+
       - name: Fetch what earlier runs have learned
         uses: actions/cache/restore@v4
         with:
@@ -112,9 +145,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/work"
           sudo chmod 666 /dev/kvm
           docker run --rm --device /dev/kvm --env MINUTES --volume "$PWD:/src:ro" \
-            --volume "$RUNNER_TEMP/fuzz:/fuzz:ro" --volume "$RUNNER_TEMP/work:/work" archlinux:latest bash -ec '
+            --volume "$RUNNER_TEMP/fuzz:/fuzz:ro" --volume "$RUNNER_TEMP/syzkaller:/syzkaller:ro" \
+            --volume "$RUNNER_TEMP/work:/work" archlinux:latest bash -ec '
               pacman -Syu --noconfirm --needed qemu-system-x86 openssh e2fsprogs iproute2 procps-ng llvm > /dev/null
-              /src/packaging/arch/kernel-fuzz/fuzz.sh /fuzz /work "$MINUTES"' | tee "$RUNNER_TEMP/out"
+              /src/packaging/arch/kernel-fuzz/fuzz.sh /fuzz /syzkaller /work "$MINUTES"' | tee "$RUNNER_TEMP/out"
 
       - name: Say how it went
         if: always()
