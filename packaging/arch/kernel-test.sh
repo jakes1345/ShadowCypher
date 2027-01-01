@@ -101,7 +101,7 @@ mkdir -p "$machine"/{proc,sys,dev,tmp,etc,run,usr/{bin,lib/modules}} "$machine/d
 for link in bin sbin; do ln -s usr/bin "$machine/$link"; done
 ln -s bin "$machine/usr/sbin"
 for link in lib lib64 usr/lib64; do ln -s "$([[ $link == usr/* ]] && echo lib || echo usr/lib)" "$machine/$link"; done
-for tool in bash mount cat ls dmesg grep sed awk sleep uname kmod ip tcpdump nc setpriv zstd head tail sort wc timeout mkdir tr; do
+for tool in bash mount cat ls dmesg grep sed awk sleep uname kmod ip tcpdump nc setpriv zstd head tail sort wc timeout mkdir tr stty; do
     path=$(readlink -f "$(command -v "$tool")")
     cp "$path" "$machine/usr/bin/$tool"
     ldd "$path" 2> /dev/null | grep -oE '/[^ ]+' | while read -r lib; do
@@ -181,6 +181,9 @@ say signed "$(insmod /tmp/signed.ko 2>&1 && echo loaded)"
 say trouble "$(dmesg | grep -v 'WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/' | grep -E 'WARNING: |BUG: |Oops|CFI failure|UBSAN|general protection|Call Trace' | head -n 5 | tr '\n' '|')"
 say taint "$(cat /proc/sys/kernel/tainted)"
 say end reached
+# A change to the line waits until everything is out. Without it the reset can come before
+# the last word.
+stty -F /dev/ttyS0 -echo
 echo b > /proc/sysrq-trigger
 sleep 5
 INSIDE
