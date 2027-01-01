@@ -162,20 +162,22 @@ sudo iptables -L -n --line-numbers</pre>
         <div class="step-body">
             <strong>Install the agent</strong>
             <pre style="margin:8px 0;">curl -fsSL https://shadowcypher.site/agent/install.sh | bash</pre>
+            It asks for your API key and, where it can, starts the agent as a background service.
         </div>
     </div>
     <div class="step">
         <div class="step-num">2</div>
         <div class="step-body">
-            <strong>Sign in (30 seconds)</strong>
-            <pre style="margin:8px 0;">shadow-agent login</pre>
+            <strong>Or sign in from your browser (30 seconds)</strong>
+            <pre style="margin:8px 0;">~/.local/bin/shadow-agent login</pre>
         </div>
     </div>
     <div class="step">
         <div class="step-num">3</div>
         <div class="step-body">
-            <strong>Start monitoring</strong>
-            <pre style="margin:8px 0;">shadow-agent run</pre>
+            <strong>Start monitoring, if the installer didn't</strong>
+            <pre style="margin:8px 0;">~/.local/bin/shadow-agent run</pre>
+            The full path works before <code>~/.local/bin</code> is on your PATH; the installer says how to add it.
         </div>
     </div>
 

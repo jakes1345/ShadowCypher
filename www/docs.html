@@ -93,7 +93,7 @@
     <table>
         <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
         <tbody>
-            <tr><td>POST /v1/auth/device</td><td>Start a sign-in: returns <code>device_code</code>, an 8-character <code>user_code</code> to show, <code>verification_uri</code>, <code>expires_in</code> and <code>interval</code></td></tr>
+            <tr><td>POST /v1/auth/device</td><td>Start a sign-in: returns <code>device_code</code>, a <code>user_code</code> to show (eight letters and digits as <code>XXXX-XXXX</code>; submit it with the hyphen), <code>verification_uri</code>, <code>expires_in</code> and <code>interval</code></td></tr>
             <tr><td>POST /v1/auth/device/poll</td><td>Poll with <code>{device_code}</code>: <code>{status: "pending"}</code> until approved, then <code>{status: "authorized", api_key}</code></td></tr>
             <tr><td>POST /v1/auth/device/authorize</td><td>Approve a user code (called by the approval page, with the user's key)</td></tr>
             <tr><td>GET /v1/auth/kdf</td><td>Password-stretching parameters for a handle (<code>v: 1</code> means split password, below)</td></tr>
@@ -101,19 +101,19 @@
     </table>
 
     <h2 id="identity">Identity keys</h2>
-    <p>Each account has an OpenPGP identity key. For accounts on the split password (<code>v: 1</code>), the client stretches the password with Argon2id: one half signs in to Supabase, the other unlocks the private key, which is stored only in encrypted form and opened on the device. Reading or writing your own key needs your Supabase session in <code>X-Session-Token</code> as well as the API key, and a write needs a sign-in from the last 15 minutes.</p>
+    <p>Each account has an OpenPGP identity key. For accounts on the split password (<code>v: 1</code>), the client stretches the password with Argon2id: one half signs in to Supabase, the other unlocks the private key, which is stored only in encrypted form and opened on the device. <code>GET</code> and <code>POST /v1/identity/me</code> need your Supabase session in <code>X-Session-Token</code> as well as the API key, and a write needs a sign-in from the last 15 minutes. Apps that sign in with only an API key (the desktop app) use <code>POST /v1/identity/me/locked</code> instead, which needs no session but proves the password: send <code>{"login_secret": "…"}</code>, the login half of the Argon2id output, never the password itself.</p>
     <table>
         <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
         <tbody>
             <tr><td>GET /v1/identity/lookup</td><td>Someone's public key (<code>?handle=</code>), for encrypting to them. No key needed</td></tr>
             <tr><td>GET /v1/identity/me</td><td>Your public key and encrypted private key</td></tr>
             <tr><td>POST /v1/identity/me</td><td>Save your key (after setup or a password change)</td></tr>
-            <tr><td>POST /v1/identity/me/locked</td><td>Fetch your encrypted private key to unlock on a new device (rate-limited)</td></tr>
+            <tr><td>POST /v1/identity/me/locked</td><td>Fetch your encrypted private key to unlock on a new device. Body: <code>{login_secret}</code>; answers <code>401 wrong_password</code> if it is not accepted (rate-limited)</td></tr>
         </tbody>
     </table>
 
     <h2 id="mail">Mail</h2>
-    <p>Mail for <code>handle@shadowcypher.site</code>. Bodies are stored encrypted to your identity key, so the API returns ciphertext that your client decrypts; subjects and addresses are not encrypted. Mail to another ShadowCypher user is delivered internally; anything else goes out through Resend. Sending is limited to 10 messages a minute.</p>
+    <p>Mail for <code>handle@shadowcypher.site</code>. If your account has an identity key, message bodies are stored encrypted to it (<code>body_pgp</code>) and only your client can decrypt them; accounts without a key, or the rare message that fails to encrypt, are stored in plain text (<code>body_text</code>, <code>body_html</code>). Subjects and addresses are never encrypted. Mail to another ShadowCypher user is delivered internally; anything else goes out through Resend. Sending is limited to 10 messages a minute.</p>
     <table>
         <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
         <tbody>
@@ -128,7 +128,7 @@
     </table>
 
     <h2 id="chat">Chat</h2>
-    <p>Rooms and direct messages. DMs and team rooms are end-to-end encrypted to each member's identity key and signed by the sender, so the server stores only ciphertext; <code>#global</code> and public rooms are not. Live messages arrive over a WebSocket.</p>
+    <p>Rooms and direct messages. In a DM or team room where every member has an identity key, the server accepts only end-to-end encrypted messages (encrypted to each member's key and signed by the sender) and refuses plain text with <code>422 end_to_end_required</code>. If any member has no key yet, plain text is accepted there too; <code>GET /v1/chat/keys</code> shows which members have one. <code>#global</code> and public rooms are not end-to-end encrypted. Live messages arrive over a WebSocket.</p>
     <table>
         <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
         <tbody>
@@ -148,7 +148,7 @@
     </table>
 
     <h2 id="files">Drive</h2>
-    <p>Files are encrypted to your identity key in the client before upload; the server stores only ciphertext. File names are not encrypted. Uploads are limited to 10 a minute.</p>
+    <p>The web app encrypts each file to your identity key before upload and sends it as <code>application/pgp-encrypted</code> with the real type in a <code>plain_type</code> field, so the server stores only ciphertext and lists the file as <code>sealed: true</code>. The API also accepts unencrypted uploads (multipart or a raw body) and stores those as they are: encrypt in your client if you want ciphertext. File names are not encrypted. Uploads are limited to 10 a minute.</p>
     <table>
         <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
         <tbody>
@@ -216,10 +216,11 @@
         </tbody>
     </table>
     <h3>Quotas (platform AI only — BYOK and Ollama are unmetered)</h3>
+    <p>Usage is counted in units over a 30-day period that starts with your first question, not per calendar month. A question costs 1 unit; general mode (web search) and Operator's deep tier cost 2. <code>GET /v1/assistant/usage</code> shows what's left and when it resets.</p>
     <ul>
         <li><strong>Community</strong>: no hosted assistant; use your own Anthropic key or Ollama server</li>
-        <li><strong>Guardian Pro</strong>: 500 questions / month</li>
-        <li><strong>Operator</strong>: 5,000 questions / month</li>
+        <li><strong>Guardian Pro</strong>: 500 units per 30 days</li>
+        <li><strong>Operator</strong>: 5,000 units per 30 days</li>
     </ul>
 
     <h2 id="threats">Threat feed (CVE)</h2>

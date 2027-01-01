@@ -171,9 +171,9 @@ sudo suricata -i eth0
     <h2>Getting Started with Guardian (Fastest Path)</h2>
     <p>If you want monitoring running today without configuring Zeek or Suricata:</p>
 
-    <pre>curl -fsSL https://shadowcypher.site/agent/install.sh | bash   # read it first
-shadow-agent login  # approve this machine in your browser
-shadow-agent run    # starts monitoring immediately</pre>
+    <pre>curl -fsSL https://shadowcypher.site/agent/install.sh | bash   # read it first; it asks for your API key
+~/.local/bin/shadow-agent login   # or approve this machine in your browser instead
+~/.local/bin/shadow-agent run     # only if the installer didn't start it as a service</pre>
 
     <p>The agent scans every 10 minutes, checks your ARP table, probes your router's common vulnerable ports, validates DNS settings, and checks basic system hardening. Findings go to your dashboard, and on Guardian Pro to your email or phone as alerts.</p>
 
