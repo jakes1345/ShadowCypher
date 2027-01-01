@@ -2,6 +2,7 @@
 # ShadowOS's kernel (linux-hardened/), when a new one is due.
 #
 #   packaging/arch/build-kernel.sh --look
+#   packaging/arch/build-kernel.sh --source <output directory>
 #   packaging/arch/build-kernel.sh [--published] <output directory>
 #
 # Building it takes an hour or two, so it is not one of build-repo.sh's packages, which
@@ -15,6 +16,8 @@
 #
 #   --look   only say what is due, as name=value lines: version, inputs, and due=1 when
 #            it has to be built or 0 when it is published
+#   --source  do not build it: put its source there, with the patches and the configuration
+#            it is built with (kernel-fuzz/ makes another build of it)
 #   --published  take the published one, whether a new one is due or not
 #
 #   PUBLISHED_URL=<url>  where the [shadowos] repository is now. Unset: build it.
@@ -28,9 +31,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 recipe=$here/linux-hardened
 die() { echo "build-kernel: $*" >&2; exit 1; }
-keep=0
+keep=0 source=0
 if [[ ${1:-} == --published ]]; then keep=1; shift; fi
-[[ $# -eq 1 ]] || { echo "usage: ${0##*/} --look | [--published] <output directory>" >&2; exit 2; }
+if [[ ${1:-} == --source ]]; then source=1 PUBLISHED_URL=""; shift; fi
+[[ $# -eq 1 ]] || { echo "usage: ${0##*/} --look | [--published | --source] <output directory>" >&2; exit 2; }
 [[ $EUID -ne 0 ]] || die "run as a normal user: makepkg refuses to run as root"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/shadowos-kernel.XXXXXX")"
@@ -86,7 +90,7 @@ if (( ! due )); then
     exit 0
 fi
 
-echo "Building $version.$revision"
+(( source )) || echo "Building $version.$revision"
 cp -R "$recipe" "$work/recipe"
 sudo pacman -Swdd --noconfirm --cachedir "$work" extra/linux-hardened-headers > /dev/null
 bsdtar -xOf "$work"/linux-hardened-headers-"$version"-*.pkg.tar.zst 'usr/lib/modules/*/build/.config' > "$work/recipe/config.arch"
@@ -94,8 +98,16 @@ bsdtar -xOf "$work"/linux-hardened-headers-"$version"-*.pkg.tar.zst 'usr/lib/mod
 mkdir -m 700 "$work/keys"
 gpg --homedir "$work/keys" --batch --quiet --import "$recipe"/keys/pgp/*.asc
 cd "$work/recipe"
+only=()
+(( ! source )) || only=(--nobuild)
 GNUPGHOME="$work/keys" BUILDDIR="$work/build" PKGDEST="$out" SRCDEST="${SRCDEST:-$work}" \
     MAKEFLAGS="-j$(nproc)" SHADOWOS_KERNEL=$version SHADOWOS_KERNEL_INPUTS=$inputs \
     SHADOWOS_PKGREL=${UNPUBLISHED:+0.1} \
-    makepkg --syncdeps --force --noconfirm --nosign
+    makepkg --syncdeps --force --noconfirm --nosign "${only[@]}"
+if (( source )); then
+    rmdir "$out"
+    mv "$work/build/linux-hardened/src/linux-${version%.hardened*}" "$out"
+    echo "The source of $version.$revision is in $out"
+    exit 0
+fi
 ls -l "$out"

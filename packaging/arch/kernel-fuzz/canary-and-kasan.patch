@@ -1,0 +1,26 @@
+SLAB canaries and KASAN: an object that leaves the quarantine is free
+
+Where a cache has sheaves, freeing an object leaves the change of its canary to the
+code after slab_free_hook(). With KASAN that code is not reached: the hook puts the
+object into the quarantine, with the canary of an object in use, or, when it was
+freed after an RCU grace period, with that of one in a sheaf. ___cache_free() then
+gives it back to its slab as it is, and the next refill of a sheaf takes that for
+corruption. Only for the build that looks for bugs: without KASAN there is no
+quarantine.
+
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -6913,6 +6913,13 @@
+ #ifdef CONFIG_KASAN_GENERIC
+ void ___cache_free(struct kmem_cache *cache, void *x, unsigned long addr)
+ {
++#ifdef CONFIG_SLAB_CANARY
++	unsigned long *canary = get_canary(cache, x);
++
++	if (*canary == get_canary_value(canary, cache->random_active) ||
++	    *canary == get_canary_value(canary, cache->sheaf_random_inactive))
++		set_canary(cache, x, cache->random_inactive);
++#endif
+ 	__slab_free(cache, virt_to_slab(x), x, x, 1, addr);
+ 	stat(cache, FREE_SLOWPATH);
+ }

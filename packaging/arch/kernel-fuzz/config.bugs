@@ -1,0 +1,87 @@
+# What the bug-catching build has on top of ShadowOS's configuration.
+
+# Which lines a system call went through. The fuzzer steers by it.
+CONFIG_KCOV=y
+CONFIG_KCOV_INSTRUMENT_ALL=y
+CONFIG_KCOV_ENABLE_COMPARISONS=y
+CONFIG_KCOV_IRQ_AREA_SIZE=0x40000
+CONFIG_DEBUG_FS=y
+CONFIG_DEBUG_FS_ALLOW_ALL=y
+# CONFIG_DEBUG_FS_ALLOW_NONE is not set
+
+# Every use of memory is checked: after it was freed, or past its end.
+CONFIG_KASAN=y
+CONFIG_KASAN_GENERIC=y
+CONFIG_KASAN_INLINE=y
+CONFIG_KASAN_VMALLOC=y
+CONFIG_KASAN_STACK=y
+# The first looks at a sample of the same, and the second hides what KASAN looks for.
+# CONFIG_KFENCE is not set
+# CONFIG_KSTACK_ERASE is not set
+
+# Locks, lists, timers and the rest that can be held or freed in the wrong order
+CONFIG_PROVE_LOCKING=y
+# Room for everything the fuzzer does with locks. When it is full the check ends.
+CONFIG_LOCKDEP_BITS=20
+CONFIG_LOCKDEP_CHAINS_BITS=20
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_DEBUG_LIST=y
+CONFIG_DEBUG_PLIST=y
+CONFIG_DEBUG_SG=y
+CONFIG_DEBUG_NOTIFIERS=y
+CONFIG_DEBUG_VM=y
+CONFIG_DEBUG_VM_PGFLAGS=y
+CONFIG_DEBUG_OBJECTS=y
+CONFIG_DEBUG_OBJECTS_FREE=y
+CONFIG_DEBUG_OBJECTS_TIMERS=y
+CONFIG_DEBUG_OBJECTS_WORK=y
+CONFIG_DEBUG_OBJECTS_RCU_HEAD=y
+
+# What parts of Linux check about themselves
+CONFIG_DEBUG_NET=y
+CONFIG_DEBUG_VFS=y
+CONFIG_DEBUG_MAPLE_TREE=y
+CONFIG_DEBUG_PER_CPU_MAPS=y
+CONFIG_NET_NS_REFCNT_TRACKER=y
+
+# Memory that runs out, on purpose, where the fuzzer says so
+CONFIG_FAULT_INJECTION=y
+CONFIG_FAILSLAB=y
+CONFIG_FAIL_PAGE_ALLOC=y
+CONFIG_FAULT_INJECTION_DEBUG_FS=y
+CONFIG_FAULT_INJECTION_USERCOPY=y
+
+# What hangs is a finding too.
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=140
+CONFIG_WQ_WATCHDOG=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_RCU_CPU_STALL_TIMEOUT=100
+CONFIG_PANIC_ON_OOPS=y
+
+# So that a report names the file and the line, and two at once can be told apart
+CONFIG_PRINTK_CALLER=y
+CONFIG_DEBUG_INFO_DWARF5=y
+# CONFIG_DEBUG_INFO_BTF is not set
+# CONFIG_RANDOMIZE_BASE is not set
+
+# One file that starts by itself in the virtual machine. In ours a module is signed;
+# here there are none.
+# CONFIG_MODULE_SIG_ALL is not set
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="net.ifnames=0"
+CONFIG_VIRTIO_NET=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_PCI=y
+# CONFIG_KERNEL_ZSTD is not set
+CONFIG_KERNEL_LZ4=y
+
+# Devices that exist only in software, to reach the code for plugged-in USB devices,
+# Wi-Fi and Bluetooth
+CONFIG_USB_GADGET=y
+CONFIG_USB_DUMMY_HCD=y
+CONFIG_USB_RAW_GADGET=y
+CONFIG_MAC80211_HWSIM=y
+CONFIG_BT_HCIVHCI=y
+CONFIG_SND_DUMMY=y
+CONFIG_SND_ALOOP=y
