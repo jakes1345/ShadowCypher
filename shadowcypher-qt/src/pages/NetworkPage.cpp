@@ -397,6 +397,7 @@ void NetworkPage::runArpScan() {
                           "Devices that ignore pings and closed ports may not show.", "INFO");
         cmd = {"nmap", "-sn", range};
         if (root) cmd.insert(2, "-PR");
+        if (iface != "auto") cmd << "-e" << iface;
     }
     startProcess(cmd, "ARP_SCAN");
 }

@@ -375,8 +375,8 @@ void GhostPage::onIpcResult(int id, QJsonObject result)
         // ghost_mode_status → { tor, kill_switch, mac, dns_locked, active }
         // Listing iptables needs root, so the helper's marker is the real kill-switch state.
         bool ks       = PrivacyHelper::killSwitchActive();
-        // A running Tor service routes nothing by itself: traffic goes through Tor
-        // only while the kill-switch lets nothing else out.
+        // A running Tor service changes nothing by itself. With the kill-switch armed
+        // only Tor can get out: other traffic is blocked, not routed through Tor.
         bool torSvc   = result.value("tor_service").toBool(result.value("tor").toBool(false));
         bool tor      = torSvc && ks;
         QString mac   = result.value("mac").toString("—");
@@ -385,7 +385,7 @@ void GhostPage::onIpcResult(int id, QJsonObject result)
         applyStatus(tor, ks, mac, dnsLock, active, torSvc);
         m_terminal->log(
             QString("[IPC] status — tor:%1  ks:%2  dns:%3  active:%4")
-                .arg(tor ? "ROUTING" : (torSvc ? "RUNNING, NOT ROUTING" : "OFF"))
+                .arg(tor ? "ON, ALL ELSE BLOCKED" : (torSvc ? "RUNNING, NOT ENFORCED" : "OFF"))
                 .arg(ks  ? "ARMED" : "DISARMED")
                 .arg(dnsLock ? "LOCKED" : "EXPOSED")
                 .arg(active  ? "YES" : "NO"),
@@ -406,11 +406,11 @@ QString GhostPage::dotHtml(const QString& color)
 
 void GhostPage::applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active, bool torService)
 {
-    // Tor: "ACTIVE" only while traffic actually goes through it
+    // Tor: on only with the kill-switch blocking everything else
     const QString torColor = tor ? Theme::SUCCESS : (torService ? Theme::WARNING : Theme::CRITICAL);
     m_torDot->setText(dotHtml(torColor));
     m_torDot->setTextFormat(Qt::RichText);
-    m_torStatus->setText(tor ? "ACTIVE" : (torService ? "RUNNING, NOT IN USE" : "INACTIVE"));
+    m_torStatus->setText(tor ? "ON, ALL ELSE BLOCKED" : (torService ? "RUNNING, NOT ENFORCED" : "INACTIVE"));
     m_torStatus->setStyleSheet(
         QString("color:%1;font-family:'JetBrains Mono';font-size:13px;"
                 "font-weight:700;letter-spacing:1px;background:transparent;border:none;")
@@ -518,10 +518,10 @@ void GhostPage::onTorCheckFinished(int exitCode, QProcess::ExitStatus)
     QString out = m_torProc->readAllStandardOutput().trimmed().toLower();
     // systemctl prints exactly "active" for a running unit ("inactive" contains it too)
     const bool torService = (exitCode == 0) && out == "active";
-    // Traffic goes through Tor only while the kill-switch lets nothing else out.
+    // Only with the kill-switch armed is Tor the only way out (other traffic is blocked).
     const bool torActive  = torService && PrivacyHelper::killSwitchActive();
     const QString torColor = torActive ? Theme::SUCCESS : (torService ? Theme::WARNING : Theme::CRITICAL);
-    const QString torText  = torActive ? "ACTIVE" : (torService ? "RUNNING, NOT IN USE" : "INACTIVE");
+    const QString torText  = torActive ? "ON, ALL ELSE BLOCKED" : (torService ? "RUNNING, NOT ENFORCED" : "INACTIVE");
 
     m_torDot->setText(dotHtml(torColor));
     m_torDot->setTextFormat(Qt::RichText);

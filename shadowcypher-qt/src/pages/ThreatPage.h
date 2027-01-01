@@ -21,7 +21,7 @@ public:
 private slots:
     void fetchCves();
     void onCveReply(QNetworkReply* reply);
-    void requestCves(const QUrlQuery& query, bool countOnly);
+    void requestCves(const QUrlQuery& filters, bool countOnly, int startIndex = 0);
     void runLocalCheck();
     void onLocalCheckOutput();
     void onLocalCheckFinished(int code, QProcess::ExitStatus);
@@ -33,7 +33,7 @@ private:
 
     IpcClient*              m_ipc;
     QNetworkAccessManager*  m_nam;
-    QUrlQuery               m_cveQuery;
+    int                     m_fetchGeneration = 0;
     QTimer*                 m_autoRefresh;
 
     QLineEdit*      m_keywordEdit;

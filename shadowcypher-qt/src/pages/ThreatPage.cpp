@@ -154,14 +154,14 @@ void ThreatPage::fetchCves() {
     const QString sev = m_severityCombo->currentText();
     if (sev != "All Severity")
         q.addQueryItem("cvssV3Severity", sev);
-    m_cveQuery = q;
-
-    QUrlQuery countQuery = q;
-    countQuery.addQueryItem("resultsPerPage", "1");
-    requestCves(countQuery, true);
+    ++m_fetchGeneration;   // a reply from an earlier fetch is ignored
+    requestCves(q, true);
 }
 
-void ThreatPage::requestCves(const QUrlQuery& query, bool countOnly) {
+void ThreatPage::requestCves(const QUrlQuery& filters, bool countOnly, int startIndex) {
+    QUrlQuery query = filters;
+    query.addQueryItem("resultsPerPage", countOnly ? "1" : "50");
+    if (startIndex > 0) query.addQueryItem("startIndex", QString::number(startIndex));
     QUrl url("https://services.nvd.nist.gov/rest/json/cves/2.0");
     url.setQuery(query);
     QNetworkRequest req(url);
@@ -169,10 +169,13 @@ void ThreatPage::requestCves(const QUrlQuery& query, bool countOnly) {
     req.setTransferTimeout(30000);
     QNetworkReply* reply = m_nam->get(req);
     reply->setProperty("countOnly", countOnly);
+    reply->setProperty("filters", filters.query(QUrl::FullyEncoded));
+    reply->setProperty("generation", m_fetchGeneration);
 }
 
 void ThreatPage::onCveReply(QNetworkReply* reply) {
     reply->deleteLater();
+    if (reply->property("generation").toInt() != m_fetchGeneration) return;
     const bool countOnly = reply->property("countOnly").toBool();
 
     if (reply->error() != QNetworkReply::NoError) {
@@ -191,10 +194,7 @@ void ThreatPage::onCveReply(QNetworkReply* reply) {
     if (countOnly) {
         const int total = doc.object().value("totalResults").toInt();
         if (total > 1) {
-            QUrlQuery page = m_cveQuery;
-            page.addQueryItem("resultsPerPage", "50");
-            page.addQueryItem("startIndex", QString::number(qMax(0, total - 50)));
-            requestCves(page, false);
+            requestCves(QUrlQuery(reply->property("filters").toString()), false, qMax(0, total - 50));
             return;
         }
     }

@@ -993,7 +993,7 @@ CiCheck Daemon::checkOsintSelf() {
 
 QJsonValue Daemon::handleGhostStatus() {
     bool torService   = false;   // the Tor service is running
-    bool torActive    = false;   // traffic actually goes through it
+    bool torActive    = false;   // and the kill-switch lets nothing but Tor out
     bool killSwitch   = false;
     bool dnsLocked    = false;
     QString mac;
@@ -1011,7 +1011,8 @@ QJsonValue Daemon::handleGhostStatus() {
     killSwitch = QFile::exists(QStringLiteral("/run/shadowcypher/privacy-active"));
 
     // A running Tor service alone changes nothing: apps still connect directly.
-    // Traffic goes through Tor only while the kill-switch lets nothing but Tor out.
+    // With the kill-switch armed only Tor can reach the internet; apps that aren't
+    // set to use Tor's proxy are blocked, not routed through it.
     torActive = torService && killSwitch;
 
     // MAC address of primary interface
@@ -1072,6 +1073,7 @@ void Daemon::loadState() {
     for (const QJsonValue& v : m_devices)   // state saved before known_macs existed
         m_knownMacs.insert(v.toObject().value(QStringLiteral("mac")).toString());
     m_knownMacs.remove(QString());
+    m_devicesBaselined = root.value(QStringLiteral("devices_baselined")).toBool() || !m_knownMacs.isEmpty();
     QStringList knownHardware;
     for (const QJsonValue& v : root.value(QStringLiteral("hardware_known")).toArray())
         knownHardware.append(v.toString());
@@ -1083,6 +1085,7 @@ void Daemon::saveState() {
     QJsonObject root;
     root[QStringLiteral("devices")]   = m_devices;
     root[QStringLiteral("incidents")] = m_incidents;
+    root[QStringLiteral("devices_baselined")] = m_devicesBaselined;
     root[QStringLiteral("known_macs")] = QJsonArray::fromStringList(QStringList(m_knownMacs.begin(), m_knownMacs.end()));
     root[QStringLiteral("hardware_known")]     = QJsonArray::fromStringList(m_hardware.known());
     root[QStringLiteral("hardware_baselined")] = m_hardware.baselined();
@@ -1129,7 +1132,8 @@ void Daemon::reconcileDevices(const QJsonArray& fresh) {
 
     // The first scan only learns what is already there: reporting every device
     // on the network as "new" the first time the app runs is noise.
-    const bool baselining = m_knownMacs.isEmpty();
+    const bool baselining = !m_devicesBaselined;
+    m_devicesBaselined = true;
 
     for (const QJsonValue& v : fresh) {
         const QJsonObject d = v.toObject();
