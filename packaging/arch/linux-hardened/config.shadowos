@@ -1,0 +1,223 @@
+# What ShadowOS's kernel has different from Arch's hardened one.
+#
+# The rest of the configuration is Arch's, for the same version. Every line below has
+# to hold in the finished configuration, or the build stops (PKGBUILD, prepare).
+#
+# Code that is not there cannot be attacked. Taken out is what a laptop or desktop with
+# ShadowOS has no use for: other kinds of networks, servers, industry, and formats of
+# old. Most of it is loaded by itself, when a program asks for a protocol or somebody
+# plugs in a device or disk that says it needs it, so being unused is no protection.
+
+# ── Protections Arch leaves off ──────────────────────────────────────────────
+
+# Every indirect call checks that it lands on a function of the right kind, so that an
+# overwritten pointer stops the program and not the protection. Only Clang can do it.
+CONFIG_CFI=y
+# CONFIG_CFI_PERMISSIVE is not set
+# Registers are cleared when a function returns: less to build an attack from, and
+# nothing left behind in them.
+CONFIG_ZERO_CALL_USED_REGS=y
+# Reading or writing past an array whose size is known stops there.
+CONFIG_UBSAN=y
+CONFIG_UBSAN_TRAP=y
+CONFIG_UBSAN_BOUNDS=y
+# CONFIG_UBSAN_SHIFT is not set
+# CONFIG_UBSAN_BOOL is not set
+# CONFIG_UBSAN_ENUM is not set
+# A page of memory cannot be a program's and the kernel's at once.
+CONFIG_PAGE_TABLE_CHECK=y
+CONFIG_PAGE_TABLE_CHECK_ENFORCED=y
+# Devices only reach the memory they were given, on Intel as on AMD: a plugged-in
+# Thunderbolt or PCI device cannot read the rest.
+CONFIG_INTEL_IOMMU_DEFAULT_ON=y
+# The lock on the running kernel (lockdown=) works from the first moment.
+CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
+# A module has to be made for this very kernel.
+# CONFIG_MODULE_FORCE_LOAD is not set
+# The firmware's own tables are the ones used, not replacements from the boot image.
+# CONFIG_ACPI_TABLE_UPGRADE is not set
+# Opening a terminal cannot load a driver.
+# CONFIG_LDISC_AUTOLOAD is not set
+# Memory of different programs is not merged, which would let one tell what is in
+# another's.
+# CONFIG_KSM is not set
+
+# ── Ways in that nothing here uses ───────────────────────────────────────────
+
+# The kernel's encryption for ordinary programs. They bring their own; this door has
+# given any user root more than once. Disks and Wi-Fi do not go through it.
+# CONFIG_CRYPTO_USER_API_HASH is not set
+# CONFIG_CRYPTO_USER_API_SKCIPHER is not set
+# CONFIG_CRYPTO_USER_API_RNG is not set
+# CONFIG_CRYPTO_USER_API_AEAD is not set
+# Registers of the processor, open to root.
+# CONFIG_X86_MSR is not set
+# Intel's enclaves: code the owner of the machine cannot look into.
+# CONFIG_X86_SGX is not set
+# Changing how the firmware is read, and making it report errors.
+# CONFIG_ACPI_CONFIGFS is not set
+# CONFIG_ACPI_APEI_EINJ is not set
+# Access control other than AppArmor, Landlock, Yama and lockdown, which ShadowOS uses.
+# CONFIG_SECURITY_SELINUX is not set
+# CONFIG_SECURITY_SMACK is not set
+# CONFIG_SECURITY_TOMOYO is not set
+# CONFIG_SECURITY_IPE is not set
+# CONFIG_SECURITY_SAFESETID is not set
+# CONFIG_SECURITY_LOADPIN is not set
+
+# ── Networks ─────────────────────────────────────────────────────────────────
+
+# Clusters, telephone networks, cars, sensors and meters.
+# CONFIG_RDS is not set
+# CONFIG_TIPC is not set
+# CONFIG_ATM is not set
+# CONFIG_PHONET is not set
+# CONFIG_IEEE802154 is not set
+# CONFIG_6LOWPAN is not set
+# CONFIG_CAN is not set
+# CONFIG_AF_KCM is not set
+# CONFIG_BATMAN_ADV is not set
+# CONFIG_HSR is not set
+# CONFIG_MPLS is not set
+# CONFIG_NET_DSA is not set
+# CONFIG_MCTP is not set
+# CONFIG_SMC is not set
+# CONFIG_INFINIBAND is not set
+# CONFIG_AF_RXRPC is not set
+# CONFIG_FDDI is not set
+# CONFIG_NET_FC is not set
+# CONFIG_SLIP is not set
+# CONFIG_PLIP is not set
+# CONFIG_N_HDLC is not set
+# CONFIG_GTP is not set
+# CONFIG_PFCP is not set
+# CONFIG_AMT is not set
+# CONFIG_BAREUDP is not set
+# Between a virtual machine and its host, for tools ShadowOS does not have.
+# CONFIG_VSOCKETS is not set
+# NFC. Tools for it talk to the reader themselves, and this gets in their way.
+# CONFIG_NFC is not set
+# VPNs other than WireGuard and OpenVPN.
+# CONFIG_L2TP is not set
+# CONFIG_PPTP is not set
+# Encryption and load balancing for servers, and signatures between routers.
+# CONFIG_TLS is not set
+# CONFIG_IP_VS is not set
+# CONFIG_OPENVSWITCH is not set
+# CONFIG_XDP_SOCKETS is not set
+# CONFIG_TCP_MD5SIG is not set
+# CONFIG_MPTCP is not set
+# The old firewall tables. ShadowOS's rules, and iptables, use nftables.
+# CONFIG_NETFILTER_XTABLES_LEGACY is not set
+# A network that appears when somebody connects a computer with a Thunderbolt cable.
+# CONFIG_USB4_NET is not set
+# Network cards of data centres.
+# CONFIG_NET_VENDOR_AMAZON is not set
+# CONFIG_NET_VENDOR_BROCADE is not set
+# CONFIG_NET_VENDOR_CAVIUM is not set
+# CONFIG_NET_VENDOR_CHELSIO is not set
+# CONFIG_NET_VENDOR_CISCO is not set
+# CONFIG_NET_VENDOR_EMULEX is not set
+# CONFIG_NET_VENDOR_FUNGIBLE is not set
+# CONFIG_NET_VENDOR_GOOGLE is not set
+# CONFIG_NET_VENDOR_HUAWEI is not set
+# CONFIG_NET_VENDOR_MELLANOX is not set
+# CONFIG_NET_VENDOR_MYRI is not set
+# CONFIG_NET_VENDOR_NETRONOME is not set
+# CONFIG_NET_VENDOR_PENSANDO is not set
+# CONFIG_NET_VENDOR_QLOGIC is not set
+# CONFIG_NET_VENDOR_SOLARFLARE is not set
+
+# ── Disks and file systems ───────────────────────────────────────────────────
+
+# The kernel reads a disk's file system with all its rights, and a prepared USB stick
+# is the simplest attack there is. Left are the ones people meet: ext4, Btrfs, XFS,
+# F2FS, FAT, exFAT, NTFS, CD images, and network shares of Windows and NFS.
+# CONFIG_JFS_FS is not set
+# CONFIG_GFS2_FS is not set
+# CONFIG_OCFS2_FS is not set
+# CONFIG_NILFS2_FS is not set
+# CONFIG_ZONEFS_FS is not set
+# CONFIG_ORANGEFS_FS is not set
+# CONFIG_AFFS_FS is not set
+# CONFIG_ECRYPT_FS is not set
+# CONFIG_HFS_FS is not set
+# CONFIG_HFSPLUS_FS is not set
+# CONFIG_BEFS_FS is not set
+# CONFIG_CRAMFS is not set
+# CONFIG_MINIX_FS is not set
+# CONFIG_OMFS_FS is not set
+# CONFIG_ROMFS_FS is not set
+# CONFIG_UFS_FS is not set
+# CONFIG_UDF_FS is not set
+# CONFIG_EROFS_FS is not set
+# CONFIG_CEPH_FS is not set
+# CONFIG_CODA_FS is not set
+# CONFIG_AFS_FS is not set
+# CONFIG_VBOXSF_FS is not set
+# File servers inside the kernel, open to the network.
+# CONFIG_NFSD is not set
+# CONFIG_SMB_SERVER is not set
+# CONFIG_TARGET_CORE is not set
+# Storage networks, floppy disks and flash chips.
+# CONFIG_SCSI_FC_ATTRS is not set
+# CONFIG_SCSI_ISCSI_ATTRS is not set
+# CONFIG_ISCSI_TCP is not set
+# CONFIG_ISCSI_IBFT is not set
+# CONFIG_BE2ISCSI is not set
+# CONFIG_SCSI_QLA_ISCSI is not set
+# CONFIG_SCSI_BNX2_ISCSI is not set
+# CONFIG_SCSI_CXGB3_ISCSI is not set
+# CONFIG_SCSI_CXGB4_ISCSI is not set
+# CONFIG_NVME_FC is not set
+# CONFIG_NVME_TCP is not set
+# CONFIG_NVME_TARGET is not set
+# CONFIG_BLK_DEV_DRBD is not set
+# CONFIG_BLK_DEV_RBD is not set
+# CONFIG_BLK_DEV_FD is not set
+# CONFIG_MTD is not set
+
+# ── Devices ──────────────────────────────────────────────────────────────────
+
+# Connectors through which a device reads the computer's memory, and that no computer
+# of the last ten years has.
+# CONFIG_FIREWIRE is not set
+# CONFIG_FIREWIRE_NOSY is not set
+# CONFIG_PCCARD is not set
+# CONFIG_PARPORT is not set
+# CONFIG_GAMEPORT is not set
+# CONFIG_JOYSTICK_A3D is not set
+# CONFIG_JOYSTICK_ADI is not set
+# CONFIG_JOYSTICK_ANALOG is not set
+# CONFIG_JOYSTICK_COBRA is not set
+# CONFIG_JOYSTICK_GF2K is not set
+# CONFIG_JOYSTICK_GRIP is not set
+# CONFIG_JOYSTICK_GRIP_MP is not set
+# CONFIG_JOYSTICK_GUILLEMOT is not set
+# CONFIG_JOYSTICK_INTERACT is not set
+# CONFIG_JOYSTICK_JOYDUMP is not set
+# CONFIG_JOYSTICK_SIDEWINDER is not set
+# CONFIG_JOYSTICK_TMDC is not set
+# Television, radio and infrared remote controls. Radio tools talk to a USB receiver
+# themselves, and these drivers get in their way. Webcams stay.
+# CONFIG_MEDIA_ANALOG_TV_SUPPORT is not set
+# CONFIG_MEDIA_DIGITAL_TV_SUPPORT is not set
+# CONFIG_MEDIA_RADIO_SUPPORT is not set
+# CONFIG_RC_CORE is not set
+# Laboratories, factories and data centres.
+# CONFIG_GPIB is not set
+# CONFIG_W1 is not set
+# CONFIG_BATTERY_DS2780 is not set
+# CONFIG_BATTERY_DS2781 is not set
+# CONFIG_MOST is not set
+# CONFIG_FPGA is not set
+# CONFIG_COUNTER is not set
+# CONFIG_NTB is not set
+# CONFIG_CXL_BUS is not set
+# CONFIG_IPMI_HANDLER is not set
+# CONFIG_PMBUS is not set
+# CONFIG_X86_CPU_RESCTRL is not set
+# AI processors. The local AI uses the graphics card or the processor.
+# CONFIG_DRM_ACCEL is not set
+# Running under Xen. Other virtual machines stay.
+# CONFIG_XEN is not set

@@ -1,0 +1,162 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+# ShadowOS's own kernel: Linux, with the hardening patches Arch's linux-hardened has
+# too (https://github.com/anthraxx/linux-hardened), without the parts ShadowOS has no
+# use for, with protections Arch leaves off (config.shadowos), and with our own patches
+# (0001 and on). The packaging follows Arch's.
+#
+# It has Arch's name on purpose. A system that has linux-hardened gets this one as an
+# update, with the boot entries it already has, and where this one falls behind a new
+# version of Arch's, Arch's takes its place (packaging/release/assemble.sh).
+#
+# Do not run makepkg here: ../build-kernel.sh finds out which version is due, and adds
+# config.arch, the configuration of Arch's kernel of that version.
+#
+# shellcheck shell=bash disable=SC2034,SC2154,SC2164
+
+pkgbase=linux-hardened
+pkgname=(linux-hardened linux-hardened-headers)
+# Raise this with every change to this directory. It is the last number of the version
+# and of what `uname -r` says. A new version of Linux needs no change here.
+_revision=1
+# Linux and the hardening patches, as Arch counts them: 7.3.11.hardened1
+_upstream=${SHADOWOS_KERNEL:?see build-kernel.sh}
+_version=${_upstream%.hardened*}
+_tag=v$_version-hardened${_upstream##*.hardened}
+# 7.3.11.hardened1.1 is newer than Arch's 7.3.11.hardened1, and older than its next.
+pkgver=$_upstream.$_revision
+pkgrel=${SHADOWOS_PKGREL:-1}
+pkgdesc="ShadowOS's kernel: hardened Linux without what a personal computer does not need"
+arch=(x86_64)
+url='https://shadowcypher.site'
+license=(GPL-2.0-only)
+makedepends=(bc clang cpio gettext libelf lld llvm openssl pahole perl tar xxhash xz zlib zstd)
+options=(!debug !strip)
+_patches=(
+    0001-random-initial-sequence-numbers.patch
+    0002-only-an-administrator-allows-user-namespaces.patch
+)
+source=(
+    "https://cdn.kernel.org/pub/linux/kernel/v${_version%%.*}.x/linux-$_version.tar."{xz,sign}
+    "https://github.com/anthraxx/linux-hardened/releases/download/$_tag/linux-hardened-$_tag.patch"{,.sig}
+    config.arch
+    config.shadowos
+    "${_patches[@]}"
+)
+# What is downloaded is held to its author's signature. The version is not known when
+# this is written, so there is no checksum to hold it to. The rest is from this
+# repository.
+validpgpkeys=(
+    ABAF11C65A2970B130ABE3C479BE3E4300411886  # Linus Torvalds
+    647F28654894E3BD457199BE38DBBDC86092693E  # Greg Kroah-Hartman
+    E240B57E2C4630BA768E2F26FC1B547C8D8172C8  # Levente Polyak, linux-hardened
+)
+sha256sums=()
+for _ in "${source[@]}"; do sha256sums+=(SKIP); done
+
+# The same files give the same kernel, whoever builds it and when: the date in it is the
+# one of Linux itself. Only the key its modules are signed with is another each time. It
+# is made during the build and gone after it, so nobody can sign a module for this kernel
+# later.
+_make() {
+    make LLVM=1 KBUILD_BUILD_USER=shadowcypher KBUILD_BUILD_HOST=shadowos \
+        KBUILD_BUILD_TIMESTAMP="@$(stat -c %Y "$srcdir/linux-$_version/COPYING")" "$@"
+}
+
+prepare() {
+    cd "linux-$_version"
+    echo "-shadowos$_revision" > localversion.90-shadowos
+
+    local file line name
+    for file in "linux-hardened-$_tag.patch" "${_patches[@]}"; do
+        echo "Applying $file"
+        patch -Np1 < "$srcdir/$file"
+    done
+
+    cp "$srcdir/config.arch" .config
+    scripts/kconfig/merge_config.sh -m .config "$srcdir/config.shadowos" > /dev/null
+    _make olddefconfig
+    # Linux drops a setting without a word when it is misspelt, no longer exists, or
+    # something else needs the opposite.
+    local wrong=0
+    while read -r line; do
+        case $line in
+            CONFIG_*=*)
+                grep -qxF -- "$line" .config && continue
+                echo "config.shadowos: $line did not hold" >&2; wrong=1 ;;
+            '# CONFIG_'*' is not set')
+                name=${line#\# }; name=${name%% *}
+                grep -rqE "^\s*(menu)?config ${name#CONFIG_}$" --include='Kconfig*' . || {
+                    echo "config.shadowos: there is no $name any more" >&2; wrong=1; }
+                ! grep -qE "^$name=" .config || {
+                    echo "config.shadowos: $name is still on, something selects it" >&2; wrong=1; } ;;
+        esac
+    done < "$srcdir/config.shadowos"
+    (( wrong == 0 ))
+
+    _make -s kernelrelease > version
+    echo "Linux $(< version)"
+}
+
+build() {
+    cd "linux-$_version"
+    _make all
+    _make -C tools/bpf/bpftool vmlinux.h
+}
+
+package_linux-hardened() {
+    install=linux-hardened.install
+    depends=(coreutils initramfs kmod)
+    optdepends=(
+        'linux-hardened-headers: to build modules'
+        'linux-firmware: firmware some devices need'
+        'wireless-regdb: the Wi-Fi channels allowed in each country'
+    )
+    # What it was made from, for build-kernel.sh to see whether that has changed.
+    provides=(NTSYNC-MODULE VIRTUALBOX-GUEST-MODULES WIREGUARD-MODULE "shadowos-kernel=$SHADOWOS_KERNEL_INPUTS")
+
+    cd "linux-$_version"
+    local modules
+    modules="$pkgdir/usr/lib/modules/$(< version)"
+    install -Dm644 "$(_make -s image_name)" "$modules/vmlinuz"
+    echo "$pkgbase" | install -Dm644 /dev/stdin "$modules/pkgbase"  # mkinitcpio names the kernel after it
+    ZSTD_CLEVEL=19 _make INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
+    rm -f "$modules/build"
+}
+
+package_linux-hardened-headers() {
+    pkgdesc="Headers and scripts to build modules for ShadowOS's kernel"
+    depends=(clang glibc libelf lld llvm openssl pahole xxhash zlib zstd)
+    provides=(LINUX-HEADERS)
+
+    cd "linux-$_version"
+    local to file
+    to="$pkgdir/usr/lib/modules/$(< version)/build"
+    install -Dt "$to" -m644 .config Makefile Module.symvers System.map localversion.* version \
+        vmlinux tools/bpf/bpftool/vmlinux.h
+    # A module has to be built with the compiler the kernel was. This way `make` alone does.
+    sed -i '2i LLVM ?= 1' "$to/Makefile"
+    install -Dt "$to/kernel" -m644 kernel/Makefile
+    install -Dt "$to/arch/x86" -m644 arch/x86/Makefile
+    install -Dt "$to/tools/objtool" tools/objtool/objtool
+    install -Dt "$to/tools/bpf/resolve_btfids" tools/bpf/resolve_btfids/resolve_btfids
+    install -Dt "$to/arch/x86/kernel" -m644 arch/x86/kernel/asm-offsets.s
+    install -Dt "$to/drivers/md" -m644 drivers/md/*.h
+    install -Dt "$to/net/mac80211" -m644 net/mac80211/*.h
+    cp -t "$to" -a scripts include
+    cp -t "$to/arch/x86" -a arch/x86/include
+    find . -name 'Kconfig*' -not -path './Documentation/*' -exec install -Dm644 {} "$to/{}" \;
+    for file in "$to"/arch/*/; do
+        [[ $file == */x86/ ]] || rm -r "$file"
+    done
+    find -L "$to" -type l -delete
+    find "$to" -type f -name '*.o' -delete
+    while read -rd '' file; do
+        case $(file -Sib "$file") in
+            application/x-sharedlib\;* | application/x-pie-executable\;*) strip --strip-unneeded "$file" ;;
+            application/x-executable\;*) strip --strip-all "$file" ;;
+        esac
+    done < <(find "$to" -type f -perm -u+x ! -name vmlinux -print0)
+    strip --strip-debug "$to/vmlinux"
+    mkdir -p "$pkgdir/usr/src"
+    ln -sr "$to" "$pkgdir/usr/src/$pkgbase"
+}

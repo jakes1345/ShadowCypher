@@ -31,7 +31,9 @@ If a test fails, nothing is published, and everybody stays on the release they h
 
 ## A version of our own of any package
 
-Put its recipe in `packaging/arch/`, as for every other package there. On equal names ours is taken, whatever version Arch has.
+Put its recipe in `packaging/arch/`, as for every other package there. On equal names ours is taken. If Arch has had a newer version for half a day and ours has not followed, the release has Arch's until it does (`behind.sh`).
+
+The kernel is such a package. It takes too long to build with the others, so `packaging/arch/build-kernel.sh` does it, when Arch has a new version of `linux-hardened` or its recipe has changed.
 
 ## The scripts
 

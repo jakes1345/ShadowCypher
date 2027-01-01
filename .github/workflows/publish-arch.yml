@@ -23,6 +23,7 @@ on:
       - 'shadowos/profile/airootfs/**'
       - 'www/arch/**'
       - '.github/workflows/publish-arch.yml'
+      - '.github/workflows/kernel.yml'
   pull_request:
     branches: [main]
     paths:
@@ -33,7 +34,12 @@ on:
       - 'shadowos/profile/airootfs/**'
       - 'www/arch/**'
       - '.github/workflows/publish-arch.yml'
+      - '.github/workflows/kernel.yml'
   workflow_dispatch:
+  # Whether Arch has a new version of the hardened kernel, which ours is then built in
+  # too. release-os.yml, which looks for a release an hour or two later, finds it done.
+  schedule:
+    - cron: '41 3,7,11,15,19,23 * * *'
 
 # Publishing runs one at a time and is never cancelled halfway. Pull-request
 # builds only keep the newest run per branch.
@@ -56,8 +62,23 @@ env:
   RELEASE_TAG: arch-repo
 
 jobs:
+  # The kernel takes an hour or two when a new one is due, and otherwise a few minutes.
+  # build-iso.yml builds and tests the one of a pull request.
+  kernel:
+    name: Kernel
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/kernel.yml
+    with:
+      publish: ${{ github.ref == 'refs/heads/main' }}
+
   build:
     name: Build packages
+    needs: kernel
+    # A kernel that could not be built does not hold up the rest: they are published with
+    # the kernel that is there. Every four hours it is about the kernel alone.
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'schedule' ||
+      (needs.kernel.result == 'success' && needs.kernel.outputs.due == '1')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -109,6 +130,22 @@ jobs:
           sudo -u builder env GNUPGHOME=/home/builder/.gnupg \
             gpg --list-secret-keys --keyid-format=long "$KEY_ID"
 
+      - name: Fetch the kernel
+        if: needs.kernel.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowos-kernel
+          path: ${{ runner.temp }}/kernel
+
+      - name: Or the one that is published
+        if: needs.kernel.result != 'success' && steps.mode.outputs.publish == 'true'
+        env:
+          PUBLISHED_URL: https://github.com/${{ github.repository }}/releases/download/${{ env.RELEASE_TAG }}
+        run: |
+          install -d -o builder -g builder "$RUNNER_TEMP/kernel"
+          sudo -u builder env PUBLISHED_URL="$PUBLISHED_URL" \
+            packaging/arch/build-kernel.sh --published "$RUNNER_TEMP/kernel"
+
       - name: Build packages and repository
         env:
           PACKAGER: "ShadowCypher <admin@shadowcypher.site>"
@@ -119,9 +156,11 @@ jobs:
           BUILD_TWICE: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: |
           install -d -o builder -g builder "$RUNNER_TEMP/build"
+          kernel=""
+          [ ! -d "$RUNNER_TEMP/kernel" ] || kernel=$RUNNER_TEMP/kernel
           sudo -u builder env PACKAGER="$PACKAGER" SIGN_KEY="$SIGN_KEY" \
             PUBLISHED_URL="$PUBLISHED_URL" SUMMARY="$RUNNER_TEMP/build/versions.md" \
-            BUILD_TWICE="$BUILD_TWICE" \
+            BUILD_TWICE="$BUILD_TWICE" PREBUILT="$kernel" \
             GITHUB_ACTIONS="$GITHUB_ACTIONS" GNUPGHOME=/home/builder/.gnupg \
             packaging/arch/build-repo.sh "$RUNNER_TEMP/build/repo"
 
@@ -146,7 +185,7 @@ jobs:
   publish:
     name: Publish to the release
     needs: build
-    if: needs.build.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -208,6 +247,7 @@ jobs:
               echo "::error title=Published repository is incomplete::[shadowos] lists ${#pkgs[@]} packages, this run built $EXPECTED"
               exit 1
             fi
-            pacman -Sw --noconfirm --nodeps --nodeps "${pkgs[@]}"
+            # The kernel has the name of one of Arch'"'"'s.
+            pacman -Sw --noconfirm --nodeps --nodeps "${pkgs[@]/#/shadowos/}"
           '
           echo "The $RELEASE_TAG release holds $expected packages; a stock Arch container installed the repository from shadowcypher.site and verified all of them." >> "$GITHUB_STEP_SUMMARY"

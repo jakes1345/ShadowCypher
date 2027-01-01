@@ -10,7 +10,7 @@ The full list is in `profile/packages.x86_64` (some 170 packages, which bring th
 
 | Area | What ships |
 |---|---|
-| Kernel | `linux-hardened` (default boot entry) and `linux` (fallback entry), sysctl hardening in `etc/sysctl.d/99-shadowos.conf` |
+| Kernel | ShadowOS's own, `linux-hardened` (default boot entry, see [The kernel](#the-kernel)), and Arch's `linux` (fallback entry), sysctl hardening in `etc/sysctl.d/99-shadowos.conf` |
 | Boot | GRUB for UEFI and syslinux for BIOS, both themed, with a Plymouth splash |
 | Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, and a background that draws what the machine is connected to (see "The living background"), with Hyprpaper for a still picture instead |
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
@@ -29,7 +29,7 @@ ShadowOS's own parts are in the image as packages: its scripts and units, the de
 
 ## Where the software comes from
 
-ShadowOS is mostly other people's software: ShadowCypher does not write kernels, browsers or desktops. So what goes on the image is held to four questions. `validate.sh` checks the first two before a build, and the boot and install tests check them again on the running system.
+ShadowOS is mostly other people's software: ShadowCypher does not write browsers or desktops, and its kernel is Linux with parts taken out and switched on. So what goes on the image is held to four questions. `validate.sh` checks the first two before a build, and the boot and install tests check them again on the running system.
 
 - **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key trusted because a key server sent it. Tor Browser is the one thing fetched another way, when you ask for it. `shadow-torbrowser` checks it against the Tor Project's signing key, which it brings along. It asks a key server for newer subkeys of that key, and takes nothing but that key from it.
 - **Does it keep quiet?** Nothing on the image fetches or installs software by itself, or looks for updates before you do, and nothing listens for other machines. The one exception is LibreWolf, which gets its ad blocker (uBlock Origin) from Mozilla the first time you open it. No account trusts anybody's SSH key.
@@ -37,6 +37,27 @@ ShadowOS is mostly other people's software: ShadowCypher does not write kernels,
 - **Is somebody looking after it?** Two tools on the image have had no upstream release in years, and are there because parts of ShadowOS use them: macchanger (the random hardware addresses) and rkhunter (one of the app's scans). Arch still packages both.
 
 A local AI model is the one place where this is your call rather than the image's, because none is on the image. The ones `shadowos-ai-setup` picks from are published by the companies that made them, Google and Alibaba, under the Apache 2.0 licence. Any other you can name yourself. Many on Hugging Face are other people's changed copies, often several under one name, and nobody checks who made them; the setup says so when you ask for one.
+
+## The kernel
+
+ShadowOS starts its own kernel. It is Linux with the hardening patches of [linux-hardened](https://github.com/anthraxx/linux-hardened), like the kernel Arch offers under that name, and different from it in three ways:
+
+- **Less in it.** Over 1100 of Arch's 6200 parts are gone: networks for cars, clusters and telephone exchanges, server hardware, file systems of old computers, FireWire, television. Most of these load by themselves when a program asks for them or somebody plugs something in, so code nobody uses still is a way in. One of them, the kernel's encryption for ordinary programs, has given any user root more than once.
+- **More protection.** Every jump through a pointer is checked before it is made (control-flow integrity), registers are cleared when a function ends, access past the end of an array stops, and devices reach only the memory they were given on Intel computers too.
+- **Patches of our own.** The first closes a leak: Linux begins every connection with a number made from the clock, and whoever can reach an open port can recognise a computer by how that clock drifts, whatever address it has. Ours begins with a random one. The second closes a hole in the hardening itself: the switch that keeps ordinary programs from making namespaces, where many attacks start, could be turned by a service that runs as root and has had its rights taken away.
+
+The complete list, with a reason for every line, is [`packaging/arch/linux-hardened/config.shadowos`](../packaging/arch/linux-hardened/config.shadowos).
+
+It is not a guarantee. Linux has holes nobody has found yet, in any version. New ones are fixed by its developers, and a kernel of our own is only good if it follows: every four hours it is looked up whether there is a new version, ours is then built from it, started and tested, and it comes with the next update. If ours has not followed after half a day, the update brings Arch's.
+
+What does not work with it:
+
+- **NVIDIA's own driver**, which holds code the checks cannot vouch for. The driver ShadowOS comes with, nouveau, is part of the kernel and not affected.
+- Television and radio sticks as such (radio tools that talk to the stick themselves work, and better), infrared remote controls, FireWire, PC cards, floppy disks, and NFC readers through the kernel.
+- Disks in the format of a Mac (HFS+), and video DVDs and Blu-rays that have only UDF on them.
+- VPNs of the kinds L2TP and PPTP. WireGuard and OpenVPN work.
+
+For any of these there is Arch's kernel, called `linux` in the boot menu.
 
 ## Privacy defaults
 

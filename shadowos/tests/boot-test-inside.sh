@@ -115,6 +115,11 @@ else
 fi
 nothing_failed "nothing it started has failed"
 expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c hardened)" 1
+# ShadowOS has its own kernel. Arch's hardened one takes its place in a release when it
+# has a newer version and ours has not followed; the package's version tells which it is.
+kernel=""
+[[ ! $(pacman -Q linux-hardened 2> /dev/null) =~ hardened[0-9]+\.[0-9]+- ]] || kernel=linux-hardened
+[[ -z $kernel ]] || expect "and it is ShadowOS's own" "$(uname -r | grep -c shadowos)" 1
 
 # ── Its own packages ─────────────────────────────────────────────────────────
 # ShadowOS's own programs and settings are in the image as packages, the ones
@@ -123,8 +128,8 @@ expect "the default boot entry is the hardened kernel" "$(uname -r | grep -c har
 echo
 echo "ShadowOS is made of its own packages:"
 # rnp is the OpenPGP library shadowcypher needs, which Arch does not package;
-# packaging/arch builds it with the rest.
-ours=$(pacman -Qq 2> /dev/null | grep -xE 'shadowos-.+|shadowcypher|rnp')
+# packaging/arch builds it with the rest. The kernel is one of them unless it is Arch's.
+ours=$(pacman -Qq 2> /dev/null | grep -xE "shadowos-.+|shadowcypher|rnp${kernel:+|$kernel}")
 expect "pacman knows them: the base, the tools, the app, the keyring, the servers and the release" \
     "$(grep -xE 'shadowos-(base|tools|keyring|mirrorlist|release)|shadowcypher' <<< "$ours" | sort | paste -sd' ')" \
     "shadowcypher shadowos-base shadowos-keyring shadowos-mirrorlist shadowos-release shadowos-tools"

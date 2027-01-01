@@ -74,6 +74,7 @@ jobs:
   publish:
     name: Publish
     needs: [look, test]
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:

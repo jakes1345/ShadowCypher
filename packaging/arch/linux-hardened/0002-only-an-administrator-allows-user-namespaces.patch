@@ -1,0 +1,19 @@
+Only let an administrator allow user namespaces to everybody
+
+kernel.unprivileged_userns_clone is 0 because namespaces give an ordinary program
+access to much of the kernel that otherwise only root has, and many attacks start
+there. The other switches of the hardening patches ask for CAP_SYS_ADMIN before they
+can be turned. This one only asked for root's user number, so a service that runs as
+root and has had its capabilities taken away could turn it for every program.
+
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -1443,7 +1443,7 @@
+ 		.data		= &unprivileged_userns_clone,
+ 		.maxlen		= sizeof(int),
+ 		.mode		= 0644,
+-		.proc_handler	= proc_dointvec_minmax,
++		.proc_handler	= proc_dointvec_minmax_sysadmin,
+ 		.extra1         = SYSCTL_ZERO,
+ 		.extra2         = SYSCTL_ONE,
+ 	},

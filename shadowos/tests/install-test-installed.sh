@@ -84,6 +84,11 @@ fi
 # What the boot image is told to load at every start has to be there to load.
 expect "and no module it was told to load was missing"     "$(journalctl -b -t systemd-modules-load --no-pager -o cat 2> /dev/null | grep -c 'Failed to find module')" 0
 expect "the default boot entry is the hardened kernel"     "$(uname -r | grep -c hardened)" 1
+# ShadowOS has its own, unless Arch had a newer version when the release was made and ours
+# had not followed. The version of the package tells.
+kernel=""
+[[ ! $(pacman -Q linux-hardened 2> /dev/null) =~ hardened[0-9]+\.[0-9]+- ]] || kernel=linux-hardened
+[[ -z $kernel ]] || expect "and it is ShadowOS's own" "$(uname -r | grep -c shadowos)" 1
 expect "the stock kernel is there to fall back on, with its boot image" \
     "$(there /boot/vmlinuz-linux) $(there /boot/initramfs-linux.img) $(grep -c 'vmlinuz-linux ' /boot/grub/grub.cfg 2> /dev/null | sed 's/^[1-9][0-9]*$/listed/')" "yes yes listed"
 # A "recovery mode" entry asks for root's password, and root has none.
@@ -251,7 +256,8 @@ expect "the key they are signed with is in pacman's keyring, and trusted" \
 # let in, and nothing that fetches software by itself.
 expect "pacman takes packages from ShadowOS's releases and Arch's repositories, and no other" \
     "$(pacman-conf --repo-list 2> /dev/null | paste -sd' ')" "shadowos-system core extra"
-unsigned=$(pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 !~ /(^| )Signature$/ { print name }' | grep -vxE 'shadowos-.+|shadowcypher|rnp' | paste -sd' ')
+# The kernel is one of ShadowOS's own, unless this release has Arch's (above).
+unsigned=$(pacman -Qi 2> /dev/null | awk -F' *: ' '$1 == "Name" { name = $2 } $1 == "Validated By" && $2 !~ /(^| )Signature$/ { print name }' | grep -vxE "shadowos-.+|shadowcypher|rnp${kernel:+|$kernel}" | paste -sd' ')
 expect "every package of Arch's was installed on a packager's signature" "$unsigned" ""
 expect "no account lets anybody in with an SSH key" \
     "$(find /root /home /etc/skel -maxdepth 3 -name 'authorized_keys*' -exec grep -lE '^[[:space:]]*[^#[:space:]]' {} + 2> /dev/null | paste -sd' ')" ""

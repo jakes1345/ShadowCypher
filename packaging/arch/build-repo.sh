@@ -24,6 +24,8 @@
 #                            pull-request checks and local test builds want.
 #   BUILD_TWICE=1            build what is compiled a second time, and stop if
 #                            the contents differ. Pull requests do.
+#   PREBUILT=<directory>     packages that are not built here but belong in the
+#                            repository: the kernel, from build-kernel.sh.
 #   SUMMARY=<file>           also write the version table there, as Markdown.
 #
 # One broken package does not stop the others, so a single run names every
@@ -57,6 +59,15 @@ REPO_NAME=shadowos
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ $# -eq 1 ]] || { echo "usage: ${0##*/} <output-dir>" >&2; exit 2; }
 [[ $EUID -ne 0 ]] || { echo "Run as a normal user: makepkg refuses to run as root." >&2; exit 2; }
+prebuilt=()
+if [[ -n ${PREBUILT:-} ]]; then
+    prebuilt=("$PREBUILT"/*.pkg.tar.zst)
+    [[ -e ${prebuilt[0]} ]] || { echo "$PREBUILT holds no packages" >&2; exit 2; }
+elif [[ -n ${SIGN_KEY:-} ]]; then
+    # What is published replaces the repository that is there, kernel and all.
+    echo "To publish a repository, name the directory with the kernel: PREBUILT=<directory>" >&2
+    exit 2
+fi
 
 mkdir -p "$1"
 out="$(cd "$1" && pwd)"
@@ -346,6 +357,19 @@ settle_against_published() {
         fi
     done
 
+    # Those come with the version they are to have.
+    for cand in ${prebuilt[@]+"${prebuilt[@]}"}; do
+        name=$(bsdtar -xOqf "$cand" .PKGINFO | sed -n 's/^pkgname = //p') && cver=$(package_version "$cand") || return 1
+        pver=$(awk -F'\t' -v n="$name" '$1 == n {print $2}' "$index")
+        if [[ -n $pver ]] && (( $(vercmp "$cver" "$pver") < 0 )); then
+            echo "$name: $pver is published, and this one is $cver. A version cannot go down."
+            return 1
+        fi
+        printf '%s\t%s\t%s\t%s\n' "$name" "${pver:--}" "$cver" \
+            "$(if [[ -z $pver ]]; then echo "new package"; elif [[ $pver == "$cver" ]]; then echo unchanged; else echo "new version"; fi)" >> "$work/versions.tsv"
+        echo "$cand" >> "$work/final.list"
+    done
+
     printf '\n'
     column -t -s $'\t' -N 'PACKAGE,PUBLISHED,THIS BUILD,CHANGE' "$work/versions.tsv"
 }
@@ -523,13 +547,14 @@ check_file_conflicts() {
     mapfile -t paths < <(cut -f2- "$list")
     # One line per owner: repo NUL package NUL version NUL path. pacman exits
     # non-zero for paths nobody owns, which is the good case here.
+    # A package of ours under Arch's own name takes that one's place.
     { pm -F --machinereadable "${paths[@]}" || true; } | tr '\0' '\t' |
         awk -F'\t' -v ours="$REPO_NAME" -v list="$list" -v declared="$declared" '
             BEGIN {
                 while ((getline line < list) > 0) { split(line, f, "\t"); mine[f[2]] = f[1] }
                 while ((getline line < declared) > 0) { split(line, f, "\t"); ok[f[1], f[2]] = 1 }
             }
-            $1 != ours && !((mine[$4], $2) in ok) {
+            $1 != ours && mine[$4] != $2 && !((mine[$4], $2) in ok) {
                 printf "%s: /%s is owned by %s (%s)\n", mine[$4], $4, $2, $1
             }
         ' >> "$clashes"

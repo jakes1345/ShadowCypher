@@ -28,7 +28,8 @@
 #   - a list or a package that was changed on the server is refused;
 #   - publish.sh changes nothing it has published, picks up where a run was stopped,
 #     and clears away what no kept release has;
-#   - look.sh knows when a release is due, and what it is called.
+#   - look.sh knows when a release is due, and what it is called;
+#   - a package of our own that did not follow a newer one of Arch's gives way to it.
 #
 # Nothing on the machine running the test is changed: all of it is in a temporary
 # directory, in memory and on two ports of 127.0.0.1.
@@ -102,7 +103,7 @@ make() {
         mkdir -p "$tree/usr/share/releasetest"
         echo "$version" > "$tree/usr/share/releasetest/$name"
     fi
-    [[ $name != shadowos-release ]] || made=${MADE:-$(date +%s)}
+    [[ $name != shadowos-release && -z ${MADE:-} ]] || made=${MADE:-$(date +%s)}
     {
         printf '%s\n' "pkgname = $name" "pkgbase = $name" "pkgver = $version" "pkgdesc = of the ShadowOS release test" \
             "url = https://shadowcypher.site" "builddate = $made" "packager = ShadowOS release test" "size = 16" "arch = any"
@@ -465,6 +466,31 @@ check "and the third"                                         "$(due)" "release=
 would 1-1 1-1
 last 2026.01.10 80
 check "After three days one is, for Arch's lists"             "$(due)" "release=$today"
+
+# ── A package of our own that fell behind ────────────────────────────────────
+echo
+echo "The kernel is ours, and Arch has one of the same name:"
+# shellcheck source=packaging/release/behind.sh
+. "$root/packaging/release/behind.sh"
+# archs <version> [<hours ago>]: what Arch has now, and since when.
+archs() {
+    rm -rf -- "${work:?}/archs"
+    mkdir -p "$work/archs"
+    MADE=$(( $(date +%s) - ${2:-24} * 3600 )) pack "$work/archs" kernel "$1"
+    pack "$work/archs" lib 9-1
+    list "$work/archs" extra
+    behind "$work/of-ours/shadowos.db" "$work/archs/extra.db" | paste -sd' '
+}
+mkdir -p "$work/of-ours"
+pack "$work/of-ours" kernel 7.3.11.hardened1.1-1
+pack "$work/of-ours" ours-alone 1-1
+list "$work/of-ours" shadowos
+check "Ours is taken when it is made from the version Arch has" "$(archs 7.3.11.hardened1-2)" ""
+check "and for half a day when Arch has a newer one"            "$(archs 7.3.12.hardened1-1 3)" ""
+check "After that Arch's is"                                    "$(archs 7.3.13.hardened1-1 13)" "kernel"
+without "$work/of-ours/shadowos.db" kernel
+check "and ours is no longer in the list, with the rest as it was" \
+    "$(bsdtar -xOf "$work/of-ours/shadowos.db" '*/desc' | sed -n '/^%NAME%$/{n;p}')" "ours-alone"
 
 echo
 if (( failed )); then
