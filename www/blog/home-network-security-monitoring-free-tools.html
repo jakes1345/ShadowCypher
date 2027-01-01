@@ -105,7 +105,7 @@ sudo systemctl start arpwatch
 curl -s ifconfig.me
 
 # Then scan from a different network or use Shodan:
-# shodan.io/host/<your_public_ip>
+# shodan.io/host/&lt;your_public_ip&gt;
 
 # Common dangerous open ports on routers:
 # 23 (Telnet), 80/443 (web admin), 7547 (TR-069 ISP management)
@@ -161,25 +161,27 @@ sudo iptables -L -n --line-numbers</pre>
         <div class="step-num">1</div>
         <div class="step-body">
             <strong>Install the agent</strong>
-            <pre style="margin:8px 0;">pip install shadowcypher-agent</pre>
+            <pre style="margin:8px 0;">curl -fsSL https://shadowcypher.site/agent/install.sh | bash</pre>
+            It asks for your API key and, where it can, starts the agent as a background service.
         </div>
     </div>
     <div class="step">
         <div class="step-num">2</div>
         <div class="step-body">
-            <strong>Authenticate (30 seconds)</strong>
-            <pre style="margin:8px 0;">shadow-agent init</pre>
+            <strong>Or sign in from your browser (30 seconds)</strong>
+            <pre style="margin:8px 0;">~/.local/bin/shadow-agent login</pre>
         </div>
     </div>
     <div class="step">
         <div class="step-num">3</div>
         <div class="step-body">
-            <strong>Start monitoring</strong>
-            <pre style="margin:8px 0;">shadow-agent run</pre>
+            <strong>Start monitoring, if the installer didn't</strong>
+            <pre style="margin:8px 0;">~/.local/bin/shadow-agent run</pre>
+            The full path works before <code>~/.local/bin</code> is on your PATH; the installer says how to add it.
         </div>
     </div>
 
-    <p>The free tier includes unlimited device inventory, incident logging, and push notifications. No credit card required.</p>
+    <p>The free Community plan covers one agent with 7 days of scan history and incidents on your dashboard; email and push alerts come with Guardian Pro. No credit card required.</p>
 
     <div class="cta">
         <h3>Your network is probably being watched. Start watching back.</h3>

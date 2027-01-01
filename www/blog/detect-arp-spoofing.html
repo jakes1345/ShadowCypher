@@ -134,14 +134,14 @@ arp -s 192.168.1.1 aa:bb:cc:dd:ee:ff</pre>
 
     <h2>Automated Detection with ShadowCypher Guardian</h2>
     <p>All of the above requires either manual checking or configuring multiple daemons on a Linux machine. ShadowCypher Guardian automates the entire detection loop.</p>
-    <p>The Guardian agent runs continuously on any Linux machine or Android phone on your network. It reads the ARP table on every scan cycle, tracks MAC-to-IP bindings over time, and raises a high-severity incident automatically if any binding changes unexpectedly.</p>
+    <p>The Guardian agent runs continuously on any Linux, macOS or Windows machine on your network. It reads the ARP table on every scan cycle, tracks MAC-to-IP bindings over time, and raises a high-severity incident automatically if any binding changes unexpectedly.</p>
 
     <pre># Install Guardian agent (one-time setup)
-pip install shadowcypher-agent
-shadow-agent init   # authenticates via device flow
-shadow-agent run    # starts continuous monitoring</pre>
+curl -fsSL https://shadowcypher.site/agent/install.sh | bash   # Linux or macOS; read it first; it asks for your API key
+~/.local/bin/shadow-agent login   # or approve this machine in your browser instead
+~/.local/bin/shadow-agent run     # only if the installer didn't start it as a service</pre>
 
-    <p>You'll get a push notification and dashboard alert the moment spoofing is detected, not after you manually run <code>arp -a</code> and notice something weird.</p>
+    <p>The incident shows up on your dashboard at the next scan (every 10 minutes by default), and on Guardian Pro you also get an email or push alert, not after you manually run <code>arp -a</code> and notice something weird.</p>
 
     <div class="cta">
         <h3>Stop checking manually. Start watching automatically.</h3>

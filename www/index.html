@@ -12,11 +12,11 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://shadowcypher.site/">
     <meta property="og:title" content="ShadowCypher — open-source network security, mail, chat and files">
-    <meta property="og:description" content="A Linux desktop app that watches your network, plus mail, chat, files and an AI assistant under one account. Open source, self-hostable, no telemetry.">
+    <meta property="og:description" content="A desktop app for Linux and Windows that watches your network, plus mail, chat, files and an AI assistant under one account. Open source, self-hostable, no telemetry.">
     <meta property="og:image" content="https://shadowcypher.site/icon-512.png">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="ShadowCypher — open-source network security, mail, chat and files">
-    <meta name="twitter:description" content="A Linux desktop app that watches your network, plus mail, chat, files and an AI assistant under one account. Open source, self-hostable, no telemetry.">
+    <meta name="twitter:description" content="A desktop app for Linux and Windows that watches your network, plus mail, chat, files and an AI assistant under one account. Open source, self-hostable, no telemetry.">
     <link rel="canonical" href="https://shadowcypher.site/">
     <link href="/vendor/fonts/fonts.css" rel="stylesheet">
     <link rel="stylesheet" href="/styles.css">
@@ -49,7 +49,7 @@
                 <div>
                     <div class="status-badge"><div class="status-dot"></div>Open source · MIT · self-hostable</div>
                     <h1 class="hero-title">Know what's on your network.<br><span style="color:var(--accent-primary);">Keep your stuff on yours.</span></h1>
-                    <p class="hero-subtitle">ShadowCypher is a Linux desktop app that watches your network, flags new and suspicious devices and checks what you run against known CVEs. The same account gives you mail at <span class="mono" style="color:var(--text-primary);">you@shadowcypher.site</span>, chat, file storage and an AI assistant. Run it on our servers or your own. No telemetry.</p>
+                    <p class="hero-subtitle">ShadowCypher is a desktop app for Linux and Windows that watches your network, flags new and suspicious devices and checks what you run against known CVEs. The same account gives you mail at <span class="mono" style="color:var(--text-primary);">you@shadowcypher.site</span>, chat, file storage and an AI assistant. Run it on our servers or your own. No telemetry.</p>
                     <div style="display:flex;gap:16px;flex-wrap:wrap;">
                         <a href="/app/" class="btn-primary">Open the web app</a>
                         <a href="#download" class="btn-primary btn-outline">Get the desktop app</a>
@@ -84,7 +84,7 @@
             <p class="section-lead">The desktop app does the work that has to happen on your machine. The web app holds your account services. Both talk to the same API, which you can run yourself.</p>
             <div class="site-grid">
                 <div class="site-card">
-                    <div class="card-tag">Linux · Qt6 · C++</div>
+                    <div class="card-tag">Linux · Windows · Qt6 · C++</div>
                     <h3>Desktop app</h3>
                     <p>A native app with a background daemon. Everything that touches your network runs locally.</p>
                     <ul>
@@ -112,11 +112,11 @@
                     </ul>
                 </div>
                 <div class="site-card">
-                    <div class="card-tag">Android · v1.1</div>
+                    <div class="card-tag">Android</div>
                     <h3>Android apps</h3>
-                    <p>Two apps, installed from the APKs on GitHub.</p>
+                    <p>Two native apps, installed from the APKs on GitHub.</p>
                     <ul>
-                        <li>ShadowCypher Guardian: the web dashboard as an Android app, with push alerts</li>
+                        <li>ShadowCypher Guardian: your dashboard, devices, incidents, CVEs and AI chat, with alerts while it runs in the background</li>
                         <li>Shadow AI: a voice assistant you can set as your phone's default</li>
                     </ul>
                 </div>
@@ -190,15 +190,21 @@ bash qemu-test.sh      # boot it in QEMU</code>
         <section id="download" class="site-section">
             <div class="section-label">// Download</div>
             <h2 class="section-title">Get ShadowCypher.</h2>
-            <p class="section-lead">The web app needs nothing installed. On Arch Linux and ShadowOS the desktop app comes from our signed pacman repository; everywhere else you build it from source.</p>
+            <p class="section-lead">The web app needs nothing installed. The desktop app has a Windows installer, a Debian/Ubuntu package and an AppImage, and Arch Linux and ShadowOS get it from our signed pacman repository.</p>
             <div class="site-grid">
                 <div class="site-card">
-                    <div class="card-tag">Linux desktop · v1.0</div>
+                    <div class="card-tag">Linux · Windows · v1.1.0</div>
                     <h3>Desktop app</h3>
+                    <div style="display:flex;flex-direction:column;gap:12px;margin:8px 0 16px;">
+                        <a href="https://github.com/jakes1345/ShadowCypher/releases/download/desktop-v1.1.0/ShadowCypher-1.1.0-windows-x64-setup.exe" class="btn-primary" style="text-align:center;">Windows 10/11 installer (.exe)</a>
+                        <a href="https://github.com/jakes1345/ShadowCypher/releases/download/desktop-v1.1.0/shadowcypher_1.1.0_amd64.deb" class="btn-primary btn-outline" style="text-align:center;">Debian 12 / Ubuntu 24.04+ (.deb)</a>
+                        <a href="https://github.com/jakes1345/ShadowCypher/releases/download/desktop-v1.1.0/ShadowCypher-1.1.0-x86_64.AppImage" class="btn-primary btn-outline" style="text-align:center;">Other Linux (.AppImage)</a>
+                    </div>
+                    <p class="fine-print">Check downloads against <a href="https://github.com/jakes1345/ShadowCypher/releases/download/desktop-v1.1.0/SHA256SUMS" class="text-link">SHA256SUMS</a>. Ghost mode's kill-switch needs the .deb or the Arch package: the AppImage can't install its helper, and Windows has no kill-switch and reports some network checks as unknown.</p>
                     <p>On Arch, add the signed [shadowos] repository (read <a href="/arch/install.sh" class="text-link">the script</a> first), then install the <code>shadowcypher</code> package. ShadowOS has the repository set up already.</p>
                     <code class="code-block">curl -fsSL https://shadowcypher.site/arch/install.sh | sudo bash
 sudo pacman -S shadowcypher</code>
-                    <p>Anywhere else, build it. You need CMake, Ninja, a C++17 compiler, OpenSSL and Qt 6.4 or newer.</p>
+                    <p>Or build it yourself. You need CMake, Ninja, a C++17 compiler, OpenSSL and Qt 6.4 or newer.</p>
                     <code class="code-block">git clone https://github.com/jakes1345/ShadowCypher
 cd ShadowCypher
 cmake -S shadowcypher-qt -B build -G Ninja
@@ -206,12 +212,12 @@ cmake --build build</code>
                     <p class="fine-print">Sign in from the app: it opens your browser to approve the device.</p>
                 </div>
                 <div class="site-card">
-                    <div class="card-tag">Android · v1.1</div>
+                    <div class="card-tag">Android 7.0+</div>
                     <h3>Android apps</h3>
-                    <p>Install the APK directly. You may need to allow installs from your browser.</p>
+                    <p>Install the APK directly, built from the latest code. You may need to allow installs from your browser.</p>
                     <div style="display:flex;flex-direction:column;gap:12px;margin-top:8px;">
-                        <a href="https://github.com/jakes1345/ShadowCypher/releases/latest/download/shadowcypher-v1.1.apk" class="btn-primary" style="text-align:center;">ShadowCypher Guardian (.apk)</a>
-                        <a href="https://github.com/jakes1345/ShadowCypher/releases/latest/download/shadow-ai-v1.1.apk" class="btn-primary btn-outline" style="text-align:center;">Shadow AI (.apk)</a>
+                        <a href="https://github.com/jakes1345/ShadowCypher/releases/download/android/shadowcypher-guardian.apk" class="btn-primary" style="text-align:center;">ShadowCypher Guardian (.apk)</a>
+                        <a href="https://github.com/jakes1345/ShadowCypher/releases/download/android/shadow-ai.apk" class="btn-primary btn-outline" style="text-align:center;">Shadow AI (.apk)</a>
                     </div>
                 </div>
                 <div class="site-card">
@@ -245,7 +251,7 @@ cmake --build build</code>
                         <li>Mail, chat, drive, and office (saved in this browser only)</li>
                         <li>1 Guardian agent</li>
                         <li>7 days of scan history</li>
-                        <li>Shadow AI with your own Anthropic key</li>
+                        <li>Shadow AI with your own Anthropic key or Ollama server</li>
                     </ul>
                     <a href="/app/" class="btn-primary btn-outline" style="display:block;text-align:center;">Create an account</a>
                 </div>
