@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QPointer>
@@ -318,7 +319,7 @@ QJsonValue Daemon::handleTriggerScan() {
 
     QtConcurrent::run([this, cancel]() {
         try {
-            QJsonArray fresh = m_tools.discover(cancel);
+            QJsonArray fresh = shadow::NativeTools::devicesFromNeighbors(m_tools.discover(cancel));
 
             // Enrich with hostname via reverse DNS (best-effort, short timeout)
             for (int i = 0; i < fresh.size(); ++i) {
@@ -403,16 +404,28 @@ QJsonValue Daemon::handleGetAiModel() {
 // ── CVE Feed ──────────────────────────────────────────────────────────────────
 
 QJsonObject Daemon::nvdSearch(const QString& query, int days) {
-    QString urlStr = QStringLiteral("https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=50");
+    // NVD returns matches oldest first, so the first page of a keyword search is
+    // CVEs from 1988-1999 and the first page of "last 7 days" is last week's
+    // oldest. Ask how many match, then fetch the last page and put it newest first.
+    constexpr int kPage = 50;
+    QString base = QStringLiteral("https://services.nvd.nist.gov/rest/json/cves/2.0?");
     if (!query.isEmpty())
-        urlStr += QStringLiteral("&keywordSearch=") + QString::fromUtf8(query.toUtf8().toPercentEncoding());
+        base += QStringLiteral("keywordSearch=") + QString::fromUtf8(query.toUtf8().toPercentEncoding()) + QLatin1Char('&');
     if (days > 0) {
-        const QString end   = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
-        const QString start = QDateTime::currentDateTimeUtc()
-                              .addDays(-days).toString(Qt::ISODate);
-        urlStr += QStringLiteral("&pubStartDate=") + start + QStringLiteral("&pubEndDate=") + end;
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        base += QStringLiteral("pubStartDate=") + now.addDays(-qMin(days, 120)).toString(Qt::ISODate)   // NVD caps a range at 120 days
+              + QStringLiteral("&pubEndDate=") + now.toString(Qt::ISODate) + QLatin1Char('&');
     }
-    return shadow::NativeTools::request(QUrl(urlStr));
+    const QJsonObject head = shadow::NativeTools::request(QUrl(base + QStringLiteral("resultsPerPage=1")));
+    const int total = head.value(QStringLiteral("totalResults")).toInt();
+    if (total <= 1) return head;
+    const int start = qMax(0, total - kPage);
+    QJsonObject page = shadow::NativeTools::request(
+        QUrl(base + QStringLiteral("resultsPerPage=%1&startIndex=%2").arg(kPage).arg(start)));
+    QJsonArray vulns = page.value(QStringLiteral("vulnerabilities")).toArray(), newestFirst;
+    for (auto it = vulns.end(); it != vulns.begin();) newestFirst.append(*--it);
+    page[QStringLiteral("vulnerabilities")] = newestFirst;
+    return page;
 }
 
 QJsonArray Daemon::parseCveResponse(const QJsonObject& nvdResp) {
@@ -778,7 +791,7 @@ CiCheck Daemon::checkArpSpoofing() {
 
 CiCheck Daemon::checkPromiscuous() {
 #ifndef Q_OS_WIN
-    QStringList promiscIfaces;
+    QStringList promiscIfaces, bridgePorts, physicalBridgePorts;
     const QDir sysnet(QStringLiteral("/sys/class/net"));
     const QStringList ifaces = sysnet.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System);
     int read = 0;
@@ -789,14 +802,39 @@ CiCheck Daemon::checkPromiscuous() {
         const QString flags = QString::fromUtf8(f.readAll()).trimmed();
         bool ok = false;
         const ulong v = flags.toULong(&ok, 16);
-        if (ok && (v & 0x100)) // IFF_PROMISC
-            promiscIfaces.append(iface);
+        if (!ok || !(v & 0x100)) continue;  // IFF_PROMISC
+        // The kernel puts every port of a bridge into promiscuous mode itself. For a
+        // virtual port (Docker's and libvirt's veth and tap devices) that isn't
+        // someone sniffing. A physical card is still reported: being a bridge port
+        // explains its flag, but the bridge could have been made to sniff.
+        const QString sys = QStringLiteral("/sys/class/net/") + iface;
+        const bool bridgePort = QFileInfo::exists(sys + QStringLiteral("/brport"));
+        const bool physical   = QFileInfo::exists(sys + QStringLiteral("/device"));
+        if (bridgePort && !physical) {
+            bridgePorts.append(iface);
+            continue;
+        }
+        if (bridgePort) {
+            const QString master = QFileInfo(sys + QStringLiteral("/master")).symLinkTarget().section(QLatin1Char('/'), -1);
+            physicalBridgePorts.append(master.isEmpty() ? iface : iface + QStringLiteral(" (bridge ") + master + QLatin1Char(')'));
+            continue;
+        }
+        promiscIfaces.append(iface);
     }
     if (read == 0)
         return {QStringLiteral("unknown"), QStringLiteral("Could not read interface flags from /sys/class/net")};
     if (!promiscIfaces.isEmpty())
         return {QStringLiteral("alert"),
                 QStringLiteral("Promiscuous interfaces: ") + promiscIfaces.join(QStringLiteral(", "))};
+    if (!physicalBridgePorts.isEmpty())
+        return {QStringLiteral("warning"),
+                QStringLiteral("Network cards in promiscuous mode because they are bridge ports: ")
+                    + physicalBridgePorts.join(QStringLiteral(", "))
+                    + QStringLiteral(". Normal if you set up that bridge (for VMs); if you didn't, find out what did.")};
+    if (!bridgePorts.isEmpty())
+        return {QStringLiteral("ok"),
+                QStringLiteral("Only bridge ports are promiscuous (normal for Docker and VMs): ")
+                    + bridgePorts.join(QStringLiteral(", "))};
     return {QStringLiteral("ok"), QStringLiteral("No interface is in promiscuous mode")};
 #else
     return {QStringLiteral("unknown"), QStringLiteral("Not checked on Windows")};
@@ -954,7 +992,8 @@ CiCheck Daemon::checkOsintSelf() {
 // ── Ghost Mode ────────────────────────────────────────────────────────────────
 
 QJsonValue Daemon::handleGhostStatus() {
-    bool torActive    = false;
+    bool torService   = false;   // the Tor service is running
+    bool torActive    = false;   // and the kill-switch lets nothing but Tor out
     bool killSwitch   = false;
     bool dnsLocked    = false;
     QString mac;
@@ -964,12 +1003,17 @@ QJsonValue Daemon::handleGhostStatus() {
     {
         const shadow::ProcessResult r = shadow::runProcess(
             QStringLiteral("systemctl"), {QStringLiteral("is-active"), QStringLiteral("tor")}, {}, 5000);
-        torActive = (r.out.trimmed() == QByteArray("active"));
+        torService = (r.out.trimmed() == QByteArray("active"));
     }
 
     // Kill-switch: the privacy helper writes this marker only while its SHADOW_KS
     // chains are confirmed in place (listing iptables would need root).
     killSwitch = QFile::exists(QStringLiteral("/run/shadowcypher/privacy-active"));
+
+    // A running Tor service alone changes nothing: apps still connect directly.
+    // With the kill-switch armed only Tor can reach the internet; apps that aren't
+    // set to use Tor's proxy are blocked, not routed through it.
+    torActive = torService && killSwitch;
 
     // MAC address of primary interface
     {
@@ -982,18 +1026,18 @@ QJsonValue Daemon::handleGhostStatus() {
         if (m.hasMatch()) mac = m.captured(1);
     }
 
-    // DNS locked to loopback
+    // Locked only when every nameserver is a loopback resolver of our own (not
+    // systemd-resolved's stub, which forwards to the network's servers).
     {
         QFile resolv(QStringLiteral("/etc/resolv.conf"));
-        if (resolv.open(QIODevice::ReadOnly)) {
-            const QString content = QString::fromUtf8(resolv.readAll());
-            dnsLocked = content.contains(QStringLiteral("nameserver 127."));
-        }
+        if (resolv.open(QIODevice::ReadOnly))
+            dnsLocked = shadow::resolverIsLocalOnly(shadow::parseResolvConf(resolv.readAll()));
     }
 #endif
 
     QJsonObject obj;
     obj[QStringLiteral("tor")]         = torActive;
+    obj[QStringLiteral("tor_service")] = torService;
     obj[QStringLiteral("kill_switch")] = killSwitch;
     obj[QStringLiteral("mac")]         = mac;
     obj[QStringLiteral("dns_locked")]  = dnsLocked;
@@ -1024,6 +1068,12 @@ void Daemon::loadState() {
     const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
     m_devices   = root.value(QStringLiteral("devices")).toArray();
     m_incidents = root.value(QStringLiteral("incidents")).toArray();
+    for (const QJsonValue& v : root.value(QStringLiteral("known_macs")).toArray())
+        m_knownMacs.insert(v.toString());
+    for (const QJsonValue& v : m_devices)   // state saved before known_macs existed
+        m_knownMacs.insert(v.toObject().value(QStringLiteral("mac")).toString());
+    m_knownMacs.remove(QString());
+    m_devicesBaselined = root.value(QStringLiteral("devices_baselined")).toBool() || !m_knownMacs.isEmpty();
     QStringList knownHardware;
     for (const QJsonValue& v : root.value(QStringLiteral("hardware_known")).toArray())
         knownHardware.append(v.toString());
@@ -1035,6 +1085,8 @@ void Daemon::saveState() {
     QJsonObject root;
     root[QStringLiteral("devices")]   = m_devices;
     root[QStringLiteral("incidents")] = m_incidents;
+    root[QStringLiteral("devices_baselined")] = m_devicesBaselined;
+    root[QStringLiteral("known_macs")] = QJsonArray::fromStringList(QStringList(m_knownMacs.begin(), m_knownMacs.end()));
     root[QStringLiteral("hardware_known")]     = QJsonArray::fromStringList(m_hardware.known());
     root[QStringLiteral("hardware_baselined")] = m_hardware.baselined();
     QFile f(m_statePath + QStringLiteral(".tmp"));
@@ -1062,30 +1114,50 @@ void Daemon::addIncident(const QString& deviceIp, const QString& type,
 }
 
 void Daemon::reconcileDevices(const QJsonArray& fresh) {
-    // Build map of current IPs
+    // Every address each device had last scan. A device is one row per MAC with
+    // all its addresses, so a MAC taking over any of them (the router's IPv4 while
+    // the router row shows another) has to be compared address by address.
+    auto addressesOf = [](const QJsonObject& d) {
+        QStringList out;
+        for (const QJsonValue& a : d.value(QStringLiteral("addresses")).toArray()) out.append(a.toString());
+        if (out.isEmpty()) out.append(d.value(QStringLiteral("ip")).toString());   // state from older versions
+        return out;
+    };
     QMap<QString, QString> oldIpToMac;
     for (const QJsonValue& v : m_devices) {
         const QJsonObject d = v.toObject();
-        oldIpToMac[d.value(QStringLiteral("ip")).toString()] =
-            d.value(QStringLiteral("mac")).toString();
+        for (const QString& addr : addressesOf(d))
+            oldIpToMac[addr] = d.value(QStringLiteral("mac")).toString();
     }
+
+    // The first scan only learns what is already there: reporting every device
+    // on the network as "new" the first time the app runs is noise.
+    const bool baselining = !m_devicesBaselined;
+    m_devicesBaselined = true;
 
     for (const QJsonValue& v : fresh) {
         const QJsonObject d = v.toObject();
         const QString ip  = d.value(QStringLiteral("ip")).toString();
         const QString mac = d.value(QStringLiteral("mac")).toString();
 
-        if (!oldIpToMac.contains(ip)) {
-            // New device
+        // New means a MAC never seen before, not an address missing from the last
+        // scan: neighbour entries expire and IPv6 privacy addresses change daily.
+        if (!mac.isEmpty() && !m_knownMacs.contains(mac)) {
+            m_knownMacs.insert(mac);
+            if (baselining) continue;
             addIncident(ip, QStringLiteral("new_device"),
                         QStringLiteral("New device appeared: ") + ip + QStringLiteral(" (") + mac + QStringLiteral(")"),
                         QStringLiteral("low"));
-        } else if (oldIpToMac[ip] != mac && !mac.isEmpty() && !oldIpToMac[ip].isEmpty()) {
-            // MAC changed on same IP — possible ARP spoof
-            addIncident(ip, QStringLiteral("arp_change"),
-                        QStringLiteral("MAC changed on ") + ip + QStringLiteral(": ") +
-                        oldIpToMac[ip] + QStringLiteral(" → ") + mac,
-                        QStringLiteral("high"));
+        }
+        for (const QString& addr : addressesOf(d)) {
+            const QString oldMac = oldIpToMac.value(addr);
+            if (!oldMac.isEmpty() && !mac.isEmpty() && oldMac != mac) {
+                // MAC changed on same IP — possible ARP spoof
+                addIncident(addr, QStringLiteral("arp_change"),
+                            QStringLiteral("MAC changed on ") + addr + QStringLiteral(": ") +
+                            oldMac + QStringLiteral(" → ") + mac,
+                            QStringLiteral("high"));
+            }
         }
     }
 }

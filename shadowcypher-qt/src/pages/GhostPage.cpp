@@ -1,5 +1,6 @@
 #include "GhostPage.h"
 #include "../theme.h"
+#include "CounterIntel.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -206,7 +207,7 @@ void GhostPage::buildUi()
     title->setTextFormat(Qt::RichText);
     header->addWidget(title);
 
-    auto* subtitle = new QLabel("Privacy &amp; Anonymity Controls");
+    auto* subtitle = new QLabel("Privacy & Anonymity Controls");
     subtitle->setStyleSheet(
         "color: #475569;"
         "font-size: 12px;"
@@ -372,16 +373,19 @@ void GhostPage::onIpcResult(int id, QJsonObject result)
 {
     if (id == m_statusReqId) {
         // ghost_mode_status → { tor, kill_switch, mac, dns_locked, active }
-        bool tor      = result.value("tor").toBool(false);
         // Listing iptables needs root, so the helper's marker is the real kill-switch state.
         bool ks       = PrivacyHelper::killSwitchActive();
+        // A running Tor service changes nothing by itself. With the kill-switch armed
+        // only Tor can get out: other traffic is blocked, not routed through Tor.
+        bool torSvc   = result.value("tor_service").toBool(result.value("tor").toBool(false));
+        bool tor      = torSvc && ks;
         QString mac   = result.value("mac").toString("—");
         bool dnsLock  = result.value("dns_locked").toBool(false);
         bool active   = tor && ks;
-        applyStatus(tor, ks, mac, dnsLock, active);
+        applyStatus(tor, ks, mac, dnsLock, active, torSvc);
         m_terminal->log(
             QString("[IPC] status — tor:%1  ks:%2  dns:%3  active:%4")
-                .arg(tor ? "ON" : "OFF")
+                .arg(tor ? "ON, ALL ELSE BLOCKED" : (torSvc ? "RUNNING, NOT ENFORCED" : "OFF"))
                 .arg(ks  ? "ARMED" : "DISARMED")
                 .arg(dnsLock ? "LOCKED" : "EXPOSED")
                 .arg(active  ? "YES" : "NO"),
@@ -400,16 +404,17 @@ QString GhostPage::dotHtml(const QString& color)
     return QString("<span style='color:%1;font-size:14px;'>●</span>").arg(color);
 }
 
-void GhostPage::applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active)
+void GhostPage::applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active, bool torService)
 {
-    // Tor
-    m_torDot->setText(dotHtml(tor ? Theme::SUCCESS : Theme::CRITICAL));
+    // Tor: on only with the kill-switch blocking everything else
+    const QString torColor = tor ? Theme::SUCCESS : (torService ? Theme::WARNING : Theme::CRITICAL);
+    m_torDot->setText(dotHtml(torColor));
     m_torDot->setTextFormat(Qt::RichText);
-    m_torStatus->setText(tor ? "ACTIVE" : "INACTIVE");
+    m_torStatus->setText(tor ? "ON, ALL ELSE BLOCKED" : (torService ? "RUNNING, NOT ENFORCED" : "INACTIVE"));
     m_torStatus->setStyleSheet(
         QString("color:%1;font-family:'JetBrains Mono';font-size:13px;"
                 "font-weight:700;letter-spacing:1px;background:transparent;border:none;")
-            .arg(tor ? Theme::SUCCESS : Theme::CRITICAL)
+            .arg(torColor)
     );
 
     // Kill-switch
@@ -492,16 +497,16 @@ void GhostPage::checkViaProcess()
     m_macProc->start("sh", {"-c",
         "iface=$(ip route list default 2>/dev/null | awk '{print $5; exit}'); "
         "[ -n \"$iface\" ] && ip -o link show \"$iface\" 2>/dev/null | "
-        "awk '/link\\/ether/{print $2}' || echo 'unknown'"
+        "awk '{for (i = 1; i < NF; i++) if ($i == \"link/ether\") print $(i + 1)}' || echo 'unknown'"
     });
 
-    // ── 4. DNS lock: check /etc/resolv.conf for 127.x nameserver ──
+    // ── 4. DNS lock: every nameserver in /etc/resolv.conf must be our own loopback resolver ──
     m_dnsProc = new QProcess(this);
     connect(m_dnsProc,
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &GhostPage::onDnsCheckFinished);
     m_dnsProc->start("sh", {"-c",
-        "grep -E '^nameserver[[:space:]]+(127\\.|::1)' /etc/resolv.conf 2>/dev/null | head -1"
+        "cat /etc/resolv.conf 2>/dev/null"
     });
 }
 
@@ -511,19 +516,23 @@ void GhostPage::onTorCheckFinished(int exitCode, QProcess::ExitStatus)
     if (!m_torProc) return;
 
     QString out = m_torProc->readAllStandardOutput().trimmed().toLower();
-    // "active" means systemctl returned 0 and "active" on stdout
-    bool torActive = (exitCode == 0) || out.contains("active");
+    // systemctl prints exactly "active" for a running unit ("inactive" contains it too)
+    const bool torService = (exitCode == 0) && out == "active";
+    // Only with the kill-switch armed is Tor the only way out (other traffic is blocked).
+    const bool torActive  = torService && PrivacyHelper::killSwitchActive();
+    const QString torColor = torActive ? Theme::SUCCESS : (torService ? Theme::WARNING : Theme::CRITICAL);
+    const QString torText  = torActive ? "ON, ALL ELSE BLOCKED" : (torService ? "RUNNING, NOT ENFORCED" : "INACTIVE");
 
-    m_torDot->setText(dotHtml(torActive ? Theme::SUCCESS : Theme::CRITICAL));
+    m_torDot->setText(dotHtml(torColor));
     m_torDot->setTextFormat(Qt::RichText);
-    m_torStatus->setText(torActive ? "ACTIVE" : "INACTIVE");
+    m_torStatus->setText(torText);
     m_torStatus->setStyleSheet(
         QString("color:%1;font-family:'JetBrains Mono';font-size:13px;"
                 "font-weight:700;letter-spacing:1px;background:transparent;border:none;")
-            .arg(torActive ? Theme::SUCCESS : Theme::CRITICAL)
+            .arg(torColor)
     );
     m_terminal->log(
-        QString("Tor circuit: %1").arg(torActive ? "ACTIVE" : "INACTIVE"),
+        QString("Tor: %1").arg(torText),
         torActive ? "SUCCESS" : "WARNING"
     );
 
@@ -583,8 +592,8 @@ void GhostPage::onDnsCheckFinished(int exitCode, QProcess::ExitStatus)
     if (!m_dnsProc) return;
 
     QString out = m_dnsProc->readAllStandardOutput().trimmed();
-    // grep exits 0 and outputs the line if a loopback nameserver was found
-    bool locked = (exitCode == 0) && !out.isEmpty();
+    // Same rule as the daemon: every nameserver a loopback resolver of our own.
+    bool locked = (exitCode == 0) && shadow::resolverIsLocalOnly(shadow::parseResolvConf(out.toUtf8()));
 
     m_dnsDot->setText(dotHtml(locked ? Theme::SUCCESS : Theme::CRITICAL));
     m_dnsDot->setTextFormat(Qt::RichText);

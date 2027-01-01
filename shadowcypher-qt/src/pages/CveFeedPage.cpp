@@ -474,6 +474,10 @@ CveFeedPage::CveFeedPage(IpcClient* ipc, QWidget* parent)
 {
     buildUi();
     connect(m_ipc, &IpcClient::resultReady, this, &CveFeedPage::onIpcResult);
+    // A failed call comes only as an error; without this the page stayed on "Fetching…".
+    connect(m_ipc, &IpcClient::errorOccurred, this, [this](int id, const QString& message) {
+        onIpcResult(id, QJsonObject{{"error", message.isEmpty() ? QStringLiteral("Request failed") : message}});
+    });
 }
 
 // ── Slots ─────────────────────────────────────────────────────────────────────
@@ -597,6 +601,13 @@ void CveFeedPage::onIpcResult(int id, QJsonObject result) {
             : QString("Offline copy stopped (%1 CVEs saved): %2").arg(result["cached"].toInt()).arg(err));
 
     } else if (id == m_scanReqId) {
+        if (result.contains("error")) {
+            m_scanning  = false;
+            m_scanReqId = -1;
+            m_scanBtn->setEnabled(true);
+            m_terminal->log("Scan failed: " + result["error"].toString(), "CRITICAL");
+            return;
+        }
         QString output = result["output"].toString();
         if (!output.isEmpty())
             m_terminal->log(output, result["level"].toString("INFO"));

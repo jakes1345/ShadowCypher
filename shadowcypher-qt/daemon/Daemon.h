@@ -1,4 +1,5 @@
 #pragma once
+#include <QSet>
 #include "../core/CveEnrichment.h"
 #include "../core/CveStore.h"
 #include "../core/HardwareWatch.h"
@@ -127,6 +128,8 @@ private:
     QJsonArray     m_devices;
     QJsonArray     m_incidents;
     shadow::HardwareWatch m_hardware;   // keyboards and adapters seen before
+    QSet<QString>  m_knownMacs;           // every LAN device seen before, so "new device" means new
+    bool           m_devicesBaselined = false;   // the first scan finished, even if it found nothing
 
     // ── Hardware watch (event-loop thread only) ──────────────────────────────
     QByteArray     m_hardwareSeen;       // what the last look read

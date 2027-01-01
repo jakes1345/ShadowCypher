@@ -97,6 +97,39 @@ QJsonArray NativeTools::parseNeighbors(const QByteArray& json) {
     return devices;
 }
 
+QJsonArray NativeTools::devicesFromNeighbors(const QJsonArray& neighbors) {
+    static const QRegularExpression virtualIface(
+        "^(docker\\d*|br-[0-9a-f]{6,}|veth|virbr|vnet|podman|cni|flannel|lxcbr|lxdbr|vboxnet|vmnet)");
+    QJsonArray devices;
+    QHash<QString, int> byMac;
+    for (const auto& value : neighbors) {
+        const auto neighbor = value.toObject();
+        if (virtualIface.match(neighbor.value("interface").toString()).hasMatch()) continue;
+        const QString mac = neighbor.value("mac").toString();
+        const QString ip = neighbor.value("ip").toString();
+        const QHostAddress address(ip);
+        const auto it = byMac.constFind(mac);
+        if (it == byMac.constEnd()) {
+            QJsonObject device = neighbor;
+            device["addresses"] = QJsonArray{ip};
+            byMac.insert(mac, devices.size());
+            devices.append(device);
+            continue;
+        }
+        QJsonObject device = devices[*it].toObject();
+        QJsonArray addresses = device["addresses"].toArray();
+        addresses.append(ip);
+        device["addresses"] = addresses;
+        // Show the IPv4 address if there is one, else a global IPv6 over a link-local one.
+        const QHostAddress shown(device["ip"].toString());
+        const bool better = (address.protocol() == QAbstractSocket::IPv4Protocol && shown.protocol() != QAbstractSocket::IPv4Protocol)
+            || (shown.protocol() == QAbstractSocket::IPv6Protocol && shown.isLinkLocal() && !address.isLinkLocal());
+        if (better) device["ip"] = ip;
+        devices[*it] = device;
+    }
+    return devices;
+}
+
 QJsonArray NativeTools::discover(const Cancel& cancel) const {
     if (m_discovery) return m_discovery(cancel);
 #ifdef Q_OS_LINUX

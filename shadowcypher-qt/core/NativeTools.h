@@ -22,6 +22,9 @@ public:
     static QList<quint16> parsePorts(const QString& ports);
     static void validateTarget(const QString& target);
     static QJsonArray parseNeighbors(const QByteArray& json);
+    // One entry per device: a device's IPv4, link-local and global IPv6 addresses
+    // share its MAC, and neighbours behind container or VM bridges aren't on the LAN.
+    static QJsonArray devicesFromNeighbors(const QJsonArray& neighbors);
 private:
     QJsonObject m_config;
     Discovery m_discovery;

@@ -57,7 +57,7 @@ private:
     void buildUi();
     QWidget* makeCard(const QString& title, QLabel*& dot, QLabel*& value, const QString& initValue);
 
-    void applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active);
+    void applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active, bool torService);
     void updateToggleButton();
 
     void checkViaProcess();

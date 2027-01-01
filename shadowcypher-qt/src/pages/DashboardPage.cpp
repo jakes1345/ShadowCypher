@@ -195,8 +195,9 @@ void DashboardPage::refreshRam() {
     QFile f("/proc/meminfo");
     if (!f.open(QIODevice::ReadOnly)) return;
     qint64 total = 0, avail = 0;
-    while (!f.atEnd()) {
-        QByteArray line = f.readLine().trimmed();
+    // readAll: /proc files report size 0, so atEnd() is true before anything is read.
+    for (QByteArray line : f.readAll().split('\n')) {
+        line = line.trimmed();
         if (line.startsWith("MemTotal:"))
             total = line.split(':').last().trimmed().split(' ').first().toLongLong();
         else if (line.startsWith("MemAvailable:"))
@@ -213,10 +214,10 @@ void DashboardPage::updateNetSpeed() {
     qint64 total = 0;
     QFile f("/proc/net/dev");
     if (f.open(QIODevice::ReadOnly)) {
-        f.readLine(); f.readLine();
-        while (!f.atEnd()) {
-            QByteArray line = f.readLine().trimmed();
-            if (line.startsWith("lo")) continue;
+        QList<QByteArray> lines = f.readAll().split('\n');   // /proc reports size 0; read it whole
+        for (int i = 2; i < lines.size(); ++i) {              // skip the two header lines
+            const QByteArray line = lines[i].trimmed();
+            if (line.isEmpty() || line.startsWith("lo:")) continue;
             QByteArray vals = line.split(':').last().trimmed();
             QList<QByteArray> cols = vals.split(' ');
             cols.removeAll("");

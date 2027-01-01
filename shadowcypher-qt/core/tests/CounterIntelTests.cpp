@@ -37,6 +37,13 @@ private slots:
                                 "  nameserver   9.9.9.9  \n";
         QCOMPARE(parseResolvConf(text), QStringList({"127.0.0.53", "9.9.9.9"}));
         QVERIFY(onlyResolvedStub({"127.0.0.53"}));
+        QVERIFY(resolverIsLocalOnly({"127.0.0.1"}));
+        QVERIFY(resolverIsLocalOnly({"127.0.2.1", "::1"}));
+        QVERIFY(!resolverIsLocalOnly({}));
+        QVERIFY(!resolverIsLocalOnly({"127.0.0.53"}));
+        QVERIFY(!resolverIsLocalOnly({"127.0.0.54"}));
+        QVERIFY(!resolverIsLocalOnly({"127.0.0.1", "9.9.9.9"}));   // the second server leaks
+        QVERIFY(!resolverIsLocalOnly({"192.168.1.1"}));
         QVERIFY(!onlyResolvedStub({"127.0.0.53", "9.9.9.9"}));
         QVERIFY(!onlyResolvedStub({}));
     }
