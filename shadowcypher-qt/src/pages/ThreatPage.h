@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QUrlQuery>
 #include <QComboBox>
 #include <QProcess>
 #include "../ipc/IpcClient.h"
@@ -20,6 +21,7 @@ public:
 private slots:
     void fetchCves();
     void onCveReply(QNetworkReply* reply);
+    void requestCves(const QUrlQuery& query, bool countOnly);
     void runLocalCheck();
     void onLocalCheckOutput();
     void onLocalCheckFinished(int code, QProcess::ExitStatus);
@@ -31,6 +33,7 @@ private:
 
     IpcClient*              m_ipc;
     QNetworkAccessManager*  m_nam;
+    QUrlQuery               m_cveQuery;
     QTimer*                 m_autoRefresh;
 
     QLineEdit*      m_keywordEdit;

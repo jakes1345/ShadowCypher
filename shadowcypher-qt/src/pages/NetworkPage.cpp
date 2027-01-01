@@ -9,6 +9,9 @@
 #include <QNetworkInterface>
 #include <QNetworkAddressEntry>
 #include <QDateTime>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 // ── Helper: decode /proc/net/tcp hex addr:port ────────────────────────────
 QString NetworkPage::hexToIp(const QString& hex) {
@@ -223,9 +226,9 @@ void NetworkPage::refreshInterfaces() {
     QMap<QString, QPair<qint64,qint64>> rxTx;
     QFile netdev("/proc/net/dev");
     if (netdev.open(QIODevice::ReadOnly)) {
-        netdev.readLine(); netdev.readLine();
-        while (!netdev.atEnd()) {
-            QByteArray line = netdev.readLine().trimmed();
+        const QList<QByteArray> lines = netdev.readAll().split('\n');   // /proc reports size 0; read it whole
+        for (int i = 2; i < lines.size(); ++i) {                        // skip the two header lines
+            const QByteArray line = lines[i].trimmed();
             int colon = line.indexOf(':');
             if (colon < 0) continue;
             QString name = QString(line.left(colon)).trimmed();
@@ -278,9 +281,10 @@ void NetworkPage::refreshConnections() {
     auto parseProc = [this](const QString& path, const QString& proto) {
         QFile f(path);
         if (!f.open(QIODevice::ReadOnly)) return;
-        f.readLine(); // header
-        while (!f.atEnd()) {
-            QString line = f.readLine().trimmed();
+        // /proc reports size 0 and can be bigger than one read buffer: read it whole.
+        const QList<QByteArray> lines = f.readAll().split('\n');
+        for (int i = 1; i < lines.size(); ++i) {   // skip the header
+            QString line = QString::fromLatin1(lines[i]).trimmed();
             QStringList cols = line.split(' ', Qt::SkipEmptyParts);
             if (cols.size() < 10) continue;
 
@@ -334,6 +338,14 @@ void NetworkPage::startProcess(const QStringList& cmd, const QString& label) {
     });
     connect(m_proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &NetworkPage::onProcessFinished);
+    connect(m_proc, &QProcess::errorOccurred, this, [this, tool = cmd.value(0)](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;   // finished() reports the rest
+        m_output->log(QString("✗ %1 could not start: %2 is not installed").arg(m_activeOp, tool), "CRITICAL");
+        m_stopBtn->setEnabled(false);
+        m_arpBtn->setEnabled(true);
+        m_scanBtn->setEnabled(true);
+        m_captureBtn->setEnabled(true);
+    });
 
     m_output->log("▶ " + label + ": " + cmd.join(" "), "SYSTEM");
     m_proc->start(cmd[0], cmd.mid(1));
@@ -344,19 +356,48 @@ void NetworkPage::startProcess(const QStringList& cmd, const QString& label) {
 }
 
 void NetworkPage::runArpScan() {
-    QString target = m_targetEdit->text().trimmed();
-    if (target.isEmpty()) target = "192.168.1.0/24";
-    QString iface = m_ifaceCombo->currentText();
+    const QString target = m_targetEdit->text().trimmed();
+    const QString iface = m_ifaceCombo->currentText();
 
-    // Prefer arp-scan, fall back to nmap -sn
+#ifdef Q_OS_UNIX
+    const bool root = ::geteuid() == 0;
+#else
+    const bool root = false;
+#endif
+
+    // arp-scan sends raw ARP packets and needs root. Without it, nmap's host
+    // discovery still works (it pings with TCP connects instead of ARP).
     QStringList cmd;
-    if (QProcess::execute("which", {"arp-scan"}) == 0)
-        cmd = {"arp-scan", "--localnet",
-               iface != "auto" ? "--interface=" + iface : "", target};
-    else
-        cmd = {"nmap", "-sn", "-PR", target};
-
-    cmd.removeAll("");
+    if (root && QProcess::execute("which", {"arp-scan"}) == 0) {
+        cmd = {"arp-scan"};
+        if (iface != "auto") cmd << "--interface=" + iface;
+        cmd << (target.isEmpty() ? QStringLiteral("--localnet") : target);
+    } else {
+        QString range = target;
+        if (range.isEmpty()) {
+            // The subnet of the chosen interface, or of the first one that is up.
+            for (const auto& i : QNetworkInterface::allInterfaces()) {
+                if (i.flags().testFlag(QNetworkInterface::IsLoopBack) || !i.flags().testFlag(QNetworkInterface::IsRunning)) continue;
+                if (iface != "auto" && i.name() != iface) continue;
+                for (const auto& e : i.addressEntries()) {
+                    if (e.ip().protocol() != QAbstractSocket::IPv4Protocol || e.prefixLength() < 16) continue;
+                    const quint32 mask = 0xFFFFFFFFu << (32 - e.prefixLength());
+                    range = QHostAddress(e.ip().toIPv4Address() & mask).toString() + "/" + QString::number(e.prefixLength());
+                    break;
+                }
+                if (!range.isEmpty()) break;
+            }
+        }
+        if (range.isEmpty()) {
+            m_output->log("No local IPv4 network found. Enter a range such as 192.168.1.0/24.", "WARNING");
+            return;
+        }
+        if (!root)
+            m_output->log("Not running as root, so this uses nmap host discovery instead of arp-scan. "
+                          "Devices that ignore pings and closed ports may not show.", "INFO");
+        cmd = {"nmap", "-sn", range};
+        if (root) cmd.insert(2, "-PR");
+    }
     startProcess(cmd, "ARP_SCAN");
 }
 
@@ -413,10 +454,16 @@ void NetworkPage::onProcessOutput() {
     }
 }
 
-void NetworkPage::onProcessFinished(int code, QProcess::ExitStatus) {
+void NetworkPage::onProcessFinished(int code, QProcess::ExitStatus status) {
     QString rest = m_proc->readAll().trimmed();
     if (!rest.isEmpty()) m_output->log(rest, "INFO");
-    m_output->log(QString("✓ %1 finished (exit %2)").arg(m_activeOp).arg(code), "SUCCESS");
+    if (status == QProcess::CrashExit)
+        m_output->log(QString("✗ %1 stopped").arg(m_activeOp), "WARNING");
+    else if (code == 0)
+        m_output->log(QString("✓ %1 finished").arg(m_activeOp), "SUCCESS");
+    else   // arp-scan and tcpdump exit 1 without root, for example
+        m_output->log(QString("✗ %1 failed (exit %2). See the messages above; some scans need root.")
+                          .arg(m_activeOp).arg(code), "CRITICAL");
     m_stopBtn->setEnabled(false);
     m_arpBtn->setEnabled(true);
     m_scanBtn->setEnabled(true);

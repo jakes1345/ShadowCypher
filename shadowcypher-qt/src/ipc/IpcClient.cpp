@@ -144,7 +144,11 @@ void IpcClient::onReadyRead() {
         if (obj.contains("result")) {
             emit resultReady(id, obj.value("result").toObject());
         } else if (obj.contains("error")) {
-            emit errorOccurred(id, obj.value("error").toObject().value("message").toString());
+            const QString message = obj.value("error").toObject().value("message").toString();
+            emit errorOccurred(id, message);
+            // Most pages only listen for results and check for an "error" key. Without
+            // this they wait forever on a failed call (the CVE feed stayed on "Fetching…").
+            emit resultReady(id, QJsonObject{{"error", message.isEmpty() ? QStringLiteral("Request failed") : message}});
         }
     }
 }

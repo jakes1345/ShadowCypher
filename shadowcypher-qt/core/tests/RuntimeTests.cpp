@@ -261,6 +261,21 @@ private slots:
         QCOMPARE(devices[0].toObject()["mac"].toString(), "aa:bb:cc:dd:ee:ff");
         QVERIFY_EXCEPTION_THROWN(NativeTools::parseNeighbors("not json"), Error);
     }
+    void devicesGroupedByMac() {
+        const QByteArray data = R"([
+            {"dst":"fe80::1","lladdr":"aa:bb:cc:00:00:01","dev":"wlan0","state":["STALE"]},
+            {"dst":"192.168.1.1","lladdr":"aa:bb:cc:00:00:01","dev":"wlan0","state":["REACHABLE"]},
+            {"dst":"2001:db8::1","lladdr":"aa:bb:cc:00:00:01","dev":"wlan0","state":["STALE"]},
+            {"dst":"192.168.1.20","lladdr":"aa:bb:cc:00:00:02","dev":"wlan0","state":["STALE"]},
+            {"dst":"172.17.0.2","lladdr":"02:42:ac:11:00:02","dev":"docker0","state":["STALE"]},
+            {"dst":"172.18.0.3","lladdr":"02:42:ac:12:00:03","dev":"br-3f2a9c1d7e44","state":["STALE"]}])";
+        const auto devices = NativeTools::devicesFromNeighbors(NativeTools::parseNeighbors(data));
+        QCOMPARE(devices.size(), 2);
+        const auto router = devices[0].toObject();
+        QCOMPARE(router["ip"].toString(), "192.168.1.1");
+        QCOMPARE(router["addresses"].toArray().size(), 3);
+        QCOMPARE(devices[1].toObject()["ip"].toString(), "192.168.1.20");
+    }
     void httpSuccessAndFailure() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));

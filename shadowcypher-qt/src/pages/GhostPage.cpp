@@ -206,7 +206,7 @@ void GhostPage::buildUi()
     title->setTextFormat(Qt::RichText);
     header->addWidget(title);
 
-    auto* subtitle = new QLabel("Privacy &amp; Anonymity Controls");
+    auto* subtitle = new QLabel("Privacy & Anonymity Controls");
     subtitle->setStyleSheet(
         "color: #475569;"
         "font-size: 12px;"
@@ -372,16 +372,19 @@ void GhostPage::onIpcResult(int id, QJsonObject result)
 {
     if (id == m_statusReqId) {
         // ghost_mode_status → { tor, kill_switch, mac, dns_locked, active }
-        bool tor      = result.value("tor").toBool(false);
         // Listing iptables needs root, so the helper's marker is the real kill-switch state.
         bool ks       = PrivacyHelper::killSwitchActive();
+        // A running Tor service routes nothing by itself: traffic goes through Tor
+        // only while the kill-switch lets nothing else out.
+        bool torSvc   = result.value("tor_service").toBool(result.value("tor").toBool(false));
+        bool tor      = torSvc && ks;
         QString mac   = result.value("mac").toString("—");
         bool dnsLock  = result.value("dns_locked").toBool(false);
         bool active   = tor && ks;
-        applyStatus(tor, ks, mac, dnsLock, active);
+        applyStatus(tor, ks, mac, dnsLock, active, torSvc);
         m_terminal->log(
             QString("[IPC] status — tor:%1  ks:%2  dns:%3  active:%4")
-                .arg(tor ? "ON" : "OFF")
+                .arg(tor ? "ROUTING" : (torSvc ? "RUNNING, NOT ROUTING" : "OFF"))
                 .arg(ks  ? "ARMED" : "DISARMED")
                 .arg(dnsLock ? "LOCKED" : "EXPOSED")
                 .arg(active  ? "YES" : "NO"),
@@ -400,16 +403,17 @@ QString GhostPage::dotHtml(const QString& color)
     return QString("<span style='color:%1;font-size:14px;'>●</span>").arg(color);
 }
 
-void GhostPage::applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active)
+void GhostPage::applyStatus(bool tor, bool ks, const QString& mac, bool dns, bool active, bool torService)
 {
-    // Tor
-    m_torDot->setText(dotHtml(tor ? Theme::SUCCESS : Theme::CRITICAL));
+    // Tor: "ACTIVE" only while traffic actually goes through it
+    const QString torColor = tor ? Theme::SUCCESS : (torService ? Theme::WARNING : Theme::CRITICAL);
+    m_torDot->setText(dotHtml(torColor));
     m_torDot->setTextFormat(Qt::RichText);
-    m_torStatus->setText(tor ? "ACTIVE" : "INACTIVE");
+    m_torStatus->setText(tor ? "ACTIVE" : (torService ? "RUNNING, NOT IN USE" : "INACTIVE"));
     m_torStatus->setStyleSheet(
         QString("color:%1;font-family:'JetBrains Mono';font-size:13px;"
                 "font-weight:700;letter-spacing:1px;background:transparent;border:none;")
-            .arg(tor ? Theme::SUCCESS : Theme::CRITICAL)
+            .arg(torColor)
     );
 
     // Kill-switch
@@ -492,7 +496,7 @@ void GhostPage::checkViaProcess()
     m_macProc->start("sh", {"-c",
         "iface=$(ip route list default 2>/dev/null | awk '{print $5; exit}'); "
         "[ -n \"$iface\" ] && ip -o link show \"$iface\" 2>/dev/null | "
-        "awk '/link\\/ether/{print $2}' || echo 'unknown'"
+        "awk '{for (i = 1; i < NF; i++) if ($i == \"link/ether\") print $(i + 1)}' || echo 'unknown'"
     });
 
     // ── 4. DNS lock: check /etc/resolv.conf for 127.x nameserver ──
@@ -511,19 +515,23 @@ void GhostPage::onTorCheckFinished(int exitCode, QProcess::ExitStatus)
     if (!m_torProc) return;
 
     QString out = m_torProc->readAllStandardOutput().trimmed().toLower();
-    // "active" means systemctl returned 0 and "active" on stdout
-    bool torActive = (exitCode == 0) || out.contains("active");
+    // systemctl prints exactly "active" for a running unit ("inactive" contains it too)
+    const bool torService = (exitCode == 0) && out == "active";
+    // Traffic goes through Tor only while the kill-switch lets nothing else out.
+    const bool torActive  = torService && PrivacyHelper::killSwitchActive();
+    const QString torColor = torActive ? Theme::SUCCESS : (torService ? Theme::WARNING : Theme::CRITICAL);
+    const QString torText  = torActive ? "ACTIVE" : (torService ? "RUNNING, NOT IN USE" : "INACTIVE");
 
-    m_torDot->setText(dotHtml(torActive ? Theme::SUCCESS : Theme::CRITICAL));
+    m_torDot->setText(dotHtml(torColor));
     m_torDot->setTextFormat(Qt::RichText);
-    m_torStatus->setText(torActive ? "ACTIVE" : "INACTIVE");
+    m_torStatus->setText(torText);
     m_torStatus->setStyleSheet(
         QString("color:%1;font-family:'JetBrains Mono';font-size:13px;"
                 "font-weight:700;letter-spacing:1px;background:transparent;border:none;")
-            .arg(torActive ? Theme::SUCCESS : Theme::CRITICAL)
+            .arg(torColor)
     );
     m_terminal->log(
-        QString("Tor circuit: %1").arg(torActive ? "ACTIVE" : "INACTIVE"),
+        QString("Tor: %1").arg(torText),
         torActive ? "SUCCESS" : "WARNING"
     );
 
@@ -583,8 +591,11 @@ void GhostPage::onDnsCheckFinished(int exitCode, QProcess::ExitStatus)
     if (!m_dnsProc) return;
 
     QString out = m_dnsProc->readAllStandardOutput().trimmed();
-    // grep exits 0 and outputs the line if a loopback nameserver was found
-    bool locked = (exitCode == 0) && !out.isEmpty();
+    // grep exits 0 and outputs the line if a loopback nameserver was found.
+    // systemd-resolved's stub (127.0.0.53) forwards to the network's DNS, so it
+    // doesn't count; with the kill-switch armed only Tor gets out, so DNS can't leak.
+    bool locked = PrivacyHelper::killSwitchActive()
+               || ((exitCode == 0) && !out.isEmpty() && !out.contains("127.0.0.53"));
 
     m_dnsDot->setText(dotHtml(locked ? Theme::SUCCESS : Theme::CRITICAL));
     m_dnsDot->setTextFormat(Qt::RichText);

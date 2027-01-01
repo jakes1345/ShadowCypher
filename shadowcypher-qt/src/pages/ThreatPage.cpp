@@ -140,44 +140,71 @@ void ThreatPage::fetchCves() {
     m_fetchBtn->setEnabled(false);
     m_output->log("Fetching CVE feed from NVD (nvd.nist.gov)…", "SYSTEM");
 
-    QUrl url("https://services.nvd.nist.gov/rest/json/cves/2.0");
+    // NVD returns matches oldest first: without a date range the first page is
+    // CVEs from 1988-1999. Ask how many match, then fetch the last page.
     QUrlQuery q;
-    q.addQueryItem("resultsPerPage", "50");
-
-    QString kw = m_keywordEdit->text().trimmed();
-    if (!kw.isEmpty())
+    const QString kw = m_keywordEdit->text().trimmed();
+    if (!kw.isEmpty()) {
         q.addQueryItem("keywordSearch", kw);
-
-    QString sev = m_severityCombo->currentText();
+    } else {
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        q.addQueryItem("pubStartDate", now.addDays(-30).toString(Qt::ISODate));
+        q.addQueryItem("pubEndDate", now.toString(Qt::ISODate));
+    }
+    const QString sev = m_severityCombo->currentText();
     if (sev != "All Severity")
         q.addQueryItem("cvssV3Severity", sev);
+    m_cveQuery = q;
 
-    url.setQuery(q);
+    QUrlQuery countQuery = q;
+    countQuery.addQueryItem("resultsPerPage", "1");
+    requestCves(countQuery, true);
+}
 
+void ThreatPage::requestCves(const QUrlQuery& query, bool countOnly) {
+    QUrl url("https://services.nvd.nist.gov/rest/json/cves/2.0");
+    url.setQuery(query);
     QNetworkRequest req(url);
     req.setRawHeader("User-Agent", "ShadowCypher/1.0 ThreatIntel");
-    m_nam->get(req);
+    req.setTransferTimeout(30000);
+    QNetworkReply* reply = m_nam->get(req);
+    reply->setProperty("countOnly", countOnly);
 }
 
 void ThreatPage::onCveReply(QNetworkReply* reply) {
-    m_fetchBtn->setEnabled(true);
     reply->deleteLater();
+    const bool countOnly = reply->property("countOnly").toBool();
 
     if (reply->error() != QNetworkReply::NoError) {
+        m_fetchBtn->setEnabled(true);
         m_output->log("CVE fetch error: " + reply->errorString(), "CRITICAL");
         return;
     }
 
     QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
     if (doc.isNull() || !doc.isObject()) {
+        m_fetchBtn->setEnabled(true);
         m_output->log("Invalid response from NVD", "CRITICAL");
         return;
     }
 
-    QJsonArray vulns = doc.object().value("vulnerabilities").toArray();
-    m_output->log(QString("Loaded %1 CVEs").arg(vulns.size()), "SUCCESS");
+    if (countOnly) {
+        const int total = doc.object().value("totalResults").toInt();
+        if (total > 1) {
+            QUrlQuery page = m_cveQuery;
+            page.addQueryItem("resultsPerPage", "50");
+            page.addQueryItem("startIndex", QString::number(qMax(0, total - 50)));
+            requestCves(page, false);
+            return;
+        }
+    }
+
+    m_fetchBtn->setEnabled(true);
+    QJsonArray vulns = doc.object().value("vulnerabilities").toArray(), newestFirst;
+    for (auto it = vulns.end(); it != vulns.begin();) newestFirst.append(*--it);
+    m_output->log(QString("Loaded %1 CVEs").arg(newestFirst.size()), "SUCCESS");
     m_lastUpdated->setText("Updated: " + QDateTime::currentDateTime().toString("hh:mm:ss"));
-    populateCveTable(vulns);
+    populateCveTable(newestFirst);
 }
 
 void ThreatPage::populateCveTable(const QJsonArray& vulns) {
