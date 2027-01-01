@@ -1,4 +1,4 @@
---nosign "${only[@]}"#!/usr/bin/env bash
+#!/usr/bin/env bash
 # ShadowOS's kernel (linux-hardened/), when a new one is due.
 #
 #   packaging/arch/build-kernel.sh --look
@@ -103,7 +103,7 @@ only=()
 GNUPGHOME="$work/keys" BUILDDIR="$work/build" PKGDEST="$out" SRCDEST="${SRCDEST:-$work}" \
     MAKEFLAGS="-j$(nproc)" SHADOWOS_KERNEL=$version SHADOWOS_KERNEL_INPUTS=$inputs \
     SHADOWOS_PKGREL=${UNPUBLISHED:+0.1} \
-    makepkg --syncdeps --force --noconfirm --nosign $( (( ! source )) || echo --nobuild )
+    makepkg --syncdeps --force --noconfirm --nosign "${only[@]}"
 if (( source )); then
     rmdir "$out"
     mv "$work/build/linux-hardened/src/linux-${version%.hardened*}" "$out"
