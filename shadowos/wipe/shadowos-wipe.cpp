@@ -55,7 +55,7 @@ namespace {
 constexpr const char* kMedium = "/run/archiso/bootmnt";     // where the stick is mounted
 constexpr const char* kSession = "/run/archiso/cowspace";   // what the session changed
 constexpr const char* kPidFile = "/run/shadowos-wipe.pid";
-constexpr int kPatience = 20;       // seconds after which the power goes, whatever hangs
+constexpr int kPatience = 45;       // seconds after which the power goes, whatever hangs
 
 // Opened at the start: afterwards there may be nothing left to open them from.
 int g_log = -1, g_caches = -1, g_session = -1, g_mapper = -1, g_init = -1;
@@ -407,13 +407,20 @@ void wait_for(pid_t child, double seconds) {
     if (caller == 0) {
         // What a program had in the processor's registers, a key or a line of text, the
         // kernel keeps until somebody has taken note of the program's end. That falls to the
-        // first program, when the parent has ended too. It gets a moment for it, and then
-        // stands still, so that it starts nothing again of what is ended here.
-        while (end_programs(began).uncollected > 0 && now() - started < 1.5) nap(10);
+        // first program, when the parent has ended too. It gets time for it while it is getting
+        // on with it, and then stands still, so that it starts nothing again of what is ended.
+        int left = end_programs(began).uncollected;
+        for (double last = now(); left > 0 && now() - last < 1.5 && now() - started < 10;) {
+            nap(10);
+            const int still = end_programs(began).uncollected;
+            if (still < left) last = now();
+            left = still;
+        }
         if (g_init >= 0 && write(g_init, "1", 1) < 0) { /* then it is ended again below */ }
     }
     empty_memory_file_systems();
-    while (end_programs().running > 0 && now() - started < 4) nap(20);
+    const double ending = now();
+    while (end_programs().running > 0 && now() - ending < 4) nap(20);
     empty_memory_file_systems();                    // what they wrote with their last breath
     const pid_t disks = fork();
     if (disks == 0) {
