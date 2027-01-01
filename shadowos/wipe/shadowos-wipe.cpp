@@ -351,18 +351,27 @@ void let_go_of_disks() {
 
 void let_go_of_swap() {
     char table[4096];
-    if (get("/proc/swaps", table, sizeof table) <= 0) return;
-    char* save = nullptr;
-    strtok_r(table, "\n", &save);                   // the headings
-    while (char* line = strtok_r(nullptr, "\n", &save)) {
-        line[strcspn(line, " \t")] = '\0';
-        swapoff(line);
-        const char* name = strrchr(line, '/');
-        if (name == nullptr || strncmp(name, "/zram", 5) != 0) continue;
-        char reset[128];
-        snprintf(reset, sizeof reset, "/sys/block%.64s/reset", name);
-        put(reset, "1");
+    if (get("/proc/swaps", table, sizeof table) > 0) {
+        char* save = nullptr;
+        strtok_r(table, "\n", &save);               // the headings
+        while (char* line = strtok_r(nullptr, "\n", &save)) {
+            line[strcspn(line, " \t")] = '\0';
+            swapoff(line);
+        }
     }
+    // Swap in memory is packed and unpacked in buffers that outlive it: they still have the
+    // last pages in them, until the device is reset. At a shutdown systemd has switched the
+    // swap off by now, which does not do that.
+    DIR* all = opendir("/sys/block");
+    if (all == nullptr) return;
+    while (const dirent* e = readdir(all)) {
+        if (strncmp(e->d_name, "zram", 4) != 0) continue;
+        char reset[128];
+        snprintf(reset, sizeof reset, "/sys/block/%.64s/reset", e->d_name);
+        // It refuses for as long as somebody has the device open.
+        for (int tries = 0; !put(reset, "1") && tries < 50; ++tries) nap(10);
+    }
+    closedir(all);
 }
 
 void drop_caches() {
