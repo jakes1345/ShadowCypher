@@ -146,7 +146,7 @@ sudo suricata -i eth0
 
     <div class="tool-card">
         <div class="name">ShadowCypher Guardian Agent</div>
-        <div class="desc">Python agent that runs on any Linux machine or Android phone. Does not require promiscuous mode or managed switches. Reads the ARP table, probes router ports, checks firewall configuration, watches system hardening settings, and ships findings to a hosted dashboard with push notifications.</div>
+        <div class="desc">Python agent that runs on Linux, macOS and Windows. Does not require promiscuous mode or managed switches. Reads the ARP table, probes router ports, checks firewall configuration, watches system hardening settings, and ships findings to a hosted dashboard, with email and push alerts on Guardian Pro.</div>
         <div class="badges">
             <span class="badge green">No special hardware</span>
             <span class="badge green">Runs on Android</span>
@@ -171,11 +171,11 @@ sudo suricata -i eth0
     <h2>Getting Started with Guardian (Fastest Path)</h2>
     <p>If you want monitoring running today without configuring Zeek or Suricata:</p>
 
-    <pre>pip install shadowcypher-agent
-shadow-agent init   # 30-second device-flow login
+    <pre>curl -fsSL https://shadowcypher.site/agent/install.sh | bash   # read it first
+shadow-agent login  # approve this machine in your browser
 shadow-agent run    # starts monitoring immediately</pre>
 
-    <p>The agent runs every 60 seconds, checks your ARP table, probes your router's common vulnerable ports, validates DNS settings, and checks basic system hardening. Findings are pushed to your dashboard and your phone as notifications.</p>
+    <p>The agent scans every 10 minutes, checks your ARP table, probes your router's common vulnerable ports, validates DNS settings, and checks basic system hardening. Findings go to your dashboard, and on Guardian Pro to your email or phone as alerts.</p>
 
     <div class="cta">
         <h3>Start monitoring your network in under 5 minutes.</h3>

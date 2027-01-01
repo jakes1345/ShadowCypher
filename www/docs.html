@@ -28,13 +28,19 @@
 <body>
     <a href="/" style="color:var(--accent-primary);font-family:var(--font-mono);font-size:0.8rem;text-decoration:none;letter-spacing:2px;">← SHADOWCYPHER</a>
     <h1>API Documentation</h1>
-    <p style="color:var(--text-secondary);font-family:var(--font-mono);font-size:0.75rem;letter-spacing:2px;text-transform:uppercase;">v0.2.0 · Updated 2026-05-03</p>
+    <p style="color:var(--text-secondary);font-family:var(--font-mono);font-size:0.75rem;letter-spacing:2px;text-transform:uppercase;">Updated 2026-12-31</p>
 
     <p>The ShadowCypher API is a Cloudflare Worker exposing JSON over HTTPS. Use it to build custom integrations, automate scans, or replace the dashboard entirely.</p>
 
     <div class="toc">
         <a href="#auth">Auth</a>
         <a href="#users">Users</a>
+        <a href="#device-signin">Device sign-in</a>
+        <a href="#identity">Identity keys</a>
+        <a href="#mail">Mail</a>
+        <a href="#chat">Chat</a>
+        <a href="#files">Drive</a>
+        <a href="#calendar">Calendar</a>
         <a href="#guardian">Guardian</a>
         <a href="#notifications">Notifications</a>
         <a href="#assistant">AI Assistant</a>
@@ -45,13 +51,13 @@
     </div>
 
     <h2 id="auth">Authentication</h2>
-    <p>Every endpoint except <code>/v1/health</code> and <code>/v1/billing/webhook</code> requires a Bearer token:</p>
+    <p>Almost every endpoint needs your API key as a Bearer token. The exceptions are <code>/v1/health</code>, the device sign-in calls, <code>/v1/auth/kdf</code>, <code>/v1/identity/lookup</code>, public profiles and <code>/v1/billing/webhook</code>.</p>
     <pre><code>Authorization: Bearer sc_live_&lt;48 hex chars&gt;</code></pre>
     <p>Get your key from <a href="/app/?nav=account">your dashboard</a>. To rotate, call <code>POST /v1/keys/rotate</code> — old key invalidated immediately.</p>
 
     <h3>Base URL</h3>
     <pre><code>https://api.shadowcypher.site</code></pre>
-    <p>The legacy workers.dev endpoint (<code>https://shadowcypher-api.shadowcypher.workers.dev</code>) is still active but deprecated — migrate to the custom domain.</p>
+    <p>The old <code>shadowcypher-api.shadowcypher.workers.dev</code> address no longer answers. Use <code>api.shadowcypher.site</code>.</p>
 
     <h2 id="users">Users</h2>
     <table>
@@ -68,7 +74,7 @@
     </table>
 
     <h3>Example: GET /v1/me</h3>
-    <pre><code>$ curl https://shadowcypher-api.shadowcypher.workers.dev/v1/me \
+    <pre><code>$ curl https://api.shadowcypher.site/v1/me \
     -H "Authorization: Bearer sc_live_..."
 
 {
@@ -81,6 +87,88 @@
   "trial_days_remaining": 11,
   "subscription_status": null
 }</code></pre>
+
+    <h2 id="device-signin">Device sign-in</h2>
+    <p>How the desktop and Android apps get an API key without a password. The app asks for a code, the user approves it at <a href="/device">shadowcypher.site/device</a> while signed in, and the app polls until it receives the key. None of these calls need a key except the approval.</p>
+    <table>
+        <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+        <tbody>
+            <tr><td>POST /v1/auth/device</td><td>Start a sign-in: returns <code>device_code</code>, an 8-character <code>user_code</code> to show, <code>verification_uri</code>, <code>expires_in</code> and <code>interval</code></td></tr>
+            <tr><td>POST /v1/auth/device/poll</td><td>Poll with <code>{device_code}</code>: <code>{status: "pending"}</code> until approved, then <code>{status: "authorized", api_key}</code></td></tr>
+            <tr><td>POST /v1/auth/device/authorize</td><td>Approve a user code (called by the approval page, with the user's key)</td></tr>
+            <tr><td>GET /v1/auth/kdf</td><td>Password-stretching parameters for a handle (<code>v: 1</code> means split password, below)</td></tr>
+        </tbody>
+    </table>
+
+    <h2 id="identity">Identity keys</h2>
+    <p>Each account has an OpenPGP identity key. For accounts on the split password (<code>v: 1</code>), the client stretches the password with Argon2id: one half signs in to Supabase, the other unlocks the private key, which is stored only in encrypted form and opened on the device. Reading or writing your own key needs your Supabase session in <code>X-Session-Token</code> as well as the API key, and a write needs a sign-in from the last 15 minutes.</p>
+    <table>
+        <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+        <tbody>
+            <tr><td>GET /v1/identity/lookup</td><td>Someone's public key (<code>?handle=</code>), for encrypting to them. No key needed</td></tr>
+            <tr><td>GET /v1/identity/me</td><td>Your public key and encrypted private key</td></tr>
+            <tr><td>POST /v1/identity/me</td><td>Save your key (after setup or a password change)</td></tr>
+            <tr><td>POST /v1/identity/me/locked</td><td>Fetch your encrypted private key to unlock on a new device (rate-limited)</td></tr>
+        </tbody>
+    </table>
+
+    <h2 id="mail">Mail</h2>
+    <p>Mail for <code>handle@shadowcypher.site</code>. Bodies are stored encrypted to your identity key, so the API returns ciphertext that your client decrypts; subjects and addresses are not encrypted. Mail to another ShadowCypher user is delivered internally; anything else goes out through Resend. Sending is limited to 10 messages a minute.</p>
+    <table>
+        <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+        <tbody>
+            <tr><td>GET /v1/mail/inbox</td><td>Your messages, newest first (<code>?limit=</code> up to 100)</td></tr>
+            <tr><td>GET /v1/mail/count</td><td>Unread and total counts</td></tr>
+            <tr><td>GET /v1/mail/:id</td><td>One message</td></tr>
+            <tr><td>POST /v1/mail/:id/read</td><td>Mark as read</td></tr>
+            <tr><td>POST /v1/mail/:id/reply</td><td>Reply to a message</td></tr>
+            <tr><td>DELETE /v1/mail/:id</td><td>Delete a message</td></tr>
+            <tr><td>POST /v1/mail/send</td><td>Send a new message</td></tr>
+        </tbody>
+    </table>
+
+    <h2 id="chat">Chat</h2>
+    <p>Rooms and direct messages. DMs and team rooms are end-to-end encrypted to each member's identity key and signed by the sender, so the server stores only ciphertext; <code>#global</code> and public rooms are not. Live messages arrive over a WebSocket.</p>
+    <table>
+        <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+        <tbody>
+            <tr><td>GET /v1/chat/ws</td><td>WebSocket for a room (<code>?room=</code>)</td></tr>
+            <tr><td>GET /v1/chat/rooms</td><td>Rooms you can see</td></tr>
+            <tr><td>POST /v1/chat/rooms</td><td>Create a room (5 an hour)</td></tr>
+            <tr><td>PATCH /v1/chat/rooms/:name</td><td>Change a room you own</td></tr>
+            <tr><td>DELETE /v1/chat/rooms/:name</td><td>Delete a room you own</td></tr>
+            <tr><td>GET /v1/chat/messages</td><td>History for a room (<code>?room=</code>, <code>?limit=</code> up to 100, <code>?before=</code> an ISO time)</td></tr>
+            <tr><td>POST /v1/chat/send</td><td>Send a message without the WebSocket</td></tr>
+            <tr><td>GET /v1/chat/dm</td><td>Your direct messages</td></tr>
+            <tr><td>POST /v1/chat/dm/open</td><td>Open a DM with someone</td></tr>
+            <tr><td>GET /v1/chat/keys</td><td>Members' public keys for an encrypted room</td></tr>
+            <tr><td>POST /v1/chat/presence</td><td>Say you're online</td></tr>
+            <tr><td>GET /v1/chat/online</td><td>Who is online</td></tr>
+        </tbody>
+    </table>
+
+    <h2 id="files">Drive</h2>
+    <p>Files are encrypted to your identity key in the client before upload; the server stores only ciphertext. File names are not encrypted. Uploads are limited to 10 a minute.</p>
+    <table>
+        <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+        <tbody>
+            <tr><td>GET /v1/files</td><td>List your files</td></tr>
+            <tr><td>POST /v1/files/upload</td><td>Upload a file</td></tr>
+            <tr><td>GET /v1/files/:key</td><td>Download a file</td></tr>
+            <tr><td>DELETE /v1/files/:key</td><td>Delete a file</td></tr>
+        </tbody>
+    </table>
+
+    <h2 id="calendar">Calendar</h2>
+    <table>
+        <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+        <tbody>
+            <tr><td>GET /v1/calendar/events</td><td>Your events</td></tr>
+            <tr><td>POST /v1/calendar/events</td><td>Create an event</td></tr>
+            <tr><td>PATCH /v1/calendar/events/:id</td><td>Change an event</td></tr>
+            <tr><td>DELETE /v1/calendar/events/:id</td><td>Delete an event</td></tr>
+        </tbody>
+    </table>
 
     <h2 id="guardian">Guardian (devices, scans, incidents)</h2>
     <table>
@@ -129,9 +217,9 @@
     </table>
     <h3>Quotas (platform AI only — BYOK and Ollama are unmetered)</h3>
     <ul>
-        <li><strong>Community</strong>: 0 (assistant locked)</li>
-        <li><strong>Guardian Pro</strong>: 50 / month</li>
-        <li><strong>Operator</strong>: 500 / month</li>
+        <li><strong>Community</strong>: no hosted assistant; use your own Anthropic key or Ollama server</li>
+        <li><strong>Guardian Pro</strong>: 500 questions / month</li>
+        <li><strong>Operator</strong>: 5,000 questions / month</li>
     </ul>
 
     <h2 id="threats">Threat feed (CVE)</h2>
