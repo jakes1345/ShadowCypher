@@ -5,11 +5,11 @@
 #
 # Starts the ISO from a USB stick, twice, and lets stick-test-inside.sh leave something to
 # find in every place where a session keeps things: the home directory, the clipboard, a
-# running program, swap, an encrypted drive that is open, and so on. The machine's memory
-# is a file here, so all of it can be searched from outside. First while the session runs:
-# everything has to be found, or finding nothing later would mean nothing. Then the session
-# ends, once by pulling the stick out and once with the power button, there after
-# an update of shadowos-wipe itself in the session. The machine has to
+# running program, the processor's registers, swap, an encrypted drive that is open, and so
+# on. The machine's memory is a file here, so all of it can be searched from outside.
+# First while the session runs: everything has to be found, or finding nothing later would
+# mean nothing. Then the session ends, once by pulling the stick out and once with the power
+# button, there after an update of shadowos-wipe itself in the session. The machine has to
 # switch itself off, and nothing may be found any more.
 #
 # Pulling out another stick must do nothing, and a drive of one's own keeps its files.
@@ -17,15 +17,15 @@
 # The machine's memory is also the only thing this can look at. What a graphics card or a
 # drive has in a memory of its own is not in there.
 #
-# Needs qemu-system-x86_64, e2fsprogs, and some 5 GB in /dev/shm or beside the logs. Without
-# KVM the machine is emulated, and the two take an hour. STICK_TEST_WAYS=pull or =button
-# does only one.
+# Needs qemu-system-x86_64, e2fsprogs, a C compiler, and some 5 GB in /dev/shm or beside
+# the logs. Without KVM the machine is emulated, and the two take an hour.
+# STICK_TEST_WAYS=pull or =button does only one.
 set -euo pipefail
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: ${0##*/} <iso> [directory for the logs]" >&2; exit 2; }
 iso=$1
 here=$(cd "$(dirname "$0")" && pwd)
 [[ -r $iso ]] || { echo "$iso: no such ISO" >&2; exit 2; }
-for tool in qemu-system-x86_64 mkfs.ext4 debugfs e2fsck; do
+for tool in qemu-system-x86_64 mkfs.ext4 debugfs e2fsck cc; do
     command -v "$tool" > /dev/null || { echo "$tool is not installed" >&2; exit 2; }
 done
 work=$(mktemp -d)
@@ -85,13 +85,16 @@ UNIT
 printf '[Unit]\nWants=shadowos-stick-test.service\n' > "$work/wants"
 gzip -9 < "$here/stick-test-inside.sh" > "$work/inside.gz"
 printf '%s' "$patience" > "$work/patience"
+cc -O1 -static -nostdlib -ffreestanding -fno-stack-protector -o "$work/holds" "$here/stick-test-holds.c"
+gzip -9 < "$work/holds" > "$work/holds.gz"
 credential systemd.extra-unit.shadowos-stick-test.service "$work/unit"
 credential systemd.unit-dropin.multi-user.target "$work/wants"
 credential shadowos.stick-test "$work/inside.gz"
 credential shadowos.stick-test.patience "$work/patience"
+credential shadowos.stick-test.holds "$work/holds.gz"
 
 # ── What is looked for ───────────────────────────────────────────────────────
-places=(home temporary shared program clipboard swap drive secret)
+places=(home temporary shared program registers clipboard swap drive secret)
 mark() { printf '%s' "stick-test $1" | sha256sum | cut -c1-64; }
 for place in "${places[@]}"; do mark "$place"; done > "$work/marks"
 key="$(mark key1 | sed 's/../\\x&/g')|$(mark key2 | sed 's/../\\x&/g')"

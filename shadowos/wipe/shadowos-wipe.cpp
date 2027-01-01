@@ -299,11 +299,17 @@ void spare_with_parents(pid_t pid) {
     }
 }
 
-// Ends every program but the first one, this one and the spared, and says how many there were.
-int end_programs() {
-    int left = 0;
+struct Programs {
+    int running = 0;        // were told to end just now
+    int uncollected = 0;    // of those there when the wipe began: whose end nobody took note of yet
+};
+
+// Ends every program but the first one, this one and the spared. What was started after
+// `began`, on the clock of /proc/<pid>/stat, holds nothing of the session.
+Programs end_programs(unsigned long long began = 0) {
+    Programs found;
     DIR* all = opendir("/proc");
-    if (all == nullptr) return 0;
+    if (all == nullptr) return found;
     const pid_t self = getpid();
     while (const dirent* e = readdir(all)) {
         const pid_t pid = static_cast<pid_t>(atoi(e->d_name));
@@ -314,13 +320,17 @@ int end_programs() {
         const char* rest = strrchr(text, ')');
         char state = 0;
         unsigned long flags = 0;
-        if (rest == nullptr || sscanf(rest + 1, " %c %*d %*d %*d %*d %*d %lu", &state, &flags) != 2) continue;
-        if ((flags & 0x00200000UL) != 0 || state == 'Z' || state == 'X') continue;      // the kernel's own, or gone
+        unsigned long long start = 0;
+        if (rest == nullptr || sscanf(rest + 1, " %c %*d %*d %*d %*d %*d %lu %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu",
+                                      &state, &flags, &start) != 3) continue;
+        if ((flags & 0x00200000UL) != 0) continue;      // the kernel's own
+        if (start <= began) ++found.uncollected;
+        if (state == 'Z' || state == 'X') continue;     // has ended
         kill(pid, SIGKILL);
-        ++left;
+        ++found.running;
     }
     closedir(all);
-    return left;
+    return found;
 }
 
 // Disks somebody opened during the session. What was still to be written is written while
@@ -368,6 +378,13 @@ void wait_for(pid_t child, double seconds) {
 // caller: who asked for it, at a shutdown; 0 when the stick is gone.
 [[noreturn]] void wipe(int how, pid_t caller) {
     const double started = now();
+    timespec boot{};
+    clock_gettime(CLOCK_BOOTTIME, &boot);
+    const unsigned long long began = static_cast<unsigned long long>(boot.tv_sec) * 100 + static_cast<unsigned long long>(boot.tv_nsec / 10000000);
+    // systemd may want to stop this service too, now that the stick is gone.
+    sigset_t every;
+    sigfillset(&every);
+    sigprocmask(SIG_BLOCK, &every, nullptr);
     if (caller == 0) kill(-1, SIGKILL);             // all of them at once
     else spare_with_parents(caller);
     // Whatever hangs from here on, a dying disk for one, the power goes.
@@ -378,10 +395,16 @@ void wait_for(pid_t child, double seconds) {
         _exit(1);
     }
     spare(guard);
-    // While the first program stands still, it starts nothing again of what is ended here.
-    if (caller == 0 && g_init >= 0 && write(g_init, "1", 1) < 0) { /* then it is ended again below */ }
+    if (caller == 0) {
+        // What a program had in the processor's registers, a key or a line of text, the
+        // kernel keeps until somebody has taken note of the program's end. That falls to the
+        // first program, when the parent has ended too. It gets a moment for it, and then
+        // stands still, so that it starts nothing again of what is ended here.
+        while (end_programs(began).uncollected > 0 && now() - started < 1.5) nap(10);
+        if (g_init >= 0 && write(g_init, "1", 1) < 0) { /* then it is ended again below */ }
+    }
     empty_memory_file_systems();
-    while (end_programs() > 0 && now() - started < 4) nap(20);
+    while (end_programs().running > 0 && now() - started < 4) nap(20);
     empty_memory_file_systems();                    // what they wrote with their last breath
     const pid_t disks = fork();
     if (disks == 0) {

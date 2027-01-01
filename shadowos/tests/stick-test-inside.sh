@@ -13,6 +13,7 @@ patience=$(cat "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.stick-test.patie
 user=shadow id=$(id -u shadow) here=/run/stick-test
 mkdir -p "$here"; chmod 755 "$here"
 mkfifo -m 666 "$here/never"
+gunzip < "${CREDENTIALS_DIRECTORY:-/nonexistent}/shadowos.stick-test.holds" > "$here/holds" && chmod 755 "$here/holds"
 
 within() {
     local limit=$(( $1 * patience )) start=$SECONDS
@@ -50,6 +51,7 @@ as "$user" 'many home > "$HOME/a letter.txt"; chmod 400 "$HOME/a letter.txt"'
 as "$user" 'many temporary > /tmp/letter'
 as "$user" 'many shared > /dev/shm/letter'
 as "$user" 'm=$(mark program); for i in {1..12}; do m=$m$m; done; exec 3<> /run/stick-test/never; read -r -u 3 x; echo ${#m}' &
+as "$user" 'mark registers | /run/stick-test/holds' &
 as "$user" 'many clipboard | wl-copy' || echo "note: nothing could be copied to the clipboard"
 # A program that has been swapped out, to the swap that is itself in memory. Each piece of
 # it is different, so that there is nothing to gain from compressing it.
