@@ -17,7 +17,7 @@ pkgbase=linux-hardened
 pkgname=(linux-hardened linux-hardened-headers)
 # Raise this with every change to this directory. It is the last number of the version
 # and of what `uname -r` says. A new version of Linux needs no change here.
-_revision=1
+_revision=2
 # Linux and the hardening patches, as Arch counts them: 7.3.11.hardened1
 _upstream=${SHADOWOS_KERNEL:?see build-kernel.sh}
 _version=${_upstream%.hardened*}
@@ -107,7 +107,7 @@ package_linux-hardened() {
     install=linux-hardened.install
     depends=(coreutils initramfs kmod)
     optdepends=(
-        'linux-hardened-headers: to build modules'
+        'linux-hardened-headers: what programs read that look into the running kernel'
         'linux-firmware: firmware some devices need'
         'wireless-regdb: the Wi-Fi channels allowed in each country'
     )
@@ -124,7 +124,7 @@ package_linux-hardened() {
 }
 
 package_linux-hardened-headers() {
-    pkgdesc="Headers and scripts to build modules for ShadowOS's kernel"
+    pkgdesc="Headers of ShadowOS's kernel, which loads no modules but its own"
     depends=(clang glibc libelf lld llvm openssl pahole xxhash zlib zstd)
     provides=(LINUX-HEADERS)
 

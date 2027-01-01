@@ -32,8 +32,16 @@ CONFIG_PAGE_TABLE_CHECK_ENFORCED=y
 CONFIG_INTEL_IOMMU_DEFAULT_ON=y
 # The lock on the running kernel (lockdown=) works from the first moment.
 CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
-# A module has to be made for this very kernel.
+# A module has to be made for this very kernel, and signed with the key that was made for
+# it and destroyed after the build. Without this, whoever becomes root becomes the kernel.
 # CONFIG_MODULE_FORCE_LOAD is not set
+CONFIG_MODULE_SIG_FORCE=y
+# 32-bit programs, which are a second way into most of the kernel, are refused unless it
+# is started with ia32_emulation=1. Nothing in ShadowOS is one.
+CONFIG_IA32_EMULATION_DEFAULT_DISABLED=y
+# Nobody writes into memory of another program that the program itself cannot write to,
+# not even a debugger through /proc/<pid>/mem.
+CONFIG_PROC_MEM_NO_FORCE=y
 # The firmware's own tables are the ones used, not replacements from the boot image.
 # CONFIG_ACPI_TABLE_UPGRADE is not set
 # Opening a terminal cannot load a driver.
@@ -50,6 +58,8 @@ CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 # CONFIG_CRYPTO_USER_API_SKCIPHER is not set
 # CONFIG_CRYPTO_USER_API_RNG is not set
 # CONFIG_CRYPTO_USER_API_AEAD is not set
+# And what tells programs which encryption there is.
+# CONFIG_CRYPTO_USER is not set
 # Registers of the processor, open to root.
 # CONFIG_X86_MSR is not set
 # Intel's enclaves: code the owner of the machine cannot look into.
@@ -97,9 +107,80 @@ CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 # CONFIG_VSOCKETS is not set
 # NFC. Tools for it talk to the reader themselves, and this gets in their way.
 # CONFIG_NFC is not set
-# VPNs other than WireGuard and OpenVPN.
+# VPNs other than WireGuard, OpenVPN and IPsec with ESP, which is what IKEv2 uses.
 # CONFIG_L2TP is not set
 # CONFIG_PPTP is not set
+# CONFIG_NET_KEY is not set
+# CONFIG_INET_AH is not set
+# CONFIG_INET_IPCOMP is not set
+# CONFIG_INET6_AH is not set
+# CONFIG_INET6_IPCOMP is not set
+# CONFIG_IPV6_MIP6 is not set
+# CONFIG_NET_IPVTI is not set
+# CONFIG_IPV6_VTI is not set
+# Networks inside other networks, and several cards as one: for servers and routers.
+# CONFIG_NET_IPIP is not set
+# CONFIG_NET_IPGRE_DEMUX is not set
+# CONFIG_NET_FOU is not set
+# CONFIG_IPV6_SIT is not set
+# CONFIG_IPV6_TUNNEL is not set
+# CONFIG_IPV6_GRE is not set
+# CONFIG_VXLAN is not set
+# CONFIG_GENEVE is not set
+# CONFIG_MACSEC is not set
+# CONFIG_IPVLAN is not set
+# CONFIG_NET_VRF is not set
+# CONFIG_BONDING is not set
+# CONFIG_NET_TEAM is not set
+# CONFIG_EQUALIZER is not set
+# CONFIG_IFB is not set
+# Made-up network cards for testing Linux itself.
+# CONFIG_NETDEVSIM is not set
+# The language mainframes spoke, and with it a kind of socket any program can ask for.
+# CONFIG_LLC2 is not set
+# Disks, USB devices and file systems of another computer. For a virtual machine and its
+# host there is virtiofs.
+# CONFIG_BLK_DEV_NBD is not set
+# CONFIG_USBIP_CORE is not set
+# CONFIG_NET_9P is not set
+# Sharing out a line between customers. Left are what every network card uses here
+# (fq_codel), fq and cake, and netem, which makes a bad line for testing.
+# CONFIG_NET_CLS_BASIC is not set
+# CONFIG_NET_CLS_ROUTE4 is not set
+# CONFIG_NET_CLS_FW is not set
+# CONFIG_NET_CLS_U32 is not set
+# CONFIG_NET_CLS_FLOW is not set
+# CONFIG_NET_CLS_CGROUP is not set
+# CONFIG_NET_CLS_BPF is not set
+# CONFIG_NET_CLS_FLOWER is not set
+# CONFIG_NET_CLS_MATCHALL is not set
+# CONFIG_NET_CLS_ACT is not set
+# CONFIG_NET_EMATCH is not set
+# CONFIG_NET_SCH_HTB is not set
+# CONFIG_NET_SCH_HFSC is not set
+# CONFIG_NET_SCH_PRIO is not set
+# CONFIG_NET_SCH_MULTIQ is not set
+# CONFIG_NET_SCH_RED is not set
+# CONFIG_NET_SCH_SFB is not set
+# CONFIG_NET_SCH_SFQ is not set
+# CONFIG_NET_SCH_TEQL is not set
+# CONFIG_NET_SCH_TBF is not set
+# CONFIG_NET_SCH_CBS is not set
+# CONFIG_NET_SCH_ETF is not set
+# CONFIG_NET_SCH_TAPRIO is not set
+# CONFIG_NET_SCH_GRED is not set
+# CONFIG_NET_SCH_DRR is not set
+# CONFIG_NET_SCH_MQPRIO is not set
+# CONFIG_NET_SCH_SKBPRIO is not set
+# CONFIG_NET_SCH_CHOKE is not set
+# CONFIG_NET_SCH_QFQ is not set
+# CONFIG_NET_SCH_CODEL is not set
+# CONFIG_NET_SCH_HHF is not set
+# CONFIG_NET_SCH_PIE is not set
+# CONFIG_NET_SCH_PLUG is not set
+# CONFIG_NET_SCH_ETS is not set
+# CONFIG_NET_SCH_BPF is not set
+# CONFIG_NET_SCH_DUALPI2 is not set
 # Encryption and load balancing for servers, and signatures between routers.
 # CONFIG_TLS is not set
 # CONFIG_IP_VS is not set
@@ -155,11 +236,15 @@ CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 # CONFIG_CODA_FS is not set
 # CONFIG_AFS_FS is not set
 # CONFIG_VBOXSF_FS is not set
+# One of the two drivers for NTFS. The other, ntfs3, is the one that mounts these disks.
+# CONFIG_NTFS_FS is not set
 # File servers inside the kernel, open to the network.
 # CONFIG_NFSD is not set
 # CONFIG_SMB_SERVER is not set
 # CONFIG_TARGET_CORE is not set
-# Storage networks, floppy disks and flash chips.
+# Storage networks, tapes, floppy disks and flash chips.
+# CONFIG_CHR_DEV_ST is not set
+# CONFIG_CHR_DEV_SCH is not set
 # CONFIG_SCSI_FC_ATTRS is not set
 # CONFIG_SCSI_ISCSI_ATTRS is not set
 # CONFIG_ISCSI_TCP is not set
@@ -210,6 +295,12 @@ CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 # CONFIG_BATTERY_DS2780 is not set
 # CONFIG_BATTERY_DS2781 is not set
 # CONFIG_MOST is not set
+# CONFIG_ADIS16203 is not set
+# CONFIG_AD7816 is not set
+# CONFIG_ADT7316 is not set
+# CONFIG_AD9832 is not set
+# CONFIG_AD9834 is not set
+# CONFIG_AD5933 is not set
 # CONFIG_FPGA is not set
 # CONFIG_COUNTER is not set
 # CONFIG_NTB is not set
@@ -217,6 +308,8 @@ CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 # CONFIG_IPMI_HANDLER is not set
 # CONFIG_PMBUS is not set
 # CONFIG_X86_CPU_RESCTRL is not set
+# Sound the way Linux did it until 2002.
+# CONFIG_SND_OSSEMUL is not set
 # AI processors. The local AI uses the graphics card or the processor.
 # CONFIG_DRM_ACCEL is not set
 # Running under Xen. Other virtual machines stay.

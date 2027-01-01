@@ -42,8 +42,8 @@ A local AI model is the one place where this is your call rather than the image'
 
 ShadowOS starts its own kernel. It is Linux with the hardening patches of [linux-hardened](https://github.com/anthraxx/linux-hardened), like the kernel Arch offers under that name, and different from it in three ways:
 
-- **Less in it.** Over 1100 of Arch's 6200 parts are gone: networks for cars, clusters and telephone exchanges, server hardware, file systems of old computers, FireWire, television. Most of these load by themselves when a program asks for them or somebody plugs something in, so code nobody uses still is a way in. One of them, the kernel's encryption for ordinary programs, has given any user root more than once.
-- **More protection.** Every jump through a pointer is checked before it is made (control-flow integrity), registers are cleared when a function ends, access past the end of an array stops, and devices reach only the memory they were given on Intel computers too.
+- **Less in it.** Over 1400 of Arch's 6400 parts are gone: networks for cars, clusters, routers and telephone exchanges, server hardware, file systems of old computers, FireWire, television. Most of these load by themselves when a program asks for them or somebody plugs something in, so code nobody uses still is a way in. One of them, the kernel's encryption for ordinary programs, has given any user root more than once.
+- **More protection.** Every jump through a pointer is checked before it is made (control-flow integrity), registers are cleared when a function ends, access past the end of an array stops, and devices reach only the memory they were given on Intel computers too. It loads the modules it was built with and no others, so that somebody who has become root cannot put code of their own into the kernel. 32-bit programs, which are a second way into most of it, are refused.
 - **Patches of our own.** The first closes a leak: Linux begins every connection with a number made from the clock, and whoever can reach an open port can recognise a computer by how that clock drifts, whatever address it has. Ours begins with a random one. The second closes a hole in the hardening itself: the switch that keeps ordinary programs from making namespaces, where many attacks start, could be turned by a service that runs as root and has had its rights taken away.
 
 The complete list, with a reason for every line, is [`packaging/arch/linux-hardened/config.shadowos`](../packaging/arch/linux-hardened/config.shadowos).
@@ -55,7 +55,10 @@ What does not work with it:
 - **NVIDIA's own driver**, which holds code the checks cannot vouch for. The driver ShadowOS comes with, nouveau, is part of the kernel and not affected.
 - Television and radio sticks as such (radio tools that talk to the stick themselves work, and better), infrared remote controls, FireWire, PC cards, floppy disks, and NFC readers through the kernel.
 - Disks in the format of a Mac (HFS+), and video DVDs and Blu-rays that have only UDF on them.
-- VPNs of the kinds L2TP and PPTP. WireGuard and OpenVPN work.
+- VPNs of the kinds L2TP and PPTP. WireGuard, OpenVPN and IKEv2 work.
+- Drivers that are not part of Linux, like those VirtualBox needs to run its machines. Virtual machines under QEMU need none.
+- 32-bit programs, such as Steam. Started with the setting `ia32_emulation=1` the kernel runs them: for one start, press `e` in the boot menu and add it to the end of the line that begins with `linux`. For good, add it to `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub` and run `sudo grub-mkconfig -o /boot/grub/grub.cfg`, or with Secure Boot on, to `/etc/kernel/cmdline`, and run `sudo shadowos-secureboot sign`.
+- Bonding network cards, VXLAN and GRE tunnels, shaping traffic with `tc`, and tape drives.
 
 For any of these there is Arch's kernel, called `linux` in the boot menu.
 
