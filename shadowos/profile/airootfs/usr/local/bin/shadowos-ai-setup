@@ -240,6 +240,10 @@ is_here() {
     jq -e --arg name "$name" 'any(.models[]?; .name == $name)' <<< "$have" > /dev/null
 }
 
+# sudo started this anew, so what Ollama found has to be asked again.
+no_card=no
+ask_ollama && [[ -z $card ]] && no_card=yes
+
 # try <model>: one real question, what it says, how fast, and on what.
 try() {
     local reply said words share
@@ -252,6 +256,9 @@ try() {
     words=$(jq -r '((.eval_count // 0) / ((.eval_duration // 1) / 1e9) / 1.3) | if . < 10 then . * 10 | round / 10 else round end' <<< "$reply")
     share=$(curl -fsS -m 5 "$API/api/ps" 2> /dev/null \
         | jq -r --arg m "$1" 'first(.models[]? | select(.name == $m or .name == $m + ":latest")) | (.size_vram / .size * 100) | round')
+    # On a processor with AMX, in servers from Intel, Ollama takes some of the PC's own memory
+    # for a graphics card's.
+    [[ $no_card == no ]] || share=0
     echo "  Asked what a firewall does, it says: $said"
     case ${share:-0} in
         0)   echo "  About $words words a second, on the processor." ;;
