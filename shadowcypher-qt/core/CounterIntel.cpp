@@ -32,6 +32,17 @@ QStringList parseResolvConf(const QByteArray& text) {
     return out;
 }
 
+bool resolverIsLocalOnly(const QStringList& servers) {
+    if (servers.isEmpty()) return false;
+    for (QString server : servers) {
+        const int scope = server.indexOf(QLatin1Char('%'));
+        if (scope >= 0) server.truncate(scope);
+        if (server == QLatin1String("127.0.0.53") || server == QLatin1String("127.0.0.54")) return false;
+        if (!QHostAddress(server).isLoopback()) return false;
+    }
+    return true;
+}
+
 QStringList parseResolvectlDns(const QByteArray& text) {
     QStringList out;
     for (const QString& line : QString::fromUtf8(text).split(QLatin1Char('\n'))) {

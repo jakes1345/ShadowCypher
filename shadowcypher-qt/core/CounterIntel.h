@@ -19,6 +19,12 @@ bool isLocalResolver(const QString& address);
 // The nameserver lines of a resolv.conf.
 QStringList parseResolvConf(const QByteArray& text);
 
+// True when DNS can't leave this machine unencrypted by itself: there is at least
+// one server and every one is a loopback resolver of our own (Tor's DNSPort,
+// dnscrypt-proxy). systemd-resolved's stub (127.0.0.53/54) doesn't count: it
+// forwards to the network's servers.
+bool resolverIsLocalOnly(const QStringList& servers);
+
 // The servers `resolvectl dns` prints, from every line ("Global: 1.1.1.1",
 // "Link 2 (eth0): 192.168.1.1 fe80::1%2"). A "#name" suffix (DNS over TLS)
 // is dropped.

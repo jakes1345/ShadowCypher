@@ -791,7 +791,7 @@ CiCheck Daemon::checkArpSpoofing() {
 
 CiCheck Daemon::checkPromiscuous() {
 #ifndef Q_OS_WIN
-    QStringList promiscIfaces, bridgePorts;
+    QStringList promiscIfaces, bridgePorts, physicalBridgePorts;
     const QDir sysnet(QStringLiteral("/sys/class/net"));
     const QStringList ifaces = sysnet.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System);
     int read = 0;
@@ -803,11 +803,20 @@ CiCheck Daemon::checkPromiscuous() {
         bool ok = false;
         const ulong v = flags.toULong(&ok, 16);
         if (!ok || !(v & 0x100)) continue;  // IFF_PROMISC
-        // The kernel puts every port of a bridge (Docker, libvirt, a LAN bridge) and
-        // veth pairs into promiscuous mode itself; that isn't someone sniffing.
-        if (QFileInfo::exists(QStringLiteral("/sys/class/net/") + iface + QStringLiteral("/brport"))
-            || iface.startsWith(QStringLiteral("veth"))) {
+        // The kernel puts every port of a bridge into promiscuous mode itself. For a
+        // virtual port (Docker's and libvirt's veth and tap devices) that isn't
+        // someone sniffing. A physical card is still reported: being a bridge port
+        // explains its flag, but the bridge could have been made to sniff.
+        const QString sys = QStringLiteral("/sys/class/net/") + iface;
+        const bool bridgePort = QFileInfo::exists(sys + QStringLiteral("/brport"));
+        const bool physical   = QFileInfo::exists(sys + QStringLiteral("/device"));
+        if (bridgePort && !physical) {
             bridgePorts.append(iface);
+            continue;
+        }
+        if (bridgePort) {
+            const QString master = QFileInfo(sys + QStringLiteral("/master")).symLinkTarget().section(QLatin1Char('/'), -1);
+            physicalBridgePorts.append(master.isEmpty() ? iface : iface + QStringLiteral(" (bridge ") + master + QLatin1Char(')'));
             continue;
         }
         promiscIfaces.append(iface);
@@ -817,6 +826,11 @@ CiCheck Daemon::checkPromiscuous() {
     if (!promiscIfaces.isEmpty())
         return {QStringLiteral("alert"),
                 QStringLiteral("Promiscuous interfaces: ") + promiscIfaces.join(QStringLiteral(", "))};
+    if (!physicalBridgePorts.isEmpty())
+        return {QStringLiteral("warning"),
+                QStringLiteral("Network cards in promiscuous mode because they are bridge ports: ")
+                    + physicalBridgePorts.join(QStringLiteral(", "))
+                    + QStringLiteral(". Normal if you set up that bridge (for VMs); if you didn't, find out what did.")};
     if (!bridgePorts.isEmpty())
         return {QStringLiteral("ok"),
                 QStringLiteral("Only bridge ports are promiscuous (normal for Docker and VMs): ")
@@ -1011,21 +1025,12 @@ QJsonValue Daemon::handleGhostStatus() {
         if (m.hasMatch()) mac = m.captured(1);
     }
 
-    // DNS can't leak while the kill-switch is armed (only Tor gets out), or with
-    // a local resolver of our own such as ShadowOS's dnscrypt-proxy. systemd-resolved's
-    // stub at 127.0.0.53 doesn't count: it forwards to the network's DNS servers.
-    dnsLocked = killSwitch;
-    if (!dnsLocked) {
+    // Locked only when every nameserver is a loopback resolver of our own (not
+    // systemd-resolved's stub, which forwards to the network's servers).
+    {
         QFile resolv(QStringLiteral("/etc/resolv.conf"));
-        if (resolv.open(QIODevice::ReadOnly)) {
-            static const QRegularExpression loopback(
-                QStringLiteral("^\\s*nameserver\\s+(127\\.\\S+|::1)\\s*$"),
-                QRegularExpression::MultilineOption);
-            auto it = loopback.globalMatch(QString::fromUtf8(resolv.readAll()));
-            while (it.hasNext()) {
-                if (it.next().captured(1) != QStringLiteral("127.0.0.53")) { dnsLocked = true; break; }
-            }
-        }
+        if (resolv.open(QIODevice::ReadOnly))
+            dnsLocked = shadow::resolverIsLocalOnly(shadow::parseResolvConf(resolv.readAll()));
     }
 #endif
 
@@ -1106,12 +1111,20 @@ void Daemon::addIncident(const QString& deviceIp, const QString& type,
 }
 
 void Daemon::reconcileDevices(const QJsonArray& fresh) {
-    // Build map of current IPs
+    // Every address each device had last scan. A device is one row per MAC with
+    // all its addresses, so a MAC taking over any of them (the router's IPv4 while
+    // the router row shows another) has to be compared address by address.
+    auto addressesOf = [](const QJsonObject& d) {
+        QStringList out;
+        for (const QJsonValue& a : d.value(QStringLiteral("addresses")).toArray()) out.append(a.toString());
+        if (out.isEmpty()) out.append(d.value(QStringLiteral("ip")).toString());   // state from older versions
+        return out;
+    };
     QMap<QString, QString> oldIpToMac;
     for (const QJsonValue& v : m_devices) {
         const QJsonObject d = v.toObject();
-        oldIpToMac[d.value(QStringLiteral("ip")).toString()] =
-            d.value(QStringLiteral("mac")).toString();
+        for (const QString& addr : addressesOf(d))
+            oldIpToMac[addr] = d.value(QStringLiteral("mac")).toString();
     }
 
     // The first scan only learns what is already there: reporting every device
@@ -1132,13 +1145,15 @@ void Daemon::reconcileDevices(const QJsonArray& fresh) {
                         QStringLiteral("New device appeared: ") + ip + QStringLiteral(" (") + mac + QStringLiteral(")"),
                         QStringLiteral("low"));
         }
-        const QString oldMac = oldIpToMac.value(ip);
-        if (!oldMac.isEmpty() && !mac.isEmpty() && oldMac != mac) {
-            // MAC changed on same IP — possible ARP spoof
-            addIncident(ip, QStringLiteral("arp_change"),
-                        QStringLiteral("MAC changed on ") + ip + QStringLiteral(": ") +
-                        oldMac + QStringLiteral(" → ") + mac,
-                        QStringLiteral("high"));
+        for (const QString& addr : addressesOf(d)) {
+            const QString oldMac = oldIpToMac.value(addr);
+            if (!oldMac.isEmpty() && !mac.isEmpty() && oldMac != mac) {
+                // MAC changed on same IP — possible ARP spoof
+                addIncident(addr, QStringLiteral("arp_change"),
+                            QStringLiteral("MAC changed on ") + addr + QStringLiteral(": ") +
+                            oldMac + QStringLiteral(" → ") + mac,
+                            QStringLiteral("high"));
+            }
         }
     }
 }

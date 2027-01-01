@@ -1,5 +1,6 @@
 #include "GhostPage.h"
 #include "../theme.h"
+#include "CounterIntel.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -499,13 +500,13 @@ void GhostPage::checkViaProcess()
         "awk '{for (i = 1; i < NF; i++) if ($i == \"link/ether\") print $(i + 1)}' || echo 'unknown'"
     });
 
-    // ── 4. DNS lock: check /etc/resolv.conf for 127.x nameserver ──
+    // ── 4. DNS lock: every nameserver in /etc/resolv.conf must be our own loopback resolver ──
     m_dnsProc = new QProcess(this);
     connect(m_dnsProc,
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &GhostPage::onDnsCheckFinished);
     m_dnsProc->start("sh", {"-c",
-        "grep -E '^nameserver[[:space:]]+(127\\.|::1)' /etc/resolv.conf 2>/dev/null | head -1"
+        "cat /etc/resolv.conf 2>/dev/null"
     });
 }
 
@@ -591,11 +592,8 @@ void GhostPage::onDnsCheckFinished(int exitCode, QProcess::ExitStatus)
     if (!m_dnsProc) return;
 
     QString out = m_dnsProc->readAllStandardOutput().trimmed();
-    // grep exits 0 and outputs the line if a loopback nameserver was found.
-    // systemd-resolved's stub (127.0.0.53) forwards to the network's DNS, so it
-    // doesn't count; with the kill-switch armed only Tor gets out, so DNS can't leak.
-    bool locked = PrivacyHelper::killSwitchActive()
-               || ((exitCode == 0) && !out.isEmpty() && !out.contains("127.0.0.53"));
+    // Same rule as the daemon: every nameserver a loopback resolver of our own.
+    bool locked = (exitCode == 0) && shadow::resolverIsLocalOnly(shadow::parseResolvConf(out.toUtf8()));
 
     m_dnsDot->setText(dotHtml(locked ? Theme::SUCCESS : Theme::CRITICAL));
     m_dnsDot->setTextFormat(Qt::RichText);
