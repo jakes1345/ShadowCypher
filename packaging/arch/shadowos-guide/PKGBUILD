@@ -1,0 +1,30 @@
+# Maintainer: ShadowCypher <admin@shadowcypher.site>
+# The window that shows somebody new how to use ShadowOS (Qt6 C++), built from
+# shadowos/guide/ in this checkout. shadowos-welcome, in shadowos-tools, starts it.
+pkgname=shadowos-guide
+pkgver=1.0.0
+pkgrel=${SHADOWOS_PKGREL:-1}   # set by build-repo.sh; see "Versions" in README.md
+pkgdesc="ShadowOS guide — shows somebody new how to use the desktop, the first time it starts"
+arch=('x86_64')
+url="https://shadowcypher.site"
+license=('MIT')
+depends=(
+    'qt6-base'
+    'qt6-wayland'       # it is a Wayland window
+)
+makedepends=('cmake' 'ninja')
+options=('!debug')
+source=()
+
+build() {
+    cmake -S "$startdir/../../../shadowos/guide" -B "$srcdir/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DBUILD_TESTING=OFF \
+        -Wno-dev
+    cmake --build "$srcdir/build"
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

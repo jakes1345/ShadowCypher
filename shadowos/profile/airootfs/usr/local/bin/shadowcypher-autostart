@@ -12,7 +12,7 @@ log() { echo "[$(date -Iseconds)] $*" >>"$LOG_FILE"; }
 
 # Never hijack login — only launch when the operator explicitly asks (SUPER+S / Waybar).
 if [[ "${SHADOWCYPHER_MANUAL:-0}" != "1" && "${1:-}" != "--manual" ]]; then
-    log "Blocked automatic ShadowCypher launch (use SUPER+S or Waybar icon)"
+    log "Blocked automatic ShadowCypher launch (use Windows + S or Waybar icon)"
     exit 0
 fi
 

@@ -92,7 +92,7 @@ if [[ -o interactive && -z "$SHADOWOS_GREETED" && -z "$TMUX" ]]; then
             privacy) c=$'\e[38;2;244;162;97m' ;;
             ghost)   c=$'\e[38;2;230;57;70m' ;;
         esac
-        print -P "%F{#00E0A4}%B ShadowOS%b%f  %F{#484F58}·%f  mode ${c}${m}"$'\e[0m'"  %F{#484F58}·  SUPER+M to switch · F1 for help%f"
+        print -P "%F{#00E0A4}%B ShadowOS%b%f  %F{#484F58}·%f  mode ${c}${m}"$'\e[0m'"  %F{#484F58}·  Windows + M to switch · Windows + F1 for help%f"
     }
 fi
 

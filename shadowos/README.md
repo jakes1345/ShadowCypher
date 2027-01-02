@@ -103,6 +103,7 @@ shadowos/
 │   └── syslinux/                         BIOS boot
 ├── installer/                            the installer's window (Qt6); `shadowos-install-to-disk` does the work
 ├── sky/                                  the living background (Qt6); `shadowos-wallpaper` starts it
+├── guide/                                the guide that opens at the first login (Qt6); `shadowos-welcome` starts it
 ├── wipe/                                 wipes memory and switches off when the stick is pulled out, and at shutdown (C++)
 ├── branding/                             wallpaper sources and desktop mock-ups
 ├── build.sh                              native build: builds the packages, stages the profile, runs mkarchiso
@@ -171,12 +172,18 @@ This starts the ISO from a USB stick and leaves something to find in every place
 
 CI runs all three on every ISO it builds: the boot test from UEFI and from BIOS, the install test from UEFI with encryption and from BIOS without, the stick test both ways. An ISO that fails any of them is not uploaded. Beside it CI builds the first image that was made of packages, with the packages Arch had that day, installs it, and takes it through what such an installation has before it (`INSTALL_TEST_UPDATE` and `INSTALL_TEST_RELEASES`, `tests/install-test-update.sh`): `shadow-update` as it came with it, then over to ShadowOS's releases, on to the release under test, back with `shadow-update --undo`, a restart on the older kernel, and on again with `--redo`. After every step each package has to be the release's. The account has used its browser before that, and has to have ShadowOS's settings in it afterwards, and its own. The updated system then goes through all that the freshly installed one goes through. Before the build CI also runs `tests/release-test.sh`, which publishes small releases to a server of its own and moves a system through them, with lists and packages changed on the way. It runs `tests/dns-test.sh`, which starts the dnscrypt-proxy the ISO ships on the file the ISO ships, with no network and with one, and asks every resolver in the file for an answer. It also has openresolv, on the settings the ISO ships, take in a VPN tunnel's resolver and give it up again. It runs `tests/image-settings-test.sh`, in which an update meets settings that somebody edited, deleted or never had. It runs `tests/torbrowser-test.sh`, which has `shadow-torbrowser` download and install the current Tor Browser and then offers it the same release with a bit changed, signed by a stranger, with a second signature, and as an older one than is installed: none of those may be installed. And it runs `tests/fetch-packages-test.sh`, which has `fetch-packages.sh` fetch a small repository of the test's own through a mirror that drops connections: every package has to arrive, none twice, and with the mirror gone for good the script has to give up.
 
-The living background has tests of its own, which need no screen and no root. One of them makes a real connection and has the kernel report it. CI runs them on every push.
+The living background and the guide have tests of their own, which need no screen and no root. One of them makes a real connection and has the kernel report it; another holds the keys the guide names against the ones the desktop has. CI runs them on every push.
 
 ```bash
 cmake -S sky -B sky/_build -DBUILD_TESTING=ON
 cmake --build sky/_build
 ctest --test-dir sky/_build --output-on-failure
+```
+
+```bash
+cmake -S guide -B guide/_build -DBUILD_TESTING=ON
+cmake --build guide/_build
+ctest --test-dir guide/_build --output-on-failure
 ```
 
 ## Write to USB
@@ -248,7 +255,7 @@ Disk encryption is chosen in the installer and is on by default (see "Install to
 
 ## Modes
 
-`shadow-mode <name>` undoes the mode the machine is in and runs `/etc/shadowos/modes/<name>/apply.sh`. `Super+M` opens a Wofi picker, `Super+Shift+M` goes back to `normal`, and `Super+Shift+T` starts or stops the Tor service on its own. `Super+Shift+B` starts Tor Browser.
+`shadow-mode <name>` undoes the mode the machine is in and runs `/etc/shadowos/modes/<name>/apply.sh`. `Windows + M` opens a Wofi picker, `Windows + Shift + M` goes back to `normal`, and `Windows + Shift + T` starts or stops the Tor service on its own. `Windows + Shift + B` starts Tor Browser.
 
 | Mode | What it does |
 |---|---|
@@ -348,7 +355,7 @@ The policy is `/etc/usbguard/rules.conf`, and the daemon's settings are in `usbg
 
 ### Tor Browser
 
-`shadow-torbrowser` starts the Tor Project's own browser: `Super+Shift+B`, "Tor Browser" in the launcher, or the entry in `Super+I`. It is not in the image. The first start offers to download it (about 150 MB) and installs it only if the download carries a good signature by the Tor Browser Developers' key, `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290`, which ships in `/usr/share/shadowos/tor/`.
+`shadow-torbrowser` starts the Tor Project's own browser: `Windows + Shift + B`, "Tor Browser" in the launcher, or the entry in `Windows + I`. It is not in the image. The first start offers to download it (about 150 MB) and installs it only if the download carries a good signature by the Tor Browser Developers' key, `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290`, which ships in `/usr/share/shadowos/tor/`.
 
 | Command | What it does |
 |---|---|
@@ -377,7 +384,7 @@ A bridge is a way into the Tor network that is not on the public list of relays,
 | `sudo shadow-bridges builtin` | Uses the obfs4 bridges that ship with Tor Browser |
 | `sudo shadow-bridges use '<bridge line>' ...` | Uses bridges of your own. `use -` reads them from standard input, one per line. |
 | `sudo shadow-bridges off` | Connects to the Tor network directly again |
-| `shadow-bridges menu` | The same three choices in a menu ("Tor bridges" in `Super+I`); your own bridges are taken from the clipboard |
+| `shadow-bridges menu` | The same three choices in a menu ("Tor bridges" in `Windows + I`); your own bridges are taken from the clipboard |
 
 - **Where to get your own.** The built-in bridges are public, and a network that censors thoroughly blocks them too. Bridges from <https://bridges.torproject.org> (choose obfs4), or by mail to `bridges@torproject.org` from a Gmail or Riseup address, are handed out a few at a time for that reason. Get them before you need them: the site is itself blocked where Tor is.
 - **Set them before you switch the mode on.** Until bridges are set, the system's Tor connects to the public relays directly, and that first attempt is what shows a network that this machine uses Tor. Tor is not running in `normal` mode, and the setting holds in every mode, so on a network where Tor must not be seen: `sudo shadow-bridges use ...` first, `shadow-mode privacy` after.
@@ -433,6 +440,14 @@ A VPN does not make you anonymous. It moves what your internet provider could se
 sudo tests/shadow-vpn-test.sh
 ```
 
+## The guide
+
+At the first login a window opens that shows how to use ShadowOS: the keys, going online, the modes, and in the live session its password. Its buttons open the real thing. Once it has been closed it stays away; `Windows + F1`, the question mark in the bar or "Welcome guide" in the settings open it again. It is `shadowos-guide`, a window of its own that needs neither a terminal nor a graphics card. What it says when it cannot open is in the journal:
+
+```bash
+journalctl -t shadowos-welcome -t shadowos-guide
+```
+
 ## The living background
 
 The desktop's background is not a picture of something else. It is `shadowos-sky`, which draws what this machine is connected to while it happens, as a night over still water:
@@ -460,7 +475,7 @@ shadowos-wallpaper still     # off: an ordinary still picture
 shadowos-wallpaper status    # which is chosen, and what is drawing now
 ```
 
-`Super+W` turns it off, and on again as it was. The choice is kept in `~/.config/shadowos/wallpaper` and holds for every session after.
+`Windows + W` turns it off, and on again as it was. The choice is kept in `~/.config/shadowos/wallpaper` and holds for every session after.
 
 It also steps back without being asked:
 
@@ -525,7 +540,7 @@ AI is off until you want it. `shadowos-ai-setup` (or a yes to the last question 
 
 - The setup asks Ollama itself which cards it can work with and how much memory they have, and leaves 1 GB of a card to the desktop. Cards from AMD, Intel and NVIDIA are used through the open Vulkan drivers on the image. Graphics that are part of the processor have no memory of their own, so there the processor does the work, with a smaller model.
 - When the model is there, the setup asks it a question and tells you what it said, how fast, and whether it ran on the card.
-- `Super + Space` asks the model something, and the AI page in ShadowCypher uses it too. If you have several, the one you downloaded last answers.
+- `Windows + Space` asks the model something, and the AI page in ShadowCypher uses it too. If you have several, the one you downloaded last answers.
 - `shadowos-ai-setup --show` only looks. `shadowos-ai-setup NAME` downloads a model you name, from `ollama.com/library` or, as `hf.co/<who>/<model>`, from Hugging Face.
 - `shadowos-ai-setup --off` switches AI off again, and `--remove` deletes the models as well.
 
@@ -537,7 +552,7 @@ What you ask stays on the machine: the model runs on it, and Ollama listens on `
 
 ## Live session login
 
-The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is made up at every start, so nobody else with a copy of the same ISO knows it. The welcome guide shows it, and the settings (`Super+I`) and `/etc/shadowos/live-password` again later; `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
+The live user is `shadow`, and the live session logs it in by itself, again after a logout. Its password is made up at every start, so nobody else with a copy of the same ISO knows it. The welcome guide shows it, and the settings (`Windows + I`) and `/etc/shadowos/live-password` again later; `sudo` and the screen lock ask for it. The root account is locked; use `sudo`. SSH is off by default and only accepts keys when you turn it on.
 
 ## Letting somebody help you
 

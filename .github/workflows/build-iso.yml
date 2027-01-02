@@ -303,6 +303,11 @@ jobs:
               bash /src/shadowos/tests/release-test.sh
             '
 
+      # Ghostty gives up where the graphics card cannot do what it needs, and says
+      # all went well. shadow-term has to notice and open the next terminal.
+      - name: Test that a terminal opens
+        run: bash shadowos/tests/term-test.sh
+
       # What stays in the profile reaches an installation in shadowos-base, whose
       # image-settings puts it in place at an update. This runs that program on
       # machines made up in a directory: what somebody edited or deleted has to stay
@@ -314,7 +319,7 @@ jobs:
             --volume "${{ github.workspace }}:/src:ro" \
             archlinux:latest \
             bash -e -c '
-              pacman -Syu --noconfirm --needed diffutils gawk dnscrypt-proxy tor
+              pacman -Syu --noconfirm --needed diffutils gawk dnscrypt-proxy tor fontconfig ttf-dejavu
               bash /src/shadowos/tests/image-settings-test.sh
             '
 

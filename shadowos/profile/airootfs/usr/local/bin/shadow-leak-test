@@ -55,7 +55,7 @@ if (( tor_mode )); then
     fi
 else
     note "Websites and your internet provider see your own address in this mode."
-    note "Through Tor: SUPER+M, and pick privacy or ghost."
+    note "Through Tor: Windows + M, and pick privacy or ghost."
 fi
 
 # ── What the other side sees ─────────────────────────────────────────────────

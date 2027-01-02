@@ -48,7 +48,7 @@ You're now in the **live system**, logged in as `shadow` without being asked.
 
 ### 4. Install to disk (optional)
 
-Open the launcher (**Super + D**) and pick **Install ShadowOS**, or run `shadowos-install` in a terminal. No network connection is needed: the installer puts the system you are running onto the disk.
+Open the launcher (**Windows + D**) and pick **Install ShadowOS**, or run `shadowos-install` in a terminal. No network connection is needed: the installer puts the system you are running onto the disk.
 
 It asks for four things:
 
@@ -94,7 +94,7 @@ This adds the `[shadowos]` repo to pacman and installs `shadowos-meta` which pul
 
 ## Default credentials
 
-The live system's user is `shadow`. Its password is made up at every start, and the welcome guide shows it. You need it for `sudo`, and to unlock the screen if it locks: write it down, or look it up again with `Super + I`, "Password of this live session". Root has no password and cannot log in.
+The live system's user is `shadow`. Its password is made up at every start, and the welcome guide shows it. You need it for `sudo`, and to unlock the screen if it locks: write it down, or look it up again with `Windows + I`, "Password of this live session". Root has no password and cannot log in.
 
 None of this reaches an installed system. The installer leaves the live account behind and creates the account you choose, with the password you choose.
 
@@ -110,7 +110,7 @@ shadow-mode gaming     # the CPU at full speed, the living background at rest
 shadow-mode normal     # daily driver (default)
 ```
 
-Or open the wofi picker: **Super + M**
+Or open the wofi picker: **Windows + M**
 
 ## Hardware
 
@@ -124,7 +124,7 @@ Or open the wofi picker: **Super + M**
 
 **The ISO does not start:** compare its SHA-256 again, try another USB stick, or pick "stock kernel (fallback)" in the boot menu.
 
-**No Wi-Fi:** `Super + I`, then "Wi-Fi & connections", or `nmtui` in a terminal. If no networks are listed, `nmcli device` says whether the adapter was found.
+**No Wi-Fi:** `Windows + I`, then "Wi-Fi & connections", or `nmtui` in a terminal. If no networks are listed, `nmcli device` says whether the adapter was found.
 
 **The screen stays black after login:** `Ctrl + Alt + F3` opens a text console. Log in there and run `shadowos-diag`: it writes the logs that say why into one file.
 

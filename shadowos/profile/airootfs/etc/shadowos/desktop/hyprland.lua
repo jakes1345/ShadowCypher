@@ -21,8 +21,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
     hl.exec_cmd("wl-paste --type text  --watch cliphist store")
     hl.exec_cmd("wl-paste --type image --watch cliphist store")
-    -- First-run welcome (stamps ~/.config/shadowos/welcome.stamp — no-op afterwards)
-    hl.exec_cmd("sleep 2 && /usr/local/bin/shadowos-welcome")
+    -- How to use ShadowOS, until somebody has closed it once
+    hl.exec_cmd("/usr/local/bin/shadowos-welcome")
     -- ShadowCypher is opt-in: SUPER+S or the Waybar icon — never a login takeover
 end)
 
@@ -131,6 +131,7 @@ hl.window_rule({ name = "float-nm-editor",    match = { class = "^(nm-connection
 hl.window_rule({ name = "float-swappy",       match = { class = "^(swappy)$" },                                 float = true })
 hl.window_rule({ name = "float-shadow-update", match = { title = "^(shadow-update.*)$" },                       float = true })
 hl.window_rule({ name = "float-installer",    match = { class = "^(shadowos-installer)$" },                   float = true })
+hl.window_rule({ name = "float-guide",        match = { class = "^(shadowos-guide)$" },                       float = true, center = true })
 hl.window_rule({ name = "suppress-maximize",  match = { class = ".*" }, suppress_event = "maximize" })
 
 -- === Keybinds ===
@@ -152,7 +153,7 @@ run(mod .. " + N",      "shadow-term -e btop")
 run(mod .. " + SPACE",  "/usr/local/bin/shadow-ai-overlay")
 run(mod .. " + I",      "/usr/local/bin/shadow-settings")
 run(mod .. " + S",      "env SHADOWCYPHER_MANUAL=1 /usr/local/bin/shadowcypher-autostart --manual")
-run(mod .. " + F1",     "/usr/local/bin/shadowos-tour")
+run(mod .. " + F1",     "/usr/local/bin/shadowos-welcome --again")
 -- The living background on and off: off is a still picture.
 run(mod .. " + W",      "/usr/local/bin/shadowos-wallpaper toggle")
 

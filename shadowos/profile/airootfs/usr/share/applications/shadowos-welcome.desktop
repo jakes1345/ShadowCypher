@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=ShadowOS Welcome Guide
-Comment=Learn keybinds, modes, and onboard your profile
+Comment=How to use ShadowOS: the keys, going online, the modes
 Exec=/usr/local/bin/shadowos-welcome --again
 Icon=help-about
 Terminal=false

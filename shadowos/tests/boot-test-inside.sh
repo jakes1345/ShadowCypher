@@ -397,6 +397,44 @@ holder=$!
 connected() { [[ -n $(ss -Htn state established dst 10.97.0.1) ]]; }
 within 20 connected
 
+# Somebody new: the guide opens by itself, in front of everything, and once it
+# has been closed it stays away until it is asked for.
+window()      { as_shadow hyprctl -i 0 clients 2> /dev/null | awk -v want="$1" '/^Window /{ f = "" } $1 == "floating:"{ f = $2 } $1 == "class:" && $2 == want{ print f; exit }'; }
+guide()       { [[ -n $(window shadowos-guide) ]]; }
+guide_gone()  { ! guide; }
+stamp=/home/shadow/.config/shadowos/welcome.stamp
+guide_said()  { journalctl -b -t shadowos-guide -t shadowos-welcome --no-pager -o cat -n 6 2>&1 | cut -c1-200; }
+if within 60 guide; then ok "the guide opens by itself"; else bad "the guide opens by itself" "$(guide_said)" "windows: $(as_shadow hyprctl -i 0 clients 2>&1 | grep class: | paste -sd" ")"; fi
+expect "as a window of its own, not one of the tiles"     "$(window shadowos-guide)" 1
+expect "and it is not taken for read while it is open"    "$([[ -e $stamp ]] && echo read)" ""
+as_shadow hyprctl -i 0 dispatch "hl.dsp.window.close()" > /dev/null 2>&1
+if within 20 guide_gone; then ok "it closes like any window"; else bad "it closes like any window" "$(guide_said)"; fi
+written() { [[ -e $stamp ]]; }
+within 10 written || true
+run as_shadow timeout 20 shadowos-welcome
+expect "the next start does without it"                   "$rc $(guide && echo open)" "0 "
+as_shadow hyprctl -i 0 dispatch "hl.dsp.exec_cmd([[$(sed -n 's/^run(mod .. " + F1", *"\(.*\)")$/\1/p' /home/shadow/.config/hypr/hyprland.lua)]])" > /dev/null 2>&1
+if within 30 guide; then ok "Windows + F1 opens it again"; else bad "Windows + F1 opens it again" "$(guide_said)"; fi
+pkill -u shadow -x shadowos-guide
+within 20 guide_gone || true
+
+# The font the icons of the bar are in. An image once had it and did not know:
+# every icon was a box with a number.
+says "the font with the icons is found"                    "$(as_shadow fc-match --format "%{family}" "JetBrainsMono Nerd Font")" "JetBrainsMono Nerd Font"
+expect "every directory of fonts is in the list"           "$(for d in /usr/share/fonts/*/; do compgen -G "$d*.[ot]t[fc]" > /dev/null && { as_shadow fc-list --format "%{file}\n" | grep -qF "$d" || echo "$d"; }; done)" ""
+
+# A graphics card that cannot do what Ghostty needs, which is what asking Mesa
+# for an old OpenGL makes of this one: Ghostty gives up, and foot has to open.
+opened=/run/user/$shadow_uid/opened-by
+as_shadow env MESA_GL_VERSION_OVERRIDE=3.0 shadow-term -e bash -c "ps -o comm= -p \$PPID > $opened" > /dev/null 2>&1 &
+there() { [[ -s $opened ]]; }
+within 60 there || true
+expect "where the first terminal cannot open, the second does" "$(cat "$opened" 2> /dev/null)" foot
+rm -f "$opened"
+run as_shadow timeout $(( 60 * patience )) shadow-term -e bash -c "ps -o comm= -p \$PPID > $opened"
+expect "and where it can, it is the first"                 "$(cat "$opened" 2> /dev/null)" ghostty
+rm -f "$opened"
+
 run as_shadow shadowos-sky --status --wait 2
 went "the kernel tells the live user what the machine is connected to"
 expect "it is watching"                                    "$(seen watching)" yes

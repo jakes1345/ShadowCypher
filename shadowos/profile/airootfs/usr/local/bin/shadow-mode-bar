@@ -42,5 +42,5 @@ if [[ $mode == privacy || $mode == ghost ]] && ! /usr/local/bin/shadow-mode chec
     desc="NOT PROTECTED: connections are leaving this machine without Tor.\\nThe Tor firewall is not loaded. Click and choose $mode to load it again."
 fi
 
-printf '{"text":"%s","alt":"%s","class":"%s","tooltip":"ShadowOS mode: %s\\n%s\\n\\nClick to switch  ·  SUPER+M"}\n' \
+printf '{"text":"%s","alt":"%s","class":"%s","tooltip":"ShadowOS mode: %s\\n%s\\n\\nClick to switch  ·  Windows + M"}\n' \
     "$text" "$mode" "${class:-mode-$mode}" "$mode" "$desc"

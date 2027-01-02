@@ -19,14 +19,14 @@
 #
 # Nothing outside a temporary directory is touched.
 #
-# Needs: awk, diffutils, dnscrypt-proxy, tor.
+# Needs: awk, diffutils, dnscrypt-proxy, fontconfig and two fonts, tor.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 program=$here/../../packaging/arch/shadowos-base/image-settings
 profile=$here/../profile/airootfs
 
-for tool in awk cmp dnscrypt-proxy tor; do
+for tool in awk cmp dnscrypt-proxy fc-list tor; do
     command -v "$tool" > /dev/null || { echo "Missing: $tool" >&2; exit 2; }
 done
 
@@ -320,6 +320,29 @@ unlink "$root/$cfg"
 unlink "$root/$prefs"
 update
 check "without ShadowOS's settings, LibreWolf's configuration is LibreWolf's" "$(has "$cfg")" "(nothing)"
+
+# ── The list of fonts ────────────────────────────────────────────────────────
+# As the image had it: made when one package of fonts was there, and with the
+# same date on every directory ever since.
+echo "The list of fonts"
+fonts=$root/usr/share/fonts
+mapfile -t font < <(fc-list --format "%{file}\n" | grep -E "[.](ttf|otf)$" | head -n 2)
+mkdir -p "$fonts"/{first,second} "$root/etc/fonts" "$root/var/cache/fontconfig"
+echo "<fontconfig><dir>/usr/share/fonts</dir><cachedir>/var/cache/fontconfig</cachedir></fontconfig>" > "$root/etc/fonts/fonts.conf"
+list() { FONTCONFIG_SYSROOT=$root fc-list --format "%{file}\n" | grep -oE "/(first|second)/" | sort | paste -sd" "; }
+cp "${font[0]}" "$fonts/first/"
+touch -d 2026-12-31 "$fonts" "$fonts"/*
+FONTCONFIG_SYSROOT=$root fc-cache -s
+cp "${font[1]}" "$fonts/second/"
+touch -d 2026-12-31 "$fonts" "$fonts"/*
+check "the machine does not know all its fonts"         "$(list)" "/first/"
+update
+check "after the update it does"                        "$(list)" "/first/ /second/"
+says  "and it says so"                                   "/var/cache/fontconfig"
+made=$(stat -c "%n %y" "$root"/var/cache/fontconfig/*)
+sleep 0.1
+update
+check "a list that is right is left alone"              "$(stat -c "%n %y" "$root"/var/cache/fontconfig/*)" "$made"
 
 # ── A machine that was not installed from the image ──────────────────────────
 echo "A machine that was not installed from the image"
