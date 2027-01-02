@@ -262,6 +262,26 @@ repackage() {
 }
 
 LISTED_BUT_GONE=75
+
+# A published package, checked against what the database says of it, and its signature
+# where it has one. Both end up in $published.
+fetch_published() { # <file> <checksum>
+    local rc=0
+    fetch "$PUBLISHED_URL/$1" "$published/$1" || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        echo "Could not download the published $1"
+        [[ $rc -eq 4 ]] && return "$LISTED_BUT_GONE"
+        return 1
+    fi
+    echo "$2  $published/$1" | sha256sum --check --quiet || {
+        echo "$1 at $PUBLISHED_URL is not the file its database lists"; return 1; }
+}
+fetch_published_signature() { # <file>
+    local rc=0
+    fetch "$PUBLISHED_URL/$1.sig" "$published/$1.sig" > /dev/null || rc=$?
+    [[ $rc -eq 0 || $rc -eq 4 ]] || { echo "Could not download the published $1.sig"; return 1; }
+}
+
 settle_against_published() {
     local index="$published/index.tsv" name cand cver pver pfile psum rel rc db
     : > "$index"; : > "$work/final.list"; : > "$work/versions.tsv"
@@ -331,18 +351,10 @@ settle_against_published() {
             return 1
         fi
 
-        rc=0; fetch "$PUBLISHED_URL/$pfile" "$published/$pfile" || rc=$?
-        if [[ $rc -ne 0 ]]; then
-            echo "Could not download the published $pfile"
-            [[ $rc -eq 4 ]] && return "$LISTED_BUT_GONE"
-            return 1
-        fi
-        echo "$psum  $published/$pfile" | sha256sum --check --quiet || {
-            echo "$pfile at $PUBLISHED_URL is not the file its database lists"; return 1; }
+        fetch_published "$pfile" "$psum" || return $?
 
         if [[ $(payload_digest "$cand") == "$(payload_digest "$published/$pfile")" ]]; then
-            rc=0; fetch "$PUBLISHED_URL/$pfile.sig" "$published/$pfile.sig" > /dev/null || rc=$?
-            [[ $rc -eq 0 || $rc -eq 4 ]] || { echo "Could not download the published $pfile.sig"; return 1; }
+            fetch_published_signature "$pfile" || return 1
             printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "$pver" "unchanged" >> "$work/versions.tsv"
             echo "$published/$pfile" >> "$work/final.list"
         else
@@ -359,11 +371,31 @@ settle_against_published() {
         fi
     done
 
-    # Those come with the version they are to have.
+    # Those come with the version they are to have. The kernel takes an hour or two to build,
+    # and the same one may have been published in the meantime, under the number it was to
+    # get there. Then that one is taken, with its headers, as it would have been had this
+    # build begun later. What a kernel was made from is among what it provides
+    # (build-kernel.sh); one that was made from something else is refused.
+    local made_from="" published_from=""
+    for cand in ${prebuilt[@]+"${prebuilt[@]}"}; do
+        made_from+=$(bsdtar -xOqf "$cand" .PKGINFO | sed -n 's/^provides = shadowos-kernel=//p') || return 1
+    done
+    if [[ -n $made_from && -n ${PUBLISHED_URL:-} ]]; then
+        published_from=$(bsdtar -xOf "$published/$db" --include='linux-hardened-[0-9]*/desc' 2> /dev/null | sed -n 's/^shadowos-kernel=//p') || true
+    fi
     for cand in ${prebuilt[@]+"${prebuilt[@]}"}; do
         name=$(bsdtar -xOqf "$cand" .PKGINFO | sed -n 's/^pkgname = //p') && cver=$(package_version "$cand") || return 1
-        pver=$(awk -F'\t' -v n="$name" '$1 == n {print $2}' "$index")
+        pver=""; pfile=""; psum=""
+        IFS=$'\t' read -r pver pfile psum < <(awk -F'\t' -v n="$name" '$1 == n {print $2 "\t" $3 "\t" $4}' "$index") || true
         if [[ -n $pver ]] && (( $(vercmp "$cver" "$pver") < 0 )); then
+            if [[ -n $made_from && $made_from == "$published_from" ]]; then
+                echo "$name: $pver, made from the same, was published while this one was being built"
+                fetch_published "$pfile" "$psum" || return $?
+                fetch_published_signature "$pfile" || return 1
+                printf '%s\t%s\t%s\t%s\n' "$name" "$pver" "$pver" "published meanwhile" >> "$work/versions.tsv"
+                echo "$published/$pfile" >> "$work/final.list"
+                continue
+            fi
             echo "$name: $pver is published, and this one is $cver. A version cannot go down."
             return 1
         fi
