@@ -141,6 +141,16 @@ bash "$HERE/stage-profile.sh" "$PROFILE" "$SYSTEM" "$STAGED" \
 # sure a copy left in a checkout does not get into the image.
 rm -rf "$STAGED/airootfs/opt/shadowcypher"
 
+# ── Tor Browser ───────────────────────────────────────────────────────────────
+# The one program on the image that is neither Arch's nor ShadowOS's: the Tor
+# Project's own build. A live system that had to download it would do so at every
+# start, through Tor. customize_airootfs.sh installs it once it has checked that
+# it is signed with the Tor Project's key, and removes the download.
+echo ">> Fetching Tor Browser"
+bash "$HERE/fetch-tor-browser.sh" "$WORK/tor-browser"
+install -d -m 700 "$STAGED/airootfs/root/tor-browser"
+cp "$WORK/tor-browser/tor-browser.tar.xz" "$WORK/tor-browser/tor-browser.tar.xz.asc" "$STAGED/airootfs/root/tor-browser/"
+
 # The GRUB theme, for the ISO's own boot menu. The installed system gets it
 # from shadowos-branding; the ISO's GRUB looks in the profile's grub directory.
 GRUB_THEME_SRC="$PROFILE/airootfs/usr/share/grub/themes/shadowos"

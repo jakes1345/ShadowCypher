@@ -285,9 +285,9 @@ ok "ShadowOS packages checked"
 #    of people who can put software on every ShadowOS machine.
 #  - Nothing reaches the image, or a machine running it, around pacman's
 #    signature check: no pip, no git clone, no key taken from a keyserver, no
-#    package installed from a URL, no app store added. (shadow-torbrowser
-#    downloads Tor Browser when asked to, and checks the Tor Project's
-#    signature on it itself.)
+#    package installed from a URL, no app store added. (Tor Browser is the one
+#    exception. shadow-torbrowser installs it, in the image and on a machine,
+#    and checks the Tor Project's signature on it itself.)
 #  - No account on the image trusts anybody's SSH key.
 echo "==> Checking where the image's software comes from..."
 SOURCES="$(dirname "$0")/profile/pacman.conf"
