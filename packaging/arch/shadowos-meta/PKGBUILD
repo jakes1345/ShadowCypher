@@ -41,6 +41,7 @@ depends=(
     'mako'
     'foot'
     'sddm'
+    'cage'      # shows the login screen, without root (shadowos-greeter)
     'ttf-jetbrains-mono-nerd'
 
     # Audio

@@ -16,11 +16,9 @@ CANON=/etc/shadowos/desktop
 FROM_ISO=0
 [[ -f "$CANON/hyprland.lua" ]] && FROM_ISO=1
 
-# Switch to VT1 before starting Hyprland so the display follows the Wayland session
-# instead of staying on SDDM's X greeter on VT2. Without this the user sees the
-# login screen looping even though Hyprland is running fine on VT1. That is the
-# ISO's SDDM setup; anywhere else the session stays on the VT it was started on.
-[[ "$FROM_ISO" -eq 1 ]] && { chvt 1 2>/dev/null || true; }
+# No switching of screens here (chvt): SDDM has already brought up the one this session
+# is on, and leaving it ends the session. SDDM has the kernel send this process a signal
+# for that (SIGRTMAX), which nothing here handles.
 
 # Detect VM / software-render environment once (shared by WLR_RENDERER + Hyprland tweaks)
 IS_VM=0

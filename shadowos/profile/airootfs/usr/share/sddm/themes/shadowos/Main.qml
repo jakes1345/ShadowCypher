@@ -13,6 +13,10 @@ Rectangle {
     property string panel: "#0d1117"
     // Set when a login is refused, cleared by the next key.
     property bool refused: false
+    // Nobody has touched anything for ten minutes. The next key or movement ends it.
+    property bool idle: false
+    function touched() { idle = false; idleTimer.restart() }
+    Timer { id: idleTimer; interval: 600000; running: true; onTriggered: root.idle = true }
 
     Image {
         anchors.fill: parent
@@ -60,16 +64,6 @@ Rectangle {
                 color: root.fg
                 font.pixelSize: 14
                 font.bold: true
-            }
-            Text {
-                text: "·"
-                color: root.muted
-                font.pixelSize: 14
-            }
-            Text {
-                text: "v0.3"
-                color: root.muted
-                font.pixelSize: 13
             }
         }
 
@@ -163,6 +157,8 @@ Rectangle {
                     inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                     KeyNavigation.tab: pwd
                     KeyNavigation.backtab: pwd
+                    Keys.priority: Keys.BeforeItem
+                    Keys.onPressed: function(event) { root.touched(); event.accepted = false }
                     onTextEdited: root.refused = false
                     onAccepted: pwd.forceActiveFocus()
                 }
@@ -200,6 +196,8 @@ Rectangle {
                     font.pixelSize: 14
                     KeyNavigation.tab: who
                     KeyNavigation.backtab: who
+                    Keys.priority: Keys.BeforeItem
+                    Keys.onPressed: function(event) { root.touched(); event.accepted = false }
                     onTextEdited: root.refused = false
                     onAccepted: {
                         // Find shadowos session index, fall back to 0
@@ -229,14 +227,18 @@ Rectangle {
         }
     }
 
-    Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 36
-        text: "Security  ·  Development  ·  Gaming"
-        color: "#484f58"
-        font.pixelSize: 11
-        font.letterSpacing: 1
+    // The screen goes dark when it is left alone. What is typed still goes where it went.
+    MouseArea {
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+        cursorShape: root.idle ? Qt.BlankCursor : Qt.ArrowCursor
+        onPositionChanged: root.touched()
+    }
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+        visible: root.idle
     }
 
     // The accounts there are to log in to, for the name to start with.

@@ -100,6 +100,8 @@ vulkan-swrast
 intel-media-driver
 libglvnd
 sddm
+# What the login screen is shown in, without root (shadowos-greeter)
+cage
 
 # Audio (PipeWire)
 pipewire

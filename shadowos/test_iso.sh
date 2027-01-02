@@ -191,6 +191,16 @@ done
 
 # ── 8. SDDM theme files ─────────────────────────────────────────────────────
 section "8. SDDM THEME"
+# As the user "sddm", in a program that shows one window and knows no keys. Otherwise SDDM starts an X
+# server for it, which runs as root.
+if grep -qx 'DisplayServer=wayland' "$AIRFS/etc/sddm.conf.d/shadowos.conf" \
+    && grep -qx 'CompositorCommand=shadowos-greeter' "$AIRFS/etc/sddm.conf.d/shadowos.conf" \
+    && [[ -x $AIRFS/usr/local/bin/shadowos-greeter ]] \
+    && grep -qx cage "$HERE/profile/packages.x86_64"; then
+  pass "the login screen does not run as root"
+else
+  fail "sddm.conf.d/shadowos.conf: the login screen is to run without root (DisplayServer=wayland, CompositorCommand=shadowos-greeter)"
+fi
 sddm="$AIRFS/usr/share/sddm/themes/shadowos"
 if [[ -d "$sddm" ]]; then
   for f in Main.qml metadata.desktop theme.conf; do
