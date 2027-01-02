@@ -51,7 +51,8 @@ ISO_BYTES=$(stat -c%s "$ISO")
 echo "${TEAL}[*]${NC} ISO: ${BOLD}$ISO${NC}  ($ISO_SIZE)"
 echo
 echo "${TEAL}[*]${NC} Removable block devices:"
-lsblk -d -o NAME,SIZE,MODEL,TRAN,RM | awk 'NR==1 || $5==1' | sed 's/^/      /'
+# RM comes first: a model name can have spaces in it, which moves the columns after it.
+lsblk -d -o RM,NAME,SIZE,TRAN,MODEL | awk 'NR==1 || $1==1' | sed 's/^/      /'
 echo
 
 read -rp "${BOLD}Target device${NC} (e.g. ${YELLOW}sdb${NC} — NOT a partition like sdb1): " TARGET
@@ -67,7 +68,8 @@ if [[ "$RM" != "1" ]]; then
     exit 1
 fi
 
-TARGET_SIZE_BYTES=$(blockdev --getsize64 "$TARGET_PATH" 2>/dev/null || echo 0)
+# lsblk and not blockdev, which needs root to read the size.
+TARGET_SIZE_BYTES=$(lsblk -bdno SIZE "$TARGET_PATH" | tr -d ' ')
 TARGET_SIZE=$(lsblk -dno SIZE "$TARGET_PATH" | tr -d ' ')
 
 if [[ "$TARGET_SIZE_BYTES" -lt "$ISO_BYTES" ]]; then
