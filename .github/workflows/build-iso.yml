@@ -353,7 +353,7 @@ jobs:
               # image is older than the repositories, and installing new
               # packages onto it without upgrading (pacman -Sy) fails as soon
               # as one of them needs a newer library than the image has.
-              pacman -Syu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+              pacman -Syu --noconfirm --needed archiso base-devel curl jq git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 
               # The image is made of the release from the job before, and of nothing
               # else.
@@ -559,7 +559,7 @@ jobs:
               # The Archive is one server, and pacman gives up everything when it
               # stalls on one file. A new try fetches only what is still missing.
               for try in 1 2 3 4 5; do
-                pacman -Syyuu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols && break
+                pacman -Syyuu --noconfirm --needed archiso base-devel curl jq git rsync grub cmake ninja make gcc pkgconf openssl qt6-base qt6-websockets qt6-wayland wayland wayland-protocols && break
                 (( try < 5 ))
                 sleep $(( 15 * try ))
               done

@@ -544,6 +544,14 @@ for bar in "$AIRFS/etc/skel/.config/waybar/config.jsonc" "$AIRFS/etc/shadowos/de
     && pass "the bar asks how to connect (${bar#"$AIRFS"})" || fail "the mode in the bar has to open the question how to connect: ${bar#"$AIRFS"}"
 done
 
+# ── 25d. Tor Browser is on the image ─────────────────────────────────────────
+section "25d. TOR BROWSER"
+grep -qF 'fetch-tor-browser.sh" "$WORK/tor-browser"' "$HERE/build.sh" \
+  && pass "the build fetches it" || fail "build.sh does not fetch Tor Browser"
+# With set -e in force, an image whose Tor Browser is not the Tor Project's is not built.
+grep -qxF 'shadow-torbrowser install --from /root/tor-browser/tor-browser.tar.xz' "$AIRFS/root/customize_airootfs.sh" \
+  && pass "the command that checks the signature installs it" || fail "customize_airootfs.sh has to install Tor Browser with shadow-torbrowser install --from"
+
 # ── 26. The living background — its parts are all there ───────────────────
 section "26. LIVING BACKGROUND"
 sky_src="$HERE/sky"

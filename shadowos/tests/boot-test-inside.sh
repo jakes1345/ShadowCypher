@@ -640,6 +640,24 @@ ask_browser shadow "const p = Services.prefs; p.clearUserPref('webgl.disabled');
 browser_visits shadow visited > /dev/null
 expect "closed, it has forgotten where one was, and kept the bookmark" "$(browser_remembers shadow visited)" "gone there"
 
+# Tor Browser is on the image, as the Tor Project built it, and opens. In this mode
+# it has a Tor of its own, which connects to nothing until it is told to.
+run as_shadow shadow-torbrowser status
+said=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$said")
+says "Tor Browser is on the image"                         "$said" '^installed: +[0-9]+\.[0-9]'
+expect "with every library it needs"                       "$(grep -c 'cannot start' <<< "$said")" 0
+expect "and nobody but root can change it"                 "$(find /opt/shadowos/tor-browser \( ! -user root -o -perm /022 \) ! -type l 2>&1 | head -n 3)" ""
+tor_browser_window() { grep -qi 'class: *tor.browser' <<< "$(as_shadow hyprctl -i 0 clients 2> /dev/null)"; }
+no_tor_browser() { ! pgrep -u shadow -f '^/opt/shadowos/tor-browser/'; }
+as_shadow hyprctl -i 0 dispatch "hl.dsp.exec_cmd([[shadow-torbrowser]])" > /dev/null 2>&1
+if within 90 tor_browser_window; then
+    ok "it opens"
+else
+    bad "it opens" "processes: [$(pgrep -u shadow -f '^/opt/shadowos/tor-browser/' | paste -sd' ')]; windows: [$(as_shadow hyprctl -i 0 clients 2>&1 | grep class: | paste -sd' ')]"
+fi
+pkill -u shadow -f '^/opt/shadowos/tor-browser/' 2> /dev/null
+within 20 no_tor_browser || pkill -9 -u shadow -f '^/opt/shadowos/tor-browser/' 2> /dev/null
+
 # ── shadow-vpn ───────────────────────────────────────────────────────────────
 # A WireGuard server of the test's own, in a network namespace of this
 # machine, at 10.99.0.1. Behind it, and nowhere else, is 198.51.100.7: what is

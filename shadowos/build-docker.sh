@@ -33,7 +33,7 @@ docker run --rm --privileged --network=host \
     # Upgrade the image, then install what the build needs. Installing new
     # packages without upgrading (pacman -Sy) fails as soon as one of them
     # needs a newer library than the image has.
-    pacman -Syu --noconfirm --needed archiso base-devel git rsync grub cmake ninja make gcc pkgconf openssl \
+    pacman -Syu --noconfirm --needed archiso base-devel curl jq git rsync grub cmake ninja make gcc pkgconf openssl \
         qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 
     # build.sh builds the ShadowOS packages the image installs. That is

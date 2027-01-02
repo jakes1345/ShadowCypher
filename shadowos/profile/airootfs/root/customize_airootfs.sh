@@ -98,6 +98,13 @@ mkinitcpio -P || true
 # that cannot update itself is not built.
 /usr/local/bin/shadowos-releases adopt --new
 
+# ── Tor Browser ──────────────────────────────────────────────────────────────
+# build.sh has put the download here. It is installed the way a person would, by
+# the command that checks the Tor Project's signature, and an image without it is
+# not built.
+shadow-torbrowser install --from /root/tor-browser/tor-browser.tar.xz
+rm -rf /root/tor-browser /var/lib/shadowos/torbrowser
+
 # ── The mode it starts in ─────────────────────────────────────────────────────
 # None is on record. An installed system reads that as normal. A live one starts
 # closed (live_start in shadow-mode): nothing leaves before somebody has said how.

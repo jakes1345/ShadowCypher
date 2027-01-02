@@ -19,7 +19,7 @@ The full list is in `profile/packages.x86_64` (some 170 packages, which bring th
 | Files | ExifTool (the metadata in a file) and binwalk, which the app runs too |
 | ShadowCypher | `/usr/bin/shadowcypher`, its daemon and `shadowcypher-runtime`, plus the Ghost mode root helper, from the `shadowcypher` package, which the ISO build makes from `shadowcypher-qt/` |
 | Dev | git, neovim, tmux, ripgrep, fd, fzf, jq, base-devel |
-| Browser and AI | LibreWolf, Tor Browser on request (`shadow-torbrowser`), Ollama (off, and without a model, until `shadowos-ai-setup`) |
+| Browser and AI | LibreWolf, Tor Browser (`shadow-torbrowser`), Ollama (off, and without a model, until `shadowos-ai-setup`) |
 | Other | PipeWire, Bluetooth, zram |
 | Installer | ShadowOS's own, started with `shadowos-install`: it copies the live system to a disk, needs no network, and encrypts the disk unless you say no (see "Install to disk") |
 
@@ -31,7 +31,7 @@ ShadowOS's own parts are in the image as packages: its scripts and units, the de
 
 ShadowOS is mostly other people's software: ShadowCypher does not write browsers or desktops, and its kernel is Linux with parts taken out and switched on. So what goes on the image is held to four questions. `validate.sh` checks the first two before a build, and the boot and install tests check them again on the running system.
 
-- **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key trusted because a key server sent it. Tor Browser is the one thing fetched another way, when you ask for it. `shadow-torbrowser` checks it against the Tor Project's signing key, which it brings along. It asks a key server for newer subkeys of that key, and takes nothing but that key from it.
+- **Can its source be checked?** Every package comes from Arch's official repositories (`core` and `extra`) on the signature of an Arch packager, or is one of ShadowOS's own, built from this repository. One program is neither: Tor Browser, the Tor Project's own build, which goes onto the image only with a good signature by their key. There is no third repository and no app store: each would be another set of people able to put software on every ShadowOS machine. Nothing is installed around pacman's signature check either: no `pip install`, no `git clone`, no key trusted because a key server sent it. `shadow-torbrowser`, which installs Tor Browser in the image and on your machine, brings the Tor Project's signing key along. It asks a key server for newer subkeys of that key, and takes nothing but that key from it.
 - **Does it keep quiet?** Nothing on the image fetches or installs software by itself, or looks for updates before you do, and nothing listens for other machines. The one exception is LibreWolf, which gets its ad blocker (uBlock Origin) from Mozilla the first time you open it. No account trusts anybody's SSH key.
 - **Does it earn its place?** A program is on the image because it serves privacy, anonymity or security, or because the system or the ShadowCypher app needs it to run. That cuts both ways: what the app runs for its scans and lookups is on the image, and `validate.sh` fails when the app starts running something the boot test does not look for.
 - **Is somebody looking after it?** Two tools on the image have had no upstream release in years, and are there because parts of ShadowOS use them: macchanger (the random hardware addresses) and rkhunter (one of the app's scans). Arch still packages both.
@@ -122,17 +122,18 @@ shadowos/
 On an Arch host:
 
 ```bash
-sudo pacman -S archiso base-devel git cmake ninja qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
+sudo pacman -S archiso base-devel curl jq git cmake ninja qt6-base qt6-websockets qt6-wayland wayland wayland-protocols
 cd shadowos
 sudo ./build.sh
 ```
 
-`build.sh` must run as root, through `sudo` from a normal account: the packages are built with `makepkg`, which refuses to run as root, so that part runs as the account that called `sudo` (or the one named in `SHADOWOS_BUILD_USER`). The build has three steps.
+`build.sh` must run as root, through `sudo` from a normal account: the packages are built with `makepkg`, which refuses to run as root, so that part runs as the account that called `sudo` (or the one named in `SHADOWOS_BUILD_USER`). The build has five steps.
 
 1. It builds ShadowOS's own packages with `packaging/arch/build-repo.sh`, the script that publishes the `[shadowos]` repository, into `work/shadowos-repo`. That compiles the desktop app and the living background, and downloads the Tor Project's Tor Expert Bundle from archive.torproject.org for its pluggable transport (checked against a pinned checksum and the Tor Project's signing key). Each package is compared with the published one: the same contents are taken as published, and a package that differs is numbered just below the next release, so a system installed from the image is offered that release when it comes (`packaging/arch/README.md`, "Versions"); `SHADOWOS_PUBLISHED_URL=` builds without looking. The build stops if a package fails to build, a dependency does not resolve, or two packages hold the same file.
 2. `packaging/release/assemble.sh` puts those and Arch's packages together into one release, in `work/system` (`packaging/release/README.md`). `SHADOWOS_SYSTEM=<directory>` uses a release that is there already, and skips step 1 too.
 3. `stage-profile.sh` copies the profile to `work/staged-profile` without the files ShadowOS's packages install, and has the copy's `pacman.conf` name that release and nothing else. Every file it leaves out is first compared with the packaged one, and it stops on a difference, so the image cannot hold a file that is not the one in this checkout. The installer's window is compiled and put into the copy; it stays on the medium and is in no package. Nothing is written into the checkout outside `work/` and `out/`.
-4. It runs `mkarchiso` on the staged profile.
+4. `fetch-tor-browser.sh` downloads the current Tor Browser from the Tor Project. It is installed inside the image by the image's own `shadow-torbrowser`, which checks the signature with the key the image ships; without a good one the build stops. It adds about 160 MB.
+5. It runs `mkarchiso` on the staged profile.
 
 A second build needs `work/` removed first, and `build.sh` says so: `mkarchiso` does not redo what it finds done there, and would hand back the earlier image.
 
@@ -380,7 +381,7 @@ The policy is `/etc/usbguard/rules.conf`, and the daemon's settings are in `usbg
 
 ### Tor Browser
 
-`shadow-torbrowser` starts the Tor Project's own browser: `Windows + Shift + B`, "Tor Browser" in the launcher, or the entry in `Windows + I`. It is not in the image. The first start offers to download it (about 150 MB) and installs it only if the download carries a good signature by the Tor Browser Developers' key, `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290`, which ships in `/usr/share/shadowos/tor/`.
+`shadow-torbrowser` starts the Tor Project's own browser: `Windows + Shift + B`, "Tor Browser" in the launcher, or the entry in `Windows + I`. It is in the image, in the release that was current when the image was made, and comes along when ShadowOS is installed to a disk. A system that was installed without it is offered it at the first start (about 150 MB). Either way it is installed only with a good signature by the Tor Browser Developers' key, `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290`, which ships in `/usr/share/shadowos/tor/`.
 
 | Command | What it does |
 |---|---|
