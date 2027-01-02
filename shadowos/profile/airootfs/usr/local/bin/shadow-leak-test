@@ -46,12 +46,13 @@ echo "${BOLD}What this machine gives away, in $mode mode${RESET}"
 echo
 echo "Connections"
 if (( tor_mode )); then
-    # shadow-mode check tries to send a packet past Tor.
+    # shadow-mode check tries to send a packet past Tor, once it has seen that the
+    # firewall is there.
     if shadow-mode check; then
         good "nothing leaves except through Tor: a test packet was refused"
     else
-        leak "a test packet left this machine without Tor" \
-            "The mode says $mode, but its firewall is not there. Load it again: shadow-mode $mode"
+        leak "the Tor firewall is not there: connections can leave this machine without Tor" \
+            "The mode says $mode. Load its firewall again: shadow-mode $mode"
     fi
 else
     note "Websites and your internet provider see your own address in this mode."

@@ -524,6 +524,26 @@ for bar in "$AIRFS/etc/skel/.config/waybar/config.jsonc" "$AIRFS"/etc/shadowos/d
     && pass "${bar#"$AIRFS"}: the question mark opens it" || fail "${bar#"$AIRFS"}: no question mark that opens the guide"
 done
 
+# ── 25c. A live system starts closed ─────────────────────────────────────────
+# What it takes for nothing to leave before somebody has said how to connect. That
+# nothing does is shown by tests/boot-test.sh with BOOT_TEST=wire.
+section "25c. CLOSED FROM THE START"
+grep -vE '^[[:space:]]*#' "$AIRFS/root/customize_airootfs.sh" | grep -qE '>+ *"?/var/lib/shadowos/current-mode' \
+  && fail "the image puts a mode on record: the live system would start in that one, open" || pass "the image puts no mode on record"
+grep -qxF 'ConditionPathExists=|/etc/shadowos/live-iso' "$AIRFS/etc/systemd/system/shadowos-mode-restore.service" \
+  && pass "what closes the network before it comes up runs on a live system" || fail "shadowos-mode-restore.service does not run on a live system without a mode on record"
+grep -qF '/run/shadowos/tor-waits' "$AIRFS/etc/systemd/system/tor.service.d/shadowos-waits.conf" 2> /dev/null \
+  && pass "Tor starting ends the waiting" || fail "tor.service.d/shadowos-waits.conf has to remove /run/shadowos/tor-waits"
+(( $(grep -c 'shadowos\.tor=off' "$PROFILE/grub/grub.cfg") == 1 && $(grep -c 'shadowos\.tor=off' "$PROFILE/syslinux/archiso_sys-linux.cfg") == 1 )) \
+  && pass "one entry in each boot menu starts without Tor" || fail "exactly one entry in each boot menu has to have shadowos.tor=off"
+# The entry that starts by itself is the first one.
+awk '$1 == "menuentry" { n++ } n == 1 && $1 == "linux"' "$PROFILE/grub/grub.cfg" | grep -q 'shadowos\.tor=off' \
+  && fail "the boot menu's first entry starts without Tor" || pass "the boot menu's first entry is not that one"
+for bar in "$AIRFS/etc/skel/.config/waybar/config.jsonc" "$AIRFS/etc/shadowos/desktop/waybar/config.jsonc"; do
+  grep -qF '"on-click": "/usr/local/bin/shadow-mode-bar --click"' "$bar" \
+    && pass "the bar asks how to connect (${bar#"$AIRFS"})" || fail "the mode in the bar has to open the question how to connect: ${bar#"$AIRFS"}"
+done
+
 # ── 26. The living background — its parts are all there ───────────────────
 section "26. LIVING BACKGROUND"
 sky_src="$HERE/sky"

@@ -21,6 +21,10 @@ STATE_FILE="/var/lib/shadowos/current-mode"
 MODES=(normal privacy ghost dev gaming)
 # Present once the mode on record has been applied or put back since boot.
 RESTORED=/run/shadowos/mode-restored
+# What tells a live system from an installed one, and the mark that Tor has not
+# been told to connect yet (modes/_torwall.sh has the same).
+LIVE=/etc/shadowos/live-iso
+TOR_WAITS=/run/shadowos/tor-waits
 
 GREEN='\033[38;2;0;224;164m'
 RED='\033[38;2;230;57;70m'
@@ -61,13 +65,21 @@ current() {
 
 # can_leave: can a packet leave this machine without going through Tor?
 #
-# It tries to send one byte to an address that is reserved for documentation
-# and that no network routes, over IPv4 and over IPv6. The Tor firewall
-# refuses the send. Without that firewall the kernel takes the packet, and
-# then so it would anything else. Needs no privileges, which is what lets the
-# bar ask every few seconds.
+# The first question goes no further than this machine: the Tor firewall refuses
+# a packet to a port of its own on the loopback device, and nothing else does.
+# Not refused means that the firewall is not there, and then nothing is sent
+# after it: a packet to the address below would be seen by whoever watches the
+# line, and no other system sends it.
+#
+# With the firewall there, it is tried for real: one byte to an address that is
+# reserved for documentation and that no network routes, over IPv4 and over
+# IPv6. The firewall has to refuse that too. Needs no privileges, which is what
+# lets the bar ask every few seconds.
 can_leave() {
     local address
+    if (exec 3<> /dev/udp/127.0.0.9/9 && printf x >&3) 2> /dev/null; then
+        return 0
+    fi
     for address in 192.0.2.1 2001:db8::1; do
         if (exec 3<> "/dev/udp/$address/9" && printf x >&3) 2> /dev/null; then
             return 0
@@ -138,6 +150,13 @@ apply_mode() {
     previous=$(current)
     user=$(desktop_user)
 
+    # Switching modes is no answer to how Tor is to connect. Between privacy and
+    # ghost it goes on waiting to be told; in the others it is not waited for.
+    local waits=""
+    if [[ -e $TOR_WAITS ]]; then
+        if is_tor_mode "$mode"; then waits=1; else rm -f "$TOR_WAITS"; fi
+    fi
+
     # Undo the mode the machine is in. It is told where things are going:
     # between privacy and ghost the Tor firewall has to stay exactly as it is,
     # or the machine would be open for the moment in between.
@@ -156,7 +175,7 @@ apply_mode() {
     mkdir -p "${RESTORED%/*}"
     : > "$RESTORED"
 
-    if ! SHADOWOS_USER="$user" "$profile/apply.sh"; then
+    if ! SHADOWOS_USER="$user" SHADOWOS_TOR_WAITS="$waits" "$profile/apply.sh"; then
         refresh_bar
         echo -e "${RED}✗${RESET} ${BOLD}$mode${RESET} mode did not come up completely; see above" >&2
         exit 1
@@ -170,6 +189,8 @@ apply_mode() {
 # firewall: load the Tor firewall again if the mode on record is privacy or
 # ghost and it is not there. Run after nftables.service, whose rule file may
 # have flushed it (nftables.service.d/shadowos-mode.conf).
+# With --again it is loaded even if it is there, in one step that leaves no
+# moment without it: after an update, which may have brought other rules.
 reload_firewall() {
     [[ $EUID -eq 0 ]] || { echo "shadow-mode firewall has to run as root" >&2; exit 1; }
     local mode
@@ -177,9 +198,35 @@ reload_firewall() {
     is_tor_mode "$mode" || return 0
     # shellcheck source=/dev/null
     source "$MODE_DIR/_torwall.sh"
-    torwall_is_up && return 0
-    echo "shadow-mode: the Tor firewall of $mode mode was not loaded; loading it"
+    if [[ ${1:-} != --again ]]; then
+        torwall_is_up && return 0
+        echo "shadow-mode: the Tor firewall of $mode mode was not loaded; loading it"
+    fi
     torwall_up
+}
+
+# live_start: a live system starts closed, with the Tor firewall of privacy mode
+# up before there is a network, and Tor waiting. Which way it connects is for
+# somebody to say (shadow-connect, the guide): connecting by itself would tell
+# whoever runs the network that this machine uses Tor, before its owner has had
+# a chance to say that nobody is to know.
+#
+# USB is left as it is: a keyboard may still be on its way at this point, and a
+# stick with somebody's files is what they will want to plug in next. Choosing
+# privacy mode closes it.
+#
+# The boot menu's entry without Tor says so on the kernel's command line.
+# Anything else, a boot menu of somebody else's included, starts closed.
+starts_closed() {
+    [[ -e $LIVE && ! -e $STATE_FILE ]] && ! grep -qw 'shadowos\.tor=off' /proc/cmdline
+}
+live_start() {
+    echo "shadow-mode: a live system: nothing leaves before somebody has said how"
+    mkdir -p "${STATE_FILE%/*}" "${TOR_WAITS%/*}"
+    echo privacy > "$STATE_FILE"
+    : > "$RESTORED"
+    : > "$TOR_WAITS"
+    SHADOWOS_BOOT=1 SHADOWOS_TOR_WAITS=1 SHADOWOS_LIVE_START=1 "$MODE_DIR/privacy/apply.sh"
 }
 
 # restore: run by shadowos-mode-restore.service before the network comes up.
@@ -190,8 +237,12 @@ reload_firewall() {
 restore_mode() {
     [[ $EUID -eq 0 ]] || { echo "shadow-mode restore has to run as root" >&2; exit 1; }
     local mode first=1
-    mode=$(current)
     [[ -e $RESTORED ]] && first=0
+    if (( first )) && starts_closed; then
+        live_start
+        return
+    fi
+    mode=$(current)
     mkdir -p "${RESTORED%/*}"
     : > "$RESTORED"
 
@@ -229,17 +280,21 @@ show_status() {
     echo -e "mode:      ${BOLD}$mode${RESET}"
     if is_tor_mode "$mode"; then
         if (( leaves )); then
-            echo -e "network:   ${RED}NOT PROTECTED${RESET}: a test packet left this machine without Tor."
+            echo -e "network:   ${RED}NOT PROTECTED${RESET}: connections can leave this machine without Tor."
             echo "           The Tor firewall is not loaded. Load it again: shadow-mode $mode"
         else
             echo -e "network:   ${GREEN}closed${RESET}: a test packet could not leave this machine without Tor"
         fi
-    elif (( leaves )); then
+    elif [[ -n $(ip route show default 2> /dev/null; ip -6 route show default 2> /dev/null) ]]; then
         echo "network:   open: connections leave this machine directly"
     else
-        echo "network:   nothing can leave right now (offline, or a firewall is blocking)"
+        echo "network:   not connected"
     fi
-    echo "tor:       $(systemctl is-active tor 2> /dev/null || true)"
+    if [[ -e $TOR_WAITS ]]; then
+        echo "tor:       waiting for you to say how to connect: shadow-connect --help"
+    else
+        echo "tor:       $(systemctl is-active tor 2> /dev/null || true)"
+    fi
     # shellcheck source=/dev/null
     if is_tor_mode "$mode" && source "$MODE_DIR/_torwall.sh" 2> /dev/null && ! tor_is_connected && tor_blames_the_clock; then
         say_clock_is_wrong "           "
@@ -270,7 +325,7 @@ case "${1:-}" in
         apply_mode "$1"
         ;;
     firewall)
-        reload_firewall
+        reload_firewall "${2:-}"
         ;;
     restore)
         restore_mode

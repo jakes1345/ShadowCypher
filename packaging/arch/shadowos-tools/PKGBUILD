@@ -32,6 +32,7 @@ optdepends=(
     'power-profiles-daemon: power profile entry in shadow-settings'
     'python-gobject: powerprofilesctl, which that entry runs'
 )
+install=shadowos-tools.install
 options=('!strip' '!debug')
 
 # Read straight from shadowos/profile/airootfs in this checkout; see
@@ -77,6 +78,7 @@ package() {
     # otherwise be left open exactly when nobody is looking:
     #  - shadowos-mode-restore puts privacy or ghost mode back at boot. Without
     #    it a machine says "privacy" after a reboot with no firewall behind it.
+    #    A live system it starts closed.
     #  - shadowos-ghost-audit does, at a boot in ghost mode, for the audit log
     #    what has to be done before the audit service starts: it goes to memory.
     #  - The drop-ins load the Tor firewall and the VPN lock again after
@@ -86,6 +88,7 @@ package() {
     #  - The drop-in for tor.service runs shadowos-tor-first-stream each time
     #    Tor has started. Without it the Tor of this release crashes on the
     #    first connection it refuses, which a port scan of the machine is.
+    #    The other one ends a live system's waiting when Tor starts.
     install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
     for unit in shadowos-mode-restore shadowos-ghost-audit shadow-help-me-boot; do
         install -Dm644 "$AIROOTFS/etc/systemd/system/$unit.service" \
@@ -97,10 +100,12 @@ package() {
         "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-mode.conf"
     install -Dm644 "$AIROOTFS/etc/systemd/system/nftables.service.d/shadowos-vpn.conf" \
         "$pkgdir/usr/lib/systemd/system/nftables.service.d/shadowos-vpn.conf"
-    install -Dm644 "$AIROOTFS/etc/systemd/system/tor.service.d/shadowos-first-stream.conf" \
-        "$pkgdir/usr/lib/systemd/system/tor.service.d/shadowos-first-stream.conf"
+    for unit in first-stream waits; do
+        install -Dm644 "$AIROOTFS/etc/systemd/system/tor.service.d/shadowos-$unit.conf" \
+            "$pkgdir/usr/lib/systemd/system/tor.service.d/shadowos-$unit.conf"
+    done
 
-    # polkit actions for pkexec shadow-mode, shadow-bios and shadow-bridges. The rules in
+    # polkit actions for pkexec shadow-mode, shadow-bios, shadow-bridges and shadow-connect. The rules in
     # shadowos-base refer to them, and allow_gui is what lets the mode picker
     # open from pkexec. The installer's action is in a file of its own, which
     # stays on the ISO with the installer.

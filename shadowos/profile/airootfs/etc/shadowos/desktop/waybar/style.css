@@ -132,6 +132,12 @@ tooltip label {
   background: rgba(188, 140, 255, 0.12);
   border: 1px solid rgba(188, 140, 255, 0.45);
 }
+/* a live system that has not been told how to connect yet */
+#custom-mode.mode-waits {
+  color: #0d1117;
+  background: #00e0a4;
+  border: 1px solid #00e0a4;
+}
 /* privacy or ghost on record, but traffic is leaving without Tor */
 #custom-mode.mode-alert {
   color: #0d1117;

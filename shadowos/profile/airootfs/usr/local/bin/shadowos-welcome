@@ -5,6 +5,7 @@
 #                              closed the guide once, then never again
 #   shadowos-welcome --again   from the bar, a key, the menu or the settings:
 #                              always
+#   shadowos-welcome --online  the same, at the page about going online
 #
 # The guide is a window of its own, shadowos-guide. It needs neither a terminal
 # nor the graphics card: whoever sees it has used neither yet.

@@ -44,7 +44,17 @@ On Windows, use **Rufus** or **balenaEtcher**. Pick "DD mode" if asked.
 
 If the firmware refuses to start the USB drive, switch Secure Boot off in the firmware's settings.
 
+Switch "network boot" (or "PXE") off there too. With it on, the computer itself asks the network for something to start, with its real address, before ShadowOS runs.
+
 You're now in the **live system**, logged in as `shadow` without being asked.
+
+Nothing has left the computer at this point. The guide that opens asks how you want to go online:
+
+- **Through Tor.** Websites do not see where you are. The network you are on can see that you use Tor, but not what for.
+- **Through Tor, and hide that.** Harder to tell that you use Tor, and it works on networks that block it. Slower.
+- **Without Tor.** The ordinary internet. It asks for the password the guide shows.
+
+Closed the guide? Click "not connected" in the bar, or press **Windows + F1**. To start without Tor right away, pick the boot menu's entry "without Tor".
 
 ### 4. Install to disk (optional)
 
@@ -107,7 +117,7 @@ shadow-mode privacy    # everything through Tor or not at all, MAC randomized, b
 shadow-mode ghost      # privacy, plus home, logs and network records in memory, USB locked
 shadow-mode dev        # normal, with the CPU at full speed and ports 3000, 8080, 8443 and 9000 open
 shadow-mode gaming     # the CPU at full speed, the living background at rest
-shadow-mode normal     # daily driver (default)
+shadow-mode normal     # daily driver (what an installed system starts in)
 ```
 
 Or open the wofi picker: **Windows + M**
@@ -127,6 +137,8 @@ Or open the wofi picker: **Windows + M**
 **No Wi-Fi:** `Windows + I`, then "Wi-Fi & connections", or `nmtui` in a terminal. If no networks are listed, `nmcli device` says whether the adapter was found.
 
 **The screen stays black after login:** `Ctrl + Alt + F3` opens a text console. Log in there and run `shadowos-diag`: it writes the logs that say why into one file.
+
+**No network on the live system:** it waits for you to say how to connect. Click "not connected" in the bar, or run `shadow-connect --direct` in a terminal. If Tor does not connect, the network may block it: `shadow-connect --hidden`.
 
 **No network in privacy mode:** nothing leaves the machine until Tor has connected, which can take a minute. `shadow-mode status` says whether the firewall holds and `journalctl -fu tor` shows Tor's progress. A network that blocks Tor, or one with a login page, will not work in this mode: `shadow-mode normal` opens the network again.
 

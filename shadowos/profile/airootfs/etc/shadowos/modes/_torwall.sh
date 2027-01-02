@@ -11,6 +11,11 @@ MODE_STATE=/var/lib/shadowos/mode-state
 # is where the browser's own Tor listens in the other modes, and a machine may
 # run both. shadow-torbrowser knows the same number.
 TOR_BROWSER_PORT=9152
+# There while the Tor firewall stands and Tor has not been told to connect yet:
+# a live system starts like that (shadow-mode restore), until somebody has said
+# how to connect (shadow-connect). Tor starting, by whatever hand, removes it
+# (tor.service.d/shadowos-waits.conf).
+TOR_WAITS=/run/shadowos/tor-waits
 
 # torwall_is_up: is the Tor-only firewall in force right now?
 torwall_is_up() {
@@ -61,6 +66,7 @@ delete table inet shadow_privacy
 table inet shadow_privacy {
     chain out {
         type filter hook output priority filter; policy drop;
+        ip daddr 127.0.0.9 udp dport 9 reject with icmpx admin-prohibited
         oifname "lo" accept
     }
     chain in {
@@ -181,6 +187,9 @@ tor_log() {
 # The log is read to its end first: "grep -q" stops at the first match, and
 # in a script with pipefail the log then counts as failed.
 tor_is_connected() { grep -q "Bootstrapped 100%" <<< "$(tor_log)"; }
+
+# tor_progress: how far it has come, as "<percent> <what it is doing>".
+tor_progress() { sed -n "s/.*Bootstrapped \\([0-9]*\\)%[^:]*: \\(.*\\)/\\1 \\2/p" <<< "$(tor_log)" | tail -n 1; }
 
 # tor_blames_the_clock: does it say that this machine has the wrong time?
 # Tor cannot connect then, and in these modes no time server can be asked.

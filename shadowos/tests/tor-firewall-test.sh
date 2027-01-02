@@ -181,7 +181,7 @@ box nft -f "$BASE" || { echo "nft does not accept $BASE" >&2; exit 2; }
 echo "Before the mode is switched on (the base firewall only):"
 forget
 check "a program reaches the internet directly" "$(tcp $USER_UID $WORLD 80)" internet "tcp/80"
-check "shadow-mode check sees that the machine is open"  "$(verdict $USER_UID)"         open "udp/9"
+check "shadow-mode check sees that the machine is open"  "$(verdict $USER_UID)"         open ""
 
 # A connection that is already open when the mode is switched on.
 mkfifo "$work/keep"
@@ -277,7 +277,7 @@ echo "After the rules are removed again:"
 box nft delete table inet shadow_privacy
 forget
 check "the machine is open again"                       "$(tcp $USER_UID $WORLD 80)"     internet "tcp/80"
-check "shadow-mode check sees that it is"                "$(verdict $USER_UID)"         open "udp/9"
+check "shadow-mode check sees that it is"                "$(verdict $USER_UID)"         open ""
 
 echo
 echo "With the emergency rules (what privacy mode loads if the Tor rules fail):"

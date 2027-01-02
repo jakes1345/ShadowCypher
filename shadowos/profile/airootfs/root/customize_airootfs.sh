@@ -98,10 +98,12 @@ mkinitcpio -P || true
 # that cannot update itself is not built.
 /usr/local/bin/shadowos-releases adopt --new
 
-# ── Initial mode = normal ─────────────────────────────────────────────────────
+# ── The mode it starts in ─────────────────────────────────────────────────────
+# None is on record. An installed system reads that as normal. A live one starts
+# closed (live_start in shadow-mode): nothing leaves before somebody has said how.
 /etc/shadowos/modes/normal/apply.sh 2>/dev/null || true
 mkdir -p /var/lib/shadowos
-echo "normal" > /var/lib/shadowos/current-mode
+rm -f /var/lib/shadowos/current-mode
 
 # ── Live ISO marker ───────────────────────────────────────────────────────────
 mkdir -p /etc/shadowos

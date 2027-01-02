@@ -1,0 +1,11 @@
+# pacman runs these with bash, as root, from /.
+
+# In privacy or ghost mode the Tor firewall in the kernel is the one of the
+# version that was installed when the mode was switched on, and shadow-mode asks
+# it things only the one that came with it knows. So it is loaded again, in one
+# step that leaves no moment without it. In any other mode this does nothing.
+post_upgrade() {
+    # Not while an image or another system is put together from here.
+    [[ -d /run/systemd/system ]] || return 0
+    /usr/bin/shadow-mode firewall --again || true
+}

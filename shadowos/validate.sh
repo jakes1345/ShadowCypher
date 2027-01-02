@@ -402,7 +402,7 @@ syslinux_options() {
     awk -v label="$1" '$1 == "LABEL" { found = ($2 == label) }
         found && $1 == "APPEND" { $1 = ""; sub(/^ +/, ""); print; exit }' "$BOOT/syslinux/archiso_sys-linux.cfg"
 }
-for pair in "shadowos arch" "shadowos-stock archstock"; do
+for pair in "shadowos arch" "shadowos-open archopen" "shadowos-stock archstock"; do
     read -r grub_id label <<< "$pair"
     uefi=$(grub_options "$grub_id")
     bios=$(syslinux_options "$label")

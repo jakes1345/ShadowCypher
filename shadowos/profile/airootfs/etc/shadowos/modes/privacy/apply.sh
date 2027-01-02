@@ -24,6 +24,9 @@ else
 fi
 
 # ── 2. Tor ───────────────────────────────────────────────────────────────────
+# On a live system Tor waits until somebody has said how it is to connect. Its
+# settings are made ready here all the same.
+waits=${SHADOWOS_TOR_WAITS:-}
 tor_was_running=0
 systemctl is-active --quiet tor && tor_was_running=1
 torrc=0
@@ -40,7 +43,9 @@ if ! tor_listens_for_the_wall; then
     echo "    connections to 127.0.0.1:9040 and DNS to 127.0.0.1:5353; with Tor listening"
     echo "    elsewhere nothing will get out. Nothing leaks either."
 fi
-if (( torrc == 0 && tor_was_running )); then
+if [[ -n $waits ]]; then
+    echo "  ✓ Tor waits: it connects when you have said how (the guide, or shadow-connect)"
+elif (( torrc == 0 && tor_was_running )); then
     systemctl ${boot:+--no-block} restart tor || tor_failed=1
 else
     started_by_mode tor || tor_failed=1
@@ -80,10 +85,15 @@ for svc in avahi-daemon cups cups-browsed; do
     systemctl stop "$svc" 2>/dev/null || true
 done
 
-usb_guard_on
+# Not at the start of a live system: see live_start in shadow-mode.
+[[ -n ${SHADOWOS_LIVE_START:-} ]] || usb_guard_on
 
 # ── 4. Say what is true ──────────────────────────────────────────────────────
 [[ -n $boot ]] && exit 0
+if [[ -n $waits ]]; then
+    echo "  ✓ Privacy mode active: nothing leaves this machine until you have said how to connect"
+    exit 0
+fi
 
 # Tor needs a moment to build its first circuits. Until it has, the firewall
 # keeps everything in, so there is no leak in waiting; only no network yet.

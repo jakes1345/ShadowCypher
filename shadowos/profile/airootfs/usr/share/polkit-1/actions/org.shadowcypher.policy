@@ -40,4 +40,19 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/shadow-bridges</annotate>
   </action>
 
+  <!-- No password for whoever sits at the machine: all it can do is let Tor
+       connect, in a mode where nothing leaves except through Tor, and it
+       changes nothing once Tor has. A live system starts closed and asks this
+       of everybody at every start. -->
+  <action id="org.shadowcypher.shadow-connect">
+    <description>Connect to the Tor network</description>
+    <message>Authentication required to connect to the Tor network</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/shadow-connect</annotate>
+  </action>
+
 </policyconfig>
