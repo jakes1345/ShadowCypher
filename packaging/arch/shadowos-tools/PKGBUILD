@@ -15,6 +15,7 @@ depends=(
     'jq'                # shadow-leak-test, shadow-ai-overlay, shadow-torbrowser, shadow-bridges, shadow-vpn, shadowos-secureboot
     'bind'              # dig: shadow-leak-test asks who answers name lookups
     'sudo'              # shadow-mode, shadow-update and others run their privileged steps through it
+    'sddm' 'cage'       # shadowos-greeter: without cage nobody could log in
 )
 optdepends=(
     'wofi: the pickers (shadow-mode picker, shadow-settings, shadow-bridges menu, shadow-power-menu, shadow-ai-overlay)'

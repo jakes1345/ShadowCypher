@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# shadowos-greeter: what the login screen is shown in. SDDM runs it, as the user
+# "sddm", which may do nothing else (CompositorCommand in
+# /etc/sddm.conf.d/shadowos.conf).
+#
+# SDDM's own way is an X server that runs as root: old code, and a great deal of it,
+# that reads every key and draws what a program hands it, with the run of the machine,
+# while nobody is logged in yet. cage is a few thousand lines, runs without root, shows
+# the one window it is given and knows no keys that start anything. (Hyprland has some
+# of its own for when its settings cannot be read, a terminal among them.)
+#
+# It draws without the graphics card, and so does the login screen (GreeterEnvironment):
+# a still picture with two fields needs none, and a driver that fails cannot keep
+# anybody from logging in.
+set -uo pipefail
+
+export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
+
+# The keyboard is the system's: /etc/vconsole.conf, where the installer and
+# `localectl set-x11-keymap` write it. A password is typed here.
+setting() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([A-Za-z0-9_,:()-]*\)\"\{0,1\}[[:space:]]*\$/\1/p" /etc/vconsole.conf 2> /dev/null | tail -n 1; }
+for name in LAYOUT VARIANT MODEL OPTIONS; do
+    value=$(setting "XKB$name")
+    [[ -z $value ]] || export "XKB_DEFAULT_$name=$value"
+done
+
+# -s: Ctrl + Alt + F2 still leads to a console, which asks for the password too.
+# It wants a program to show, and ends with it. SDDM starts the login screen itself.
+exec cage -d -s -m last -- sleep infinity

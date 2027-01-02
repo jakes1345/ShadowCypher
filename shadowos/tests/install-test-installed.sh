@@ -160,13 +160,17 @@ done
 expect "its password file, its automatic login and the installer are not there" "${left# }" ""
 expect "no setting logs anyone in automatically"           "$(grep -rlis '^\[Autologin\]' /etc/sddm.conf /etc/sddm.conf.d /usr/lib/sddm/sddm.conf.d 2> /dev/null | xargs -r grep -liE '^User=.+' | paste -sd' ')" ""
 expect "the greeting at login does not speak of a live session" "$(grep -ciE 'live session|shadowos-install|Password:' /etc/motd 2> /dev/null)" 0
-display_manager() { [[ $(systemctl is-active sddm.service 2> /dev/null) == active ]] && pgrep -u sddm -f greeter; }
+display_manager() { [[ $(systemctl is-active sddm.service 2> /dev/null) == active ]] && pgrep -u sddm -x sddm-greeter-qt; }
 if within 180 display_manager; then
     ok "the login screen is up"
 else
     bad "the login screen is up" "sddm is $(systemctl is-active sddm.service 2>&1); what it said last:" \
         "$(journalctl -b -u sddm --no-pager -o cat -n 6 2>&1 | cut -c1-200)"
 fi
+# What it is shown in runs as the same user. An X server would run as root, and read a
+# password before anybody is logged in.
+expect "nothing of it runs as root but SDDM itself"        \
+    "$(pgrep -u root -l 'Xorg|^X$|cage|sddm-greeter' | awk '{ print $2 }' | paste -sd' ') $(ps -o user= -C cage | sort -u | paste -sd' ')" " sddm"
 expect "and nobody is logged in"                           "$(loginctl list-sessions --no-legend 2> /dev/null | awk '$3 != "sddm"' | wc -l)" 0
 
 # ── The account ──────────────────────────────────────────────────────────────

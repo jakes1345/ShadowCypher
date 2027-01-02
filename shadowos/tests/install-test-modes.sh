@@ -143,6 +143,21 @@ if [[ $mode == privacy || $mode == ghost ]]; then
         "/usr/bin/firejail /usr/local/bin/librewolf"
 fi
 
+session() { [[ -n $(loginctl list-sessions --no-legend 2> /dev/null | awk -v user="$username" '$3 == user && $6 == "user"') ]]; }
+# Not by its name alone: start-hyprland runs "Hyprland --version-json" three
+# times before it starts the desktop. Only the desktop makes this directory.
+desktop() { session && pgrep -u "$username" -x Hyprland && [[ -n $(ls "/run/user/$(id -u "$username")/hypr" 2> /dev/null) ]]; }
+greeter() { pgrep -u sddm -x sddm-greeter-qt; }
+# On the login screen, with the password install-test.sh types when it is asked to.
+log_in() {
+    within 180 greeter || true
+    for _ in 1 2 3; do
+        sleep $(( 10 * patience ))
+        echo "::login"
+        within 60 desktop && break
+    done
+}
+
 case $mode in
     privacy)
         expect "none of what only ghost mode does is done" "$(in_memory)" ""
@@ -184,17 +199,7 @@ case $mode in
         expect "the audit service writes its log, and not a line of this start is on the disk" \
             "$(systemctl is-active auditd 2>&1) $(( $(records /var/log/audit) > 0 )) $(records "$disk/var/log/audit")" "active 1 0"
         # The person can log in: the desktop starts in a home made a minute ago.
-        session() { [[ -n $(loginctl list-sessions --no-legend 2> /dev/null | awk -v user="$username" '$3 == user && $6 == "user"') ]]; }
-        # Not by its name alone: start-hyprland runs "Hyprland --version-json" three
-        # times before it starts the desktop. Only the desktop makes this directory.
-        desktop() { session && pgrep -u "$username" -x Hyprland && [[ -n $(ls "/run/user/$(id -u "$username")/hypr" 2> /dev/null) ]]; }
-        greeter() { pgrep -u sddm -f greeter; }
-        within 180 greeter || true
-        for _ in 1 2 3; do
-            sleep $(( 10 * patience ))
-            echo "::login"
-            within 60 desktop && break
-        done
+        log_in
         if desktop > /dev/null; then
             ok "the account gets in with its password, and its desktop starts in the home in memory"
         else
@@ -216,6 +221,23 @@ case $mode in
         expect "the system log is on the disk again"       "$([[ -n $(find "$disk/var/log/journal" -type f -newermt "$(uptime -s)" 2> /dev/null | head -n 1) ]] && echo yes || echo no)" yes
         marker=$(rev "$notes/marker.rev")
         expect "of the ghost session the disk does not hold a word" "$(on_disk "$marker")" ""
+        log_in
+        if desktop > /dev/null; then
+            ok "the account gets in with its password"
+        else
+            bad "the account gets in with its password" "$(journalctl -b -u sddm --no-pager -o cat -n 8 2>&1 | cut -c1-200)"
+        fi
+        # As "Log out" in the power menu does it.
+        run=/run/user/$(id -u "$username")
+        said=$(runuser -u "$username" -- env XDG_RUNTIME_DIR="$run" HYPRLAND_INSTANCE_SIGNATURE="$(ls "$run/hypr" 2> /dev/null | head -n 1)" \
+            hyprctl dispatch 'hl.dsp.exit()' 2>&1)
+        logged_out() { ! session && greeter; }
+        if within 90 logged_out; then
+            ok "logging out leads back to the login screen"
+        else
+            bad "logging out leads back to the login screen" "the desktop said: $said" "$(journalctl -b -u sddm --no-pager -o cat -n 8 2>&1 | cut -c1-200)"
+        fi
+        expect "which still does not run as root"          "$(ps -o user= -C cage,sddm-greeter-qt | sort -u | paste -sd' ') $(pgrep -u root -x 'Xorg|X' | wc -l)" "sddm 0"
         ;;
 esac
 

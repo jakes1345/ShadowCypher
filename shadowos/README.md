@@ -12,7 +12,7 @@ The full list is in `profile/packages.x86_64` (some 170 packages, which bring th
 |---|---|
 | Kernel | ShadowOS's own, `linux-hardened` (default boot entry, see [The kernel](#the-kernel)), and Arch's `linux` (fallback entry), sysctl hardening in `etc/sysctl.d/99-shadowos.conf` |
 | Boot | GRUB for UEFI and syslinux for BIOS, both themed, with a Plymouth splash |
-| Desktop | Hyprland, SDDM, Waybar, Wofi, Mako, Hyprlock, Hypridle, and a background that draws what the machine is connected to (see "The living background"), with Hyprpaper for a still picture instead |
+| Desktop | Hyprland, SDDM (shown in cage), Waybar, Wofi, Mako, Hyprlock, Hypridle, and a background that draws what the machine is connected to (see "The living background"), with Hyprpaper for a still picture instead |
 | Terminal and shell | Ghostty and Foot, Zsh with Starship |
 | Privacy and security | nftables (inbound dropped by default), AppArmor, Tor and torsocks, lyrebird (Tor's obfs4 transport, for bridges), dnscrypt-proxy, macchanger, firejail, USBGuard, rkhunter, Lynis, KeePassXC, VeraCrypt |
 | Network tools | nmap, Wireshark, tcpdump, OpenBSD netcat, proxychains-ng, WireGuard (with `shadow-vpn`, below), OpenVPN, and what the app runs for its lookups: whois, dig, iw, arp |
@@ -587,6 +587,8 @@ The live user is `shadow`, and the live session logs it in by itself, again afte
 They get your account, with everything in it, and with the one-time password they can use `sudo` as you can. Until the session ends, that password is also yours, for the screen lock and `sudo`. `shadow-help-me-stop` ends it at once, logs them out and gives you your own password back; so do the end of the time and a restart.
 
 An installed system has no automatic login. Its login screen starts with the name of the account that logged in last, or of the only account there is, and the name can be typed over.
+
+The login screen (SDDM) does not run as root. It is shown in cage, a program of a few thousand lines that shows one window, as the user `sddm`, without X and without the graphics card (`shadowos-greeter`). SDDM would otherwise start an X server for it that runs as root.
 
 ## Themes and wallpapers
 
