@@ -21,6 +21,7 @@ depends=(
     'shadowos-fastfetch'
     'shadowcypher'
     'shadowos-sky'
+    'shadowos-guide'
 
     # System
     'linux-hardened'

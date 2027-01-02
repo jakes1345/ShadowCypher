@@ -505,6 +505,25 @@ if [[ -f "$hp" ]]; then
   done
 fi
 
+# ── 25b. The guide that opens at the first login ─────────────────────────────
+section "25b. THE GUIDE"
+[[ -f "$HERE/../packaging/arch/shadowos-guide/PKGBUILD" ]] \
+  && pass "packaging/arch/shadowos-guide builds it" || fail "missing: packaging/arch/shadowos-guide/PKGBUILD"
+grep -qx "shadowos-guide" "$PROFILE/packages.x86_64" \
+  && pass "the image installs shadowos-guide" || fail "shadowos-guide is not in the package list"
+grep -qx "GUIDE=/usr/local/bin/shadowos-guide" "$AIRFS/usr/local/bin/shadowos-welcome" \
+  && pass "shadowos-welcome starts it" || fail "shadowos-welcome has to start /usr/local/bin/shadowos-guide"
+for lua in "$AIRFS/etc/skel/.config/hypr/hyprland.lua" "$AIRFS/etc/shadowos/desktop/hyprland.lua"; do
+  grep -qF "hl.exec_cmd(\"/usr/local/bin/shadowos-welcome\")" "$lua" \
+    && pass "${lua#"$AIRFS"}: the session starts it" || fail "${lua#"$AIRFS"}: nothing starts the guide at login"
+  grep -qE "\" \+ F1\", +\"/usr/local/bin/shadowos-welcome --again\"" "$lua" \
+    && pass "${lua#"$AIRFS"}: Windows + F1 opens it" || fail "${lua#"$AIRFS"}: no key opens the guide"
+done
+for bar in "$AIRFS/etc/skel/.config/waybar/config.jsonc" "$AIRFS"/etc/shadowos/desktop/waybar/config{,.fallback}.jsonc; do
+  [[ $(grep -c "\"custom/help\"" "$bar") == 2 && $(grep -cF "shadowos-welcome --again" "$bar") == 1 ]] \
+    && pass "${bar#"$AIRFS"}: the question mark opens it" || fail "${bar#"$AIRFS"}: no question mark that opens the guide"
+done
+
 # ── 26. The living background — its parts are all there ───────────────────
 section "26. LIVING BACKGROUND"
 sky_src="$HERE/sky"

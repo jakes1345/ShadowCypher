@@ -11,6 +11,7 @@ depends=(
     'shadowos-tools'    # the shadow-* scripts behind the key bindings and the bar
     'hyprland' 'hyprpaper' 'hypridle' 'hyprlock' 'polkit-kde-agent'
     'shadowos-sky'      # the living background shadowos-wallpaper starts
+    'shadowos-guide'    # the guide shadowos-welcome opens at the first login
     'swaybg'            # the still picture where hyprpaper cannot run: no GPU, as in most VMs
     'waybar' 'mako' 'wofi' 'libnotify'
     'foot' 'ghostty'
@@ -31,7 +32,7 @@ optdepends=(
     'zsh-syntax-highlighting: command highlighting'
     'torsocks: the torip alias'
     'fastfetch: the ff alias'
-    'firefox: browser on SUPER+B when LibreWolf is not installed'
+    'firefox: browser on Windows + B when LibreWolf is not installed'
     'mpv: default video and audio player'
     'imv: default image viewer'
     'thunar: default file manager for folders'

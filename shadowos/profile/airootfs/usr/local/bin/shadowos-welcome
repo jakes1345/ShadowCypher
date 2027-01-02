@@ -1,100 +1,28 @@
 #!/usr/bin/env bash
-# shadowos-welcome — the welcome guide: pick a mode, learn three keys.
+# shadowos-welcome — opens the guide that shows how to use ShadowOS.
 #
-#   shadowos-welcome           how the session starts it: shown once per account,
-#                              then never again
-#   shadowos-welcome --again   from the menu or the settings: always shown
+#   shadowos-welcome           how the session starts it: until somebody has
+#                              closed the guide once, then never again
+#   shadowos-welcome --again   from the bar, a key, the menu or the settings:
+#                              always
 #
-# Offline, installs nothing.
+# The guide is a window of its own, shadowos-guide. It needs neither a terminal
+# nor the graphics card: whoever sees it has used neither yet.
+set -u
 
-STAMP="$HOME/.config/shadowos/welcome.stamp"
-if [[ ${1:-} != --again && -f $STAMP ]]; then
-    exit 0
-fi
+GUIDE=/usr/local/bin/shadowos-guide
 
-# Not in a terminal window? Open one. Both ends are checked: the session starts
-# this with the login VT as its input and nowhere to write to, and the guide
-# then ran unseen, waiting for an Enter nobody could type.
-if [[ ! ( -t 0 && -t 1 ) && -n "${WAYLAND_DISPLAY:-}" && -z "${SHADOWOS_WELCOME_TTY:-}" ]]; then
-    export SHADOWOS_WELCOME_TTY=1
-    command -v shadow-term >/dev/null && exec shadow-term --title "Welcome to ShadowOS" -e "$0" "$@"
-    for term in ghostty kitty foot alacritty; do
-        command -v "$term" >/dev/null && exec "$term" -e "$0" "$@"
-    done
-    exit 0
-fi
+# The desktop can start this before it takes windows. One that could not open
+# is tried again, for about half a minute.
+for pause in 1 2 4 8 15 0; do
+    "$GUIDE" "$@" 2> >(logger -t shadowos-guide 2> /dev/null)
+    status=$?
+    (( status )) || exit 0
+    # The session is over, or somebody stopped it.
+    (( status == 130 || status == 143 )) && exit 0
+    logger -t shadowos-welcome -- "the guide ended with status $status" 2> /dev/null
+    sleep "$pause"
+done
 
-G='\033[38;2;0;224;164m'   # ShadowCypher teal
-W='\033[38;2;230;237;243m'
-S='\033[38;2;141;150;160m'
-D='\033[38;2;61;75;92m'
-B='\033[1m'; R='\033[0m'
-
-line() { printf "${D}%s${R}\n" "────────────────────────────────────────────────────────"; }
-
-clear
-printf "\n${G}${B}"
-cat <<'EOF'
-   ███████ ██   ██  █████  ██████   ██████  ██     ██
-   ██      ██   ██ ██   ██ ██   ██ ██    ██ ██     ██
-   ███████ ███████ ███████ ██   ██ ██    ██ ██  █  ██
-        ██ ██   ██ ██   ██ ██   ██ ██    ██ ██ ███ ██
-   ███████ ██   ██ ██   ██ ██████   ██████   ███ ███
-EOF
-printf "${R}   ${S}ShadowCypher  ·  sovereign personal security${R}\n\n"
-line
-# On the live system the account has a password nobody has chosen.
-live_password=$(cat /etc/shadowos/live-password 2>/dev/null)
-if [[ -n $live_password ]]; then
-    printf "\n${W}Your password in this live session:${R}  ${G}${B}%s${R}\n" "$live_password"
-    printf "${S}You need it to change the mode and to unlock the screen. It is a new one at every\nstart, and SUPER + I shows it again.${R}\n"
-fi
-printf "\n${W}${B}Welcome.${R} ${S}Three modes to start in. Pick one now, switch any time.${R}\n\n"
-printf "  ${G}${B}normal${R}    daily driver — full network, all apps, no restrictions\n"
-printf "  ${G}${B}privacy${R}   everything through Tor or not at all, MAC randomized, sandboxed browsers\n"
-printf "  ${G}${B}ghost${R}     privacy, plus a home directory and system log kept in memory, USB locked\n\n"
-line
-
-# ── pick a mode ──────────────────────────────────────────────────────────────
-mode=""
-if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v wofi >/dev/null; then
-    # Low on the screen: in the middle it covers the three lines above, which
-    # are what the choice is made from.
-    mode=$(printf "normal\nprivacy\nghost" \
-        | wofi --dmenu --prompt="default mode →" --location=bottom --yoffset=-120 \
-               --height=200 --cache-file /dev/null 2>/dev/null)
-fi
-if [[ -z "$mode" ]]; then
-    printf "\n${W}Default mode${R} ${S}[normal/privacy/ghost]${R} ${G}▸${R} "
-    read -r mode
-fi
-mode="${mode,,}"
-case "$mode" in normal|privacy|ghost) ;; *) mode="normal" ;; esac
-
-# Switching needs the password; staying in the mode the machine is in does not.
-current=$({ tr -d '[:space:]' < /var/lib/shadowos/current-mode; } 2>/dev/null)
-if [[ $mode == "${current:-normal}" ]]; then
-    printf "\n${G}▸${R} staying in ${B}$mode${R} mode\n"
-else
-    printf "\n${G}▸${R} setting mode: ${B}$mode${R}\n"
-    if ! shadow-mode "$mode"; then
-        printf "${S}  (could not apply now — run: sudo shadow-mode $mode)${R}\n"
-    fi
-fi
-
-# ── keybinds ─────────────────────────────────────────────────────────────────
-printf "\n"; line
-printf "\n${W}${B}Three keys to know${R}\n\n"
-printf "  ${G}${B}SUPER + D${R}        app launcher\n"
-printf "  ${G}${B}SUPER + Return${R}   terminal\n"
-printf "  ${G}${B}SUPER + M${R}        mode picker  ${S}(or: shadow-mode <name>)${R}\n\n"
-printf "  ${S}Full tour any time:${R} ${G}SUPER + F1${R}  ${S}or${R}  ${G}shadowos-tour${R}\n"
-printf "  ${S}Make it yours (starting mode, DNS, apps, local AI):${R} ${G}shadowos-setup${R}\n\n"
-line
-
-# ── stamp ────────────────────────────────────────────────────────────────────
-mkdir -p "$(dirname "$STAMP")"
-date -Is > "$STAMP"
-
-printf "\n${S}Done. Press Enter to close.${R} "
-read -r _
+notify-send "Welcome to ShadowOS" "The guide could not open. Windows + F1 tries again. Windows + D shows all programs." 2> /dev/null
+exit 1

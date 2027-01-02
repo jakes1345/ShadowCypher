@@ -43,6 +43,7 @@ tooltip label {
 #network,
 #pulseaudio,
 #battery,
+#custom-help,
 #custom-settings,
 #custom-power {
   margin: 5px 2px;
@@ -58,6 +59,7 @@ tooltip label {
 #network:hover,
 #pulseaudio:hover,
 #battery:hover,
+#custom-help:hover,
 #custom-settings:hover {
   background: rgba(255, 255, 255, 0.06);
 }

@@ -53,6 +53,7 @@ _live_only=(
 _built=(
     shadowos-installer          # the installer's window: only the ISO has it
     shadowos-sky                # the living background: the package shadowos-sky
+    shadowos-guide              # the first-start guide: the package shadowos-guide
 )
 
 package() {

@@ -8,7 +8,7 @@
 
   "modules-left": ["hyprland/workspaces"],
   "modules-center": ["clock"],
-  "modules-right": ["network", "pulseaudio", "tray"],
+  "modules-right": ["network", "pulseaudio", "tray", "custom/help"],
 
   "hyprland/workspaces": {
     "format": "{id}",
@@ -39,5 +39,11 @@
   "tray": {
     "spacing": 8,
     "icon-size": 16
+  },
+
+  "custom/help": {
+    "format": "?",
+    "tooltip-format": "How to use ShadowOS  ·  Windows + F1",
+    "on-click": "/usr/local/bin/shadowos-welcome --again"
   }
 }

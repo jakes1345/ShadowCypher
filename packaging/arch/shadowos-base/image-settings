@@ -31,6 +31,9 @@
 # The browser's settings are among them, in /etc/librewolf. LibreWolf's own
 # configuration would undo some, so it gets one that does not; see below.
 #
+# An image also had a list of fonts that left most of them out. That is put
+# right here too; see "The list of fonts".
+#
 # On any other machine it does nothing. A machine is one from the image if it
 # has the desktop's configuration in /etc/shadowos/desktop, which is also how
 # shadowos-session-start tells.
@@ -271,6 +274,22 @@ elif [[ -f $browser_prefs && -f $browser_theirs ]]; then
     fi
 elif [[ -e $browser_cfg ]]; then
     rm -f "$browser_cfg" || failed+=("$browser_cfg")
+fi
+
+# ── The list of fonts ────────────────────────────────────────────────────────
+# Images made with fontconfig 2.19 had a list with the first font package only,
+# and boxes for the icons in the bar. fontconfig goes by the dates of the
+# directories, so an installed system keeps that list for good. A directory with
+# fonts in it that the list has nothing of: make the list again, from nothing.
+if command -v fc-list > /dev/null; then
+    listed=$(FONTCONFIG_SYSROOT=$root fc-list --format "%{file}\n" 2> /dev/null)
+    for dir in "$root"/usr/share/fonts/*/; do
+        dir=${dir#"$root"}
+        compgen -G "$root$dir*.[ot]t[fc]" > /dev/null || continue
+        grep -qF "$dir" <<< "$listed" && continue
+        FONTCONFIG_SYSROOT=$root fc-cache -rs > /dev/null 2>&1 && changed+=("/var/cache/fontconfig") || failed+=("/var/cache/fontconfig")
+        break
+    done
 fi
 
 # ── The record, and what there is to say ─────────────────────────────────────

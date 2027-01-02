@@ -292,5 +292,5 @@ done
 
 (( ${#failed[@]} )) && die "Not ready: ${failed[*]}. Run this again to carry on where it stopped."
 echo
-echo "Ask it: SUPER + Space, or: ollama run ${models[0]}"
+echo "Ask it: Windows + Space, or: ollama run ${models[0]}"
 echo "Switch AI off again: shadowos-ai-setup --off"

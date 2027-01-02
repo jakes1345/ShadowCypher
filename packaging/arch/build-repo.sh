@@ -48,6 +48,7 @@ PACKAGES=(
     rnp
     shadowcypher
     shadowos-sky
+    shadowos-guide
     shadowos-wipe
 )
 # Packages that a later package in PACKAGES needs to build. pacman cannot

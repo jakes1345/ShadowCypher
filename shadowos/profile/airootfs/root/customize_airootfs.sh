@@ -34,6 +34,18 @@ systemctl set-default graphical.target
 # the name and version of the image to the first.
 echo "shadowos" > /etc/hostname
 
+# ── The list of fonts ────────────────────────────────────────────────────────
+# Made from nothing. pacman made one while it installed the packages, and a
+# program that one of them runs can have asked for fonts when only the first was
+# there. From fontconfig 2.19 that first list stays: the build gives every
+# directory the same date (SOURCE_DATE_EPOCH), so to fontconfig none has changed
+# since. The image then had 24 fonts of 742, and a box for every icon in the bar.
+fc-cache -rs
+if [[ $(fc-match --format "%{family}" "JetBrainsMono Nerd Font") != *"JetBrainsMono Nerd Font"* ]]; then
+    echo "customize_airootfs: the font with the icons of the bar is not found" >&2
+    exit 1
+fi
+
 # ── Plymouth theme ────────────────────────────────────────────────────────────
 plymouth-set-default-theme -R shadowos 2>/dev/null \
     || plymouth-set-default-theme shadowos 2>/dev/null \

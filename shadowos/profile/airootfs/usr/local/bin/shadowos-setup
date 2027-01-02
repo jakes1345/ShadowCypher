@@ -245,7 +245,7 @@ load_conf "$CONF" || true
 clear
 printf "\n${G}${B}SHADOWOS SETUP${R}  ${S}make it yours. Enter keeps what is marked.${R}\n"
 
-title "1/4  Starting mode" "The mode this machine is in after every boot. Switch any time with SUPER+M."
+title "1/4  Starting mode" "The mode this machine is in after every boot. Switch any time with Windows + M."
 MODE=$(pick_one "$MODE" "${MODES[@]}")
 
 title "2/4  DNS" "Who answers your domain lookups. All are encrypted and publish a no-logging policy."

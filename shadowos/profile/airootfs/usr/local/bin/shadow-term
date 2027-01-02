@@ -1,9 +1,40 @@
 #!/usr/bin/env bash
-# shadow-term — launch the preferred terminal (ghostty → kitty → foot → alacritty).
+# shadow-term — open a terminal (ghostty → kitty → foot → alacritty).
 # Usage: shadow-term                      open a shell
 #        shadow-term [-e] cmd [args…]     run a command
 #        shadow-term --title T [-e] cmd   set the window title
+#
+# The first one that gets a window open is the one. Ghostty draws with the
+# graphics card. Where the card or its driver cannot do what it needs, it gives
+# up without a window and still says all went well (status 0), so its status
+# does not tell. What tells is whether the command began: the terminal runs it
+# through "shadow-term --inside <mark>", and that takes the mark away. If the
+# mark is still there when the terminal has ended, the next one gets its turn.
+# foot needs no graphics card.
+#
+# Ends with 69 if none could open one.
 set -uo pipefail
+
+if [[ "${1:-}" == "--inside" ]]; then
+    rm -f -- "${2:?}"
+    shift 2
+    if (( $# )); then
+        command -v -- "$1" > /dev/null && exec "$@"
+        echo "There is no program called $1."
+        read -rsn1 -p "Press any key to close this window."
+        exit 127
+    fi
+    shell=${SHELL:-$(getent passwd "$UID" | cut -d: -f7)}
+    [[ -x $shell ]] || shell=/bin/bash
+    # Ghostty tells a shell it starts itself about the window: where a command
+    # begins, which directory a new tab opens in. This is how it does it for zsh.
+    zsh=${GHOSTTY_RESOURCES_DIR:-}/shell-integration/zsh
+    if [[ ${shell##*/} == zsh && -n ${GHOSTTY_RESOURCES_DIR:-} && -r $zsh/.zshenv ]]; then
+        [[ -v ZDOTDIR ]] && export GHOSTTY_ZSH_ZDOTDIR=$ZDOTDIR
+        export ZDOTDIR=$zsh
+    fi
+    exec "$shell"
+fi
 
 title=""
 if [[ "${1:-}" == "--title" ]]; then
@@ -11,17 +42,31 @@ if [[ "${1:-}" == "--title" ]]; then
 fi
 [[ "${1:-}" == "-e" ]] && shift
 
+mark=$(mktemp -- "${XDG_RUNTIME_DIR:-/tmp}/shadow-term.XXXXXX") || exit 69
+trap 'rm -f -- "$mark"' EXIT
+self=$(readlink -f -- "$0")
+
+tried=()
 for term in ghostty kitty foot alacritty; do
     command -v "$term" >/dev/null 2>&1 || continue
     args=()
     case "$term" in
-        ghostty)   [[ -n "$title" ]] && args+=("--title=$title"); (( $# )) && args+=(-e "$@") ;;
-        kitty)     [[ -n "$title" ]] && args+=(--title "$title"); (( $# )) && args+=("$@") ;;
-        foot)      [[ -n "$title" ]] && args+=(--title "$title"); (( $# )) && args+=("$@") ;;
-        alacritty) [[ -n "$title" ]] && args+=(--title "$title"); (( $# )) && args+=(-e "$@") ;;
+        ghostty)   [[ -n "$title" ]] && args+=("--title=$title"); args+=(-e) ;;
+        alacritty) [[ -n "$title" ]] && args+=(--title "$title"); args+=(-e) ;;
+        *)         [[ -n "$title" ]] && args+=(--title "$title") ;;
     esac
-    exec "$term" "${args[@]}"
+    "$term" "${args[@]}" "$self" --inside "$mark" "$@"
+    status=$?
+    [[ -e $mark ]] || exit "$status"
+    tried+=("$term")
+    logger -t shadow-term -- "$term ended with status $status and opened no window; trying the next" 2>/dev/null
 done
 
-notify-send -u critical "ShadowOS" "No terminal emulator installed (expected ghostty)" 2>/dev/null
-exit 1
+if (( ${#tried[@]} )); then
+    why="None of these could open a window: ${tried[*]}"
+else
+    why="There is no terminal on this system. ShadowOS has Ghostty and foot."
+fi
+echo "shadow-term: $why" >&2
+notify-send -u critical "No terminal" "$why" 2>/dev/null
+exit 69
