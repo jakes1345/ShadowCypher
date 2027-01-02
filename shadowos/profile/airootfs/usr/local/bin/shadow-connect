@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# shadow-connect — connect to the Tor network, once somebody has said how.
+#
+#   shadow-connect            with the bridges that are set, or directly
+#   shadow-connect --direct   directly
+#   shadow-connect --hidden   through the bridges that ship with Tor Browser
+#   shadow-connect --status   is Tor waiting, connecting or connected?
+#
+# A live system starts with the Tor firewall up and Tor not running. Nothing
+# leaves the machine, not even a sign that it uses Tor, and this is what the
+# guide runs when somebody has chosen. Directly, whoever runs the network can
+# see that this machine connects to Tor, though not what for. Through bridges
+# the connection is disguised: harder to recognise, slower, and it works on
+# networks that block Tor. The built-in bridges are public, so a network that
+# looks hard enough can know them too; shadow-bridges takes ones of your own.
+#
+# While it connects it writes a line each time Tor gets further, "<percent>
+# <what it is doing>". It ends with 0 when Tor is connected, 1 when it is not
+# after a while (Tor keeps trying), 2 when it was asked for something it does
+# not do, 3 when Tor says the clock is wrong.
+#
+# No password is asked of whoever sits at the machine (org.shadowcypher.policy).
+# All it can do is let Tor connect, and only until Tor has: with a connection
+# up it changes nothing. Opening the network without Tor is shadow-mode's, and
+# asks.
+set -uo pipefail
+# Whoever asked may have gone before Tor is there. That is no reason to stop.
+trap "" PIPE
+
+# shellcheck source=/dev/null
+source /etc/shadowos/modes/_torwall.sh
+
+usage() { sed -n '4,7s/^# \{0,1\}//p' "$0"; }
+
+how=${1:-}
+case $how in
+    "" | --direct | --hidden | --status) ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+(( $# <= 1 )) || { usage >&2; exit 2; }
+
+if [[ $how == --status ]]; then
+    if [[ -e $TOR_WAITS ]]; then echo waiting
+    elif ! systemctl is-active --quiet tor; then echo off
+    elif tor_is_connected; then echo connected
+    else echo connecting; fi
+    exit 0
+fi
+
+[[ $EUID -eq 0 ]] || exec pkexec "$(readlink -f "$0")" "$@"
+
+# Only in a mode where everything goes through Tor does this mean anything.
+mode=$({ tr -d '[:space:]' < /var/lib/shadowos/current-mode; } 2> /dev/null)
+if [[ $mode != privacy && $mode != ghost ]] || ! torwall_is_up; then
+    echo "This computer is in ${mode:-normal} mode and does not go through Tor. For that: shadow-mode privacy" >&2
+    exit 2
+fi
+if systemctl is-active --quiet tor && tor_is_connected; then
+    echo "100 Done"
+    exit 0
+fi
+
+# Which way, before Tor says its first word to anybody. Bridges of somebody's
+# own are never replaced by the built-in ones from here: setting them took a
+# password.
+bridges=$(/usr/local/bin/shadow-bridges state)
+case $how in
+    --hidden)
+        if [[ $bridges == off ]]; then
+            said=$(/usr/local/bin/shadow-bridges builtin 2>&1) || { echo "$said" >&2; exit 1; }
+        fi ;;
+    --direct)
+        if [[ $bridges == built-in* ]]; then
+            said=$(/usr/local/bin/shadow-bridges off 2>&1) || { echo "$said" >&2; exit 1; }
+        fi ;;
+esac
+
+started_by_mode tor || { echo "Tor did not start: systemctl status tor" >&2; exit 1; }
+rm -f "$TOR_WAITS"
+pkill -RTMIN+8 waybar 2> /dev/null || true
+
+# A bridge takes longer: each has to answer before Tor knows whether it can use
+# it.
+limit=90
+[[ $(/usr/local/bin/shadow-bridges state) == off ]] || limit=180
+before=""
+for (( second = 0; second < limit; second++ )); do
+    now=$(tor_progress)
+    if [[ -n $now && $now != "$before" ]]; then
+        echo "$now"
+        before=$now
+    fi
+    if [[ $now == "100 "* ]]; then
+        pkill -RTMIN+8 waybar 2> /dev/null || true
+        exit 0
+    fi
+    if (( second > 5 )) && tor_blames_the_clock; then
+        say_clock_is_wrong "" >&2
+        exit 3
+    fi
+    sleep 1
+done
+echo "Tor has not connected yet. It keeps trying, and nothing leaves this computer until it has." >&2
+exit 1

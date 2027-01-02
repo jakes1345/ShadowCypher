@@ -386,6 +386,21 @@ jobs:
             echo "::warning title=BIOS boot not tested::This runner has no KVM, so the ISO was only booted from UEFI."
           fi
 
+      # That nothing leaves the machine before somebody has said how it is to
+      # connect, and nothing but Tor's connections after that: everything the ISO
+      # sends from the moment it is switched on is recorded, while programs in it
+      # try to get out. An ISO that lets anything else through is not uploaded or
+      # released.
+      - name: Record what it sends from the moment it is switched on
+        run: |
+          sudo apt-get install --yes --no-install-recommends tcpdump
+          iso=$(ls /tmp/iso-out/*.iso)
+          if [[ -e /dev/kvm ]]; then
+            sudo BOOT_TEST=wire BOOT_TEST_FIRMWARE=uefi bash shadowos/tests/boot-test.sh "$iso" /tmp/boot-test/wire
+          else
+            echo "::warning title=Wire not recorded::This runner has no KVM, so what the ISO sends was not recorded."
+          fi
+
       # What a live session leaves in the computer when it ends: the ISO is booted from a USB
       # stick, and the stick is pulled out, or the power button pressed. An ISO that leaves
       # anything in memory is not uploaded or released.

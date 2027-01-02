@@ -43,7 +43,7 @@
     "return-type": "json",
     "interval": 10,
     "signal": 8,
-    "on-click": "/usr/local/bin/shadow-mode picker"
+    "on-click": "/usr/local/bin/shadow-mode-bar --click"
   },
 
   // Shown only while the tor service is running (any mode — see SUPER+SHIFT+T)

@@ -59,6 +59,10 @@ table inet shadow_privacy {
     chain out {
         type filter hook output priority filter; policy drop;
 
+        # How "shadow-mode check" sees that this firewall is there without sending
+        # anything to a network: a port on this machine that nothing else refuses.
+        ip daddr 127.0.0.9 udp dport 9 reject with icmpx admin-prohibited
+
         oifname "lo" accept
 
         # A packet that to_tor has just redirected still carries the interface

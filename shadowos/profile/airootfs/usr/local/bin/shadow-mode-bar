@@ -5,9 +5,20 @@
 # and ghost that record is not taken on trust: every time the pill is drawn,
 # "shadow-mode check" tries to get a packet out past Tor, and the pill turns
 # into a warning if it can.
+#
+# A live system starts closed, with Tor waiting to be told how to connect. Then
+# the pill says that, and a click on it (--click) asks. Any other time a click
+# opens the choice of modes.
 set -uo pipefail
 
 STATE_FILE="/var/lib/shadowos/current-mode"
+TOR_WAITS=/run/shadowos/tor-waits
+
+if [[ ${1:-} == --click ]]; then
+    if [[ -e $TOR_WAITS ]]; then exec /usr/local/bin/shadowos-welcome --online; fi
+    exec /usr/local/bin/shadow-mode picker
+fi
+
 mode="$({ tr -d '[:space:]' < "$STATE_FILE"; } 2>/dev/null)"
 class=""
 
@@ -36,11 +47,17 @@ case "$mode" in
 esac
 
 text="$icon $mode"
+click="Click to switch  ·  Windows + M"
 if [[ $mode == privacy || $mode == ghost ]] && ! /usr/local/bin/shadow-mode check; then
     class="mode-alert"
     text="󰀦 $mode is OFF"
     desc="NOT PROTECTED: connections are leaving this machine without Tor.\\nThe Tor firewall is not loaded. Click and choose $mode to load it again."
+elif [[ -e $TOR_WAITS ]]; then
+    class="mode-waits"
+    text="$icon not connected"
+    desc="Nothing leaves this computer yet. Tor waits for you to say how to connect."
+    click="Click to go online"
 fi
 
-printf '{"text":"%s","alt":"%s","class":"%s","tooltip":"ShadowOS mode: %s\\n%s\\n\\nClick to switch  ·  Windows + M"}\n' \
-    "$text" "$mode" "${class:-mode-$mode}" "$mode" "$desc"
+printf '{"text":"%s","alt":"%s","class":"%s","tooltip":"ShadowOS mode: %s\\n%s\\n\\n%s"}\n' \
+    "$text" "$mode" "${class:-mode-$mode}" "$mode" "$desc" "$click"

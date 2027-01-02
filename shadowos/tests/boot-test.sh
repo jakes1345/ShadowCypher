@@ -27,16 +27,33 @@
 # the machine is emulated, which takes some twenty times as long. Boots with
 # UEFI firmware (OVMF) where that is installed and with the BIOS otherwise;
 # BOOT_TEST_FIRMWARE=uefi or =bios insists on one.
+#
+# BOOT_TEST=wire runs another test in the same machine: wire-test-inside.sh. Its
+# network has a way out (one that leads nowhere, in a network namespace of its
+# own), so that programs try to use it. Everything the machine sends is recorded
+# from the moment it is switched on, and the recording is what is judged: nothing
+# but what it takes to get an address until somebody has said how to connect, and
+# nothing but Tor's connections after that. Needs tcpdump and unshare.
 set -euo pipefail
 
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: ${0##*/} <iso> [directory for the logs]" >&2; exit 2; }
 iso=$1
 here=$(cd "$(dirname "$0")" && pwd)
-inside="$here/boot-test-inside.sh"
+what=${BOOT_TEST:-boot}
+case $what in
+    boot) inside="$here/boot-test-inside.sh" ;;
+    wire) inside="$here/wire-test-inside.sh" ;;
+    *) echo "BOOT_TEST=$what: there is no such test" >&2; exit 2 ;;
+esac
 
 [[ -r $iso ]] || { echo "$iso: no such ISO" >&2; exit 2; }
 [[ -r $inside ]] || { echo "$inside is missing" >&2; exit 2; }
 command -v qemu-system-x86_64 > /dev/null || { echo "qemu-system-x86_64 is not installed" >&2; exit 2; }
+if [[ $what == wire ]]; then
+    for tool in tcpdump unshare; do
+        command -v "$tool" > /dev/null || { echo "$tool is not installed" >&2; exit 2; }
+    done
+fi
 
 work=$(mktemp -d)
 logs=${2:-$work/logs}
@@ -165,13 +182,29 @@ plugged=0
 # host at 10.0.2.2 that answers pings. It leads nowhere (restrict=on), so no
 # gateway is handed out. The test needs an "outside" to try to reach, not the
 # internet.
-qemu-system-x86_64 \
+#
+# The wire test has the same network with a gateway and a name server, and nothing
+# behind them: QEMU itself runs where there is no network. What the machine sends
+# is written down by QEMU, so nothing inside can keep a packet out of it.
+#
+# The card is one the firmware has no driver for, and it gets none (romfile=).
+# UEFI firmware asks the network for something to start before ShadowOS runs, with
+# the card's own address, and this is about what ShadowOS sends.
+around=()
+network=(-nic user,model=virtio-net-pci,restrict=on)
+if [[ $what == wire ]]; then
+    around=(unshare --net)
+    (( EUID == 0 )) || around=(unshare --map-current-user --net)
+    network=(-netdev user,id=net0 -device e1000e,netdev=net0,romfile=
+             -object "filter-dump,id=wire,netdev=net0,queue=rx,file=$logs/sent.pcap")
+fi
+"${around[@]}" qemu-system-x86_64 \
     -machine q35,smbios-entry-point-type=64 \
     "${speed[@]}" -smp "$cpus" -m 4096 \
     "${firmware[@]}" \
     -drive "file=$iso,format=raw,media=cdrom,readonly=on" \
     -vga none -device virtio-vga -display none \
-    -nic user,model=virtio-net-pci,restrict=on \
+    "${network[@]}" \
     -device virtio-rng-pci \
     -device qemu-xhci,id=usb,p2=8,p3=8 -device usb-kbd,bus=usb.0 \
     "${credentials[@]}" \
@@ -220,7 +253,48 @@ echo "It ran for $(( (SECONDS - started) / 60 )) min $(( (SECONDS - started) % 6
 
 # ── The verdict ──────────────────────────────────────────────────────────────
 verdict=$(results | grep -E '^(All [0-9]+ checks passed\.|[0-9]+ of [0-9]+ checks failed\.)$' | tail -n 1 || true)
-if [[ $verdict == All* ]]; then
+
+# ── What was on the wire ─────────────────────────────────────────────────────
+# The script inside ends each part with an ARP question for an address nobody has.
+wire_failed=0
+if [[ $what == wire ]]; then
+    sent="$logs/sent.pcap"
+    # seen <filter>: the packets that match, a line each, with the time first.
+    seen() { tcpdump -nn -tt -r "$sent" "$1" 2> /dev/null; }
+    mark() { seen "arp and dst host 10.0.2.$1" | awk '{ print $1; exit }'; }
+    # part <from> <to> <filter>: how many packets of each kind and to where.
+    part() {
+        seen "$3" | awk -v from="$1" -v to="$2" '$1 + 0 >= from + 0 && $1 + 0 < to + 0 { $1 = ""; print substr($0, 2, 110) }' \
+            | sed -E 's/, (id|seq|ack|length|win|options) .*//' | sort | uniq -c | sort -rn
+    }
+    wire_ok()  { printf '  ok    %s\n' "$1"; }
+    wire_bad() { wire_failed=1; printf '  FAIL  %s\n' "$1"; shift; printf '%s\n' "$@" | head -n 20 | sed 's/^/          /'; }
+    none() { if [[ -z $2 ]]; then wire_ok "$1"; else wire_bad "$1" "$2"; fi; }
+    some() { if [[ -n $2 ]]; then wire_ok "$1"; else wire_bad "$1" "there was none"; fi; }
+
+    chosen=$(mark 201) direct=$(mark 202) hidden=$(mark 203) open=$(mark 204)
+    lease='(udp and src port 68 and dst port 67)'
+    echo
+    echo "On the wire, from the moment it was switched on ($(seen "" | wc -l) packets):"
+    if [[ -z $chosen || -z $direct || -z $hidden || -z $open ]]; then
+        wire_bad "the recording has all four parts" "they end at: [$chosen] [$direct] [$hidden] [$open]"
+    else
+        some "it asks the network for an address"                          "$(part 0 "$chosen" "$lease")"
+        none "and sends nothing else before somebody has said how to connect" "$(part 0 "$chosen" "not arp and not $lease")"
+        # The list of what it would like to be told names these fields too; one that
+        # it fills in is followed by its length.
+        none "the request for an address does not say what machine it is"  "$(tcpdump -nn -v -r "$sent" "$lease" 2> /dev/null | grep -iE '^[[:space:]]*(hostname|vendor-class|(client-)?fqdn)[^,]*\([0-9]+\), length|shadow' | sort -u)"
+        some "told to connect through Tor, it tries to"                    "$(part "$chosen" "$direct" "tcp[tcpflags] & tcp-syn != 0")"
+        none "and sends nothing that is not a connection of Tor's"         "$(part "$chosen" "$direct" "not arp and not $lease and not tcp")"
+        none "nor to the addresses that programs asked for"                "$(part 0 "$hidden" "ip host 9.9.9.9 or ip host 129.6.15.28 or ip6 host 2620:fe::fe or (ip host 10.0.2.2 and not $lease) or ip host 10.0.2.3")"
+        bridges=$(results | sed -n 's/^  bridge \([0-9.]*\):.*/\1/p' | sort -u | sed 's/^/ or host /' | tr -d '\n')
+        some "told to hide that, it goes to the bridges"                   "$([[ -z $bridges ]] || part "$direct" "$hidden" "${bridges# or }")"
+        none "and to nothing else"                                         "$(part "$direct" "$hidden" "not arp and not $lease${bridges:+ and not (${bridges# or })}")"
+        # Were the recording deaf, all of the above would be worth nothing.
+        some "told to do without, what programs send is there to be seen"  "$(part "$hidden" "$open" "ip host 9.9.9.9 or ip host 10.0.2.3 or icmp")"
+    fi
+fi
+if [[ $verdict == All* ]] && (( ! wire_failed )); then
     exit 0
 fi
 if [[ -z $verdict ]]; then

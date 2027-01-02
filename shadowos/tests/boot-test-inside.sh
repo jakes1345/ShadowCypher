@@ -147,6 +147,8 @@ expect "shadow-mode is the one from shadowos-tools" \
     "$(command -v shadow-mode) $(pacman -Qqo "$(command -v shadow-mode)" 2> /dev/null)" "/usr/bin/shadow-mode shadowos-tools"
 hiding=""
 for file in /usr/local/bin/*; do
+    # Protected, the mode has the browser opened in its sandbox by such a link.
+    [[ $(readlink "$file") == /usr/bin/firejail ]] && continue
     [[ -e /usr/bin/${file##*/} ]] && hiding+=" ${file##*/}"
 done
 expect "nothing in /usr/local/bin hides a packaged program" "${hiding# }" ""
@@ -312,6 +314,30 @@ else
     bad "and listening on 127.0.0.1, network or no network" "what it said last:" \
         "$(journalctl -b -u dnscrypt-proxy.service --no-pager -o cat -n 5 2>&1 | cut -c1-200)"
 fi
+
+# ── Closed from the start ────────────────────────────────────────────────────
+# A live system comes up with the Tor firewall in place and Tor waiting to be
+# told how to connect. wire-test-inside.sh looks at what it sends from its first
+# second. This is that it says so, and that the rest of the test, which needs
+# the network open, gets it the way a person would.
+echo
+echo "Closed until somebody says how to connect:"
+has_address() { grep -q ' inet ' <<< "$(ip -4 -o addr show scope global 2> /dev/null)"; }
+if within 60 has_address; then ok "it is on the network"; else bad "it is on the network" "$(nmcli -t -f DEVICE,TYPE,STATE device 2>&1 | paste -sd' ')"; fi
+expect "in privacy mode, which nobody had to switch on"    "$(cat /var/lib/shadowos/current-mode 2>&1)" privacy
+expect "Tor is not running, and waits"                     "$(systemctl is-active tor.service 2>&1) $(shadow-connect --status 2>&1)" "inactive waiting"
+expect "the outside is not reached, by root"               "$(reaches $OUTSIDE)" no
+expect "nor by the live user"                              "$(reaches $OUTSIDE shadow)" no
+run shadow-mode check
+went "shadow-mode check agrees that nothing can leave"
+expect "shadow-mode status says what it waits for"         "$(shadow-mode status 2>&1 | grep -c 'waiting for you to say how to connect')" 1
+expect "the bar says that it is not connected"             "$(shadow-mode-bar | jq -r .class)" mode-waits
+expect "USB is left open, for a keyboard that comes late or somebody's files" \
+    "$(systemctl is-active usbguard.service 2>&1) $(cat /sys/bus/usb/devices/usb*/authorized_default 2> /dev/null | sort -u | paste -sd' ')" "inactive 1"
+run shadow-mode normal
+went "it can be told to do without Tor"
+expect "which ends the waiting"                            "$(shadow-connect --status 2>&1) $(shadow-mode-bar | jq -r .class)" "off mode-normal"
+expect "and opens the network"                             "$(reaches $OUTSIDE)" yes
 
 # ── The network ──────────────────────────────────────────────────────────────
 echo
@@ -865,11 +891,18 @@ expect "shadow-leak-test finds nothing that gives the machine away" \
     "$rc $(grep -c '✗' <<< "$said") $(grep -c 'a test packet was refused' <<< "$said") $(grep -c 'could not be told' <<< "$said")" "0 0 1 1"
 nft delete table inet shadow_privacy 2> /dev/null
 run as_shadow shadow-leak-test
-expect "and says so when the mode's firewall is gone"      "$rc $(grep -c '✗ a test packet left this machine without Tor' <<< "$said")" "1 1"
+expect "and says so when the mode's firewall is gone"      "$rc $(grep -c '✗ the Tor firewall is not there: connections can leave this machine without Tor' <<< "$said")" "1 1"
 run as_shadow shadow-update --check
 expect "nor does shadow-update fetch anything then"         "$rc $(grep -c 'Nothing was fetched' <<< "$said")" "1 1"
 shadow-mode firewall > /dev/null 2>&1
 expect "which is loaded again and holds"                   "$(reaches $OUTSIDE) $(shadow-mode check; echo $?)" "no 0"
+# After an update that came with other rules, the ones in the kernel are still those
+# of the version before, and shadow-mode cannot make itself heard in them. The
+# package loads them again when it is updated.
+sed "/127\.0\.0\.9/d" /etc/shadowos/modes/privacy/tor.nft | nft -D tor_uid="$(id -u tor)" -D onion_net=127.192.0.0/10 -f -
+before=$(shadow-mode check > /dev/null 2>&1; echo $?)
+bash -c 'source "$1" && post_upgrade' - /var/lib/pacman/local/shadowos-tools-[0-9]*/install > /dev/null 2>&1
+expect "an update of the package brings in the rules it came with" "$before $(shadow-mode check > /dev/null 2>&1; echo $?) $(reaches $OUTSIDE)" "1 0 no"
 run shadow-vpn up boottest
 expect "a VPN tunnel is refused in this mode"              "$rc $(ip link show dev boottest > /dev/null 2>&1 && echo up || echo none)" "1 none"
 systemctl restart nftables.service
@@ -1112,6 +1145,33 @@ if a_relay "$seen_as"; then ok "and what is asked in it comes from a relay too";
 run shadow-mode normal
 went "ghost mode switches off"
 expect "the page sees this machine's address again"        "$(asked_from $PAGE)" "$US"
+
+# From the start once more, as a live system makes it: closed, until whoever sits
+# at it has said how. Saying so takes no password, from the desktop's session.
+in_session() { # <seconds to wait> <command>: what it said is in $said, how it ended in $rc
+    local wait=$1 out=/home/shadow/in-session
+    rm -f "$out" "$out.rc"
+    as_shadow hyprctl -i 0 dispatch "hl.dsp.exec_cmd([[sh -c '$2 > $out 2>&1; echo \$? > $out.rc']])" > /dev/null 2>&1
+    within "$wait" test -s "$out.rc" || true
+    said=$(cat "$out" 2>&1)
+    rc=$(cat "$out.rc" 2> /dev/null || echo "nothing")
+    rm -f "$out" "$out.rc"
+}
+rm -f /var/lib/shadowos/current-mode /run/shadowos/mode-restored
+run shadow-mode restore
+expect "started again from the beginning, Tor waits"       "$rc $(shadow-connect --status) $(cat /var/lib/shadowos/current-mode)" "0 waiting privacy"
+expect "and the page is not reached"                       "$(asked_from $PAGE)$(asked_from $PAGE_NAME)" ""
+run shadow-mode ghost
+expect "switching to ghost mode does not connect it either" "$rc $(shadow-connect --status) $(systemctl is-active tor.service)" "0 waiting inactive"
+in_session 30 "shadow-connect --direct"
+if [[ $rc == 0 && $said == *"100 "* ]]; then ok "told to connect, by the live user and without a password, it does"; else bad "told to connect, by the live user and without a password, it does" "it ended with $rc and said:" "$said" "$(tor_said)"; fi
+expect "and says so"                                       "$(shadow-connect --status)" connected
+seen_as=$(asked_from $PAGE_NAME)
+if a_relay "$seen_as"; then ok "the page sees the address of a relay"; else bad "the page sees the address of a relay" "it says [$seen_as]" "$(tor_said)"; fi
+in_session 10 "shadow-connect --hidden"
+expect "once it is connected, this changes nothing any more" "$rc $(shadow-bridges state)" "0 off"
+run shadow-mode normal
+went "and back to normal mode"
 
 # Remote help, from the other end: somebody with the address and the password
 # that were read out to them, and a Tor of their own.

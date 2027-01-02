@@ -1,3 +1,9 @@
+    # A live system starts closed, and nobody has said yet how Tor is to connect.
+    if [[ -e /run/shadowos/tor-waits ]]; then
+        note "Not online yet. Choose how this computer connects first."
+        [[ -t 1 ]] || exec shadowos-welcome --online
+        fail "This computer is not online yet. Say how it is to connect: shadow-connect --help"
+    fi
 #!/usr/bin/env bash
 # shadow-torbrowser — Tor Browser from the Tor Project, checked against their
 # signing key, and started so that it fits the mode the machine is in.
