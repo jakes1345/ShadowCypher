@@ -81,8 +81,8 @@ else
         journalctl -b -u "$unit" --no-pager -o cat -n 8 2>&1 | cut -c1-200 | sed "s/^/          $unit: /"
     done
 fi
-# What the boot image is told to load at every start has to be there to load.
-expect "and no module it was told to load was missing"     "$(journalctl -b -t systemd-modules-load --no-pager -o cat 2> /dev/null | grep -c 'Failed to find module')" 0
+# What the boot image and packages have loaded at every start has to be there to load.
+expect "and no module it was told to load was missing"     "$(journalctl -b -t systemd-modules-load --no-pager -o cat 2> /dev/null | grep 'Failed to find module' | sort -u | paste -sd' ')" ""
 expect "the default boot entry is the hardened kernel"     "$(uname -r | grep -c hardened)" 1
 # ShadowOS has its own, unless Arch had a newer version when the release was made and ours
 # had not followed. The version of the package tells.
