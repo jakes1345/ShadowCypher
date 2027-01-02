@@ -131,6 +131,10 @@ See the guide at [shadowcypher.site/self-host](https://shadowcypher.site/self-ho
 
 ShadowCypher moved from Python and GTK to Qt6 C++, and the old Python app has been removed. The one piece left is the Guardian agent (`agent/`), which the site still installs with `agent/install.sh`. The runtime has a native agent mode (`shadowcypher-runtime agent-run`), but it doesn't cover everything the Python agent does yet. New desktop work goes in `shadowcypher-qt/`.
 
+## How it's built
+
+ShadowCypher is built by jakes1345 with AI help: much of the code, docs and site text was written with an AI coding assistant. jakes1345 decides what gets merged, and every pull request runs the same CI checks whoever wrote it.
+
 ## Contributing and security
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
